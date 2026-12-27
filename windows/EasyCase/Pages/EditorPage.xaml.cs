@@ -1,0 +1,1365 @@
+using EasyCase.Core;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.System;
+using Windows.UI.Core;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
+
+namespace EasyCase.Pages;
+
+public sealed partial class EditorPage : Page
+{
+    private sealed class FieldBinding
+    {
+        public FieldDef Field = null!;
+        public SectionDef Section = null!;
+        public TextBox? Box;
+        public Action<string>? SetExternal;
+        public Action? Refresh;
+        public FrameworkElement? Anchor;
+    }
+
+    private AppStore Store => App.Store;
+    private CaseRecord? _record;
+    private Template? _template;
+
+    // Layout hosts
+    private ScrollViewer _formScroll = null!;
+    private StackPanel _formPanel = null!;
+    private StackPanel _tocPanel = null!;
+    private StackPanel _centerTabs = null!;
+    private StackPanel _checklistPanel = null!;
+    private ScrollViewer _checklistScroll = null!;
+    private Border _aiCard = null!;
+    private Border _aiScrim = null!;
+    private Grid _aiHost = null!;
+    private InfoBar _toast = null!;
+    private DispatcherQueueTimer? _toastTimer;
+
+    // Top bar
+    private TextBlock _topName = null!;
+    private TextBlock _topSub = null!;
+    private TextBlock _topProgressText = null!;
+    private TextBlock _topProgressRight = null!;
+    private ProgressBar _topProgress = null!;
+    private Button _aiToggleButton = null!;
+
+    // Form state
+    private readonly Dictionary<string, FieldBinding> _bindings = new();
+    private readonly Dictionary<string, FrameworkElement> _fieldAnchors = new();
+    private readonly Dictionary<string, FrameworkElement> _sectionCards = new();
+    private readonly Dictionary<string, TextBlock> _sectionCounters = new();
+    private StackPanel _quickActionsHost = null!;
+    private TextBlock? _patientCountText;
+    private TextBlock? _patientSummaryText;
+    private FontIcon? _patientChevron;
+    private StackPanel? _patientBody;
+    private Border? _patientCard;
+    private int _centerTab;
+    private bool _patientExpanded = true;
+    private bool _guideOpen = true;
+    private bool _suppressEdits;
+    private bool _aiVisible = false;
+
+    public EditorPage()
+    {
+        InitializeComponent();
+        Loaded += (_, _) => BuildPage();
+        Unloaded += (_, _) => _toastTimer?.Stop();
+    }
+
+    // =====================================================================
+    // Page skeleton
+    // =====================================================================
+
+    private void BuildPage()
+    {
+        _record = Store.Current;
+        _template = _record is null ? null : Store.TemplateFor(_record.TemplateId);
+        RootGrid.Children.Clear();
+        RootGrid.RowDefinitions.Clear();
+        RootGrid.ColumnDefinitions.Clear();
+
+        if (_record is null || _template is null)
+        {
+            var empty = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            empty.Children.Add(Ui.Txt("没有正在编辑的病历", "M3Headline"));
+            empty.Children.Add(Ui.SecondaryButton("返回工作台", (_, _) =>
+            {
+                Store.CloseEditor();
+                App.MainWindow?.BackToHome();
+            }, Ico.Back));
+            RootGrid.Children.Add(empty);
+            return;
+        }
+
+        _bindings.Clear();
+        _fieldAnchors.Clear();
+        _sectionCards.Clear();
+        _sectionCounters.Clear();
+        _guideOpen = string.IsNullOrWhiteSpace(RecordEngine.ValueOf(_record.Values, "hpi.story"));
+
+        RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        RootGrid.Children.Add(BuildTopBar());
+
+        var body = new Grid { Margin = new Thickness(24, 0, 24, 18), ColumnSpacing = 14 };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(216) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(body, 1);
+        RootGrid.Children.Add(body);
+
+        // Left: table of contents
+        _tocPanel = new StackPanel { Spacing = 2 };
+        var tocScroll = new ScrollViewer { Content = _tocPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var tocCard = new Border
+        {
+            Background = Ui.Brush("M3CardBrush"),
+            BorderBrush = Ui.Brush("M3OutlineSoftBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(20),
+            Padding = new Thickness(10),
+            Child = tocScroll,
+        };
+        Grid.SetColumn(tocCard, 0);
+        body.Children.Add(tocCard);
+
+        // Main area: tabs + form / checklist (takes the full remaining width; AI lives in a slide-over drawer)
+        var center = new Grid { RowSpacing = 8 };
+        center.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        center.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _centerTabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(2, 0, 0, 0) };
+        center.Children.Add(_centerTabs);
+
+        _formPanel = new StackPanel { Spacing = 14, Margin = new Thickness(0, 0, 10, 0) };
+        _formScroll = new ScrollViewer { Content = _formPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Grid.SetRow(_formScroll, 1);
+        center.Children.Add(_formScroll);
+
+        _checklistPanel = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 10, 0) };
+        _checklistScroll = new ScrollViewer { Content = _checklistPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Visibility = Visibility.Collapsed };
+        Grid.SetRow(_checklistScroll, 1);
+        center.Children.Add(_checklistScroll);
+        Grid.SetColumn(center, 1);
+        body.Children.Add(center);
+
+        // Right: AI assistant slide-over drawer (does not squeeze the form)
+        _aiScrim = new Border
+        {
+            Background = Ui.Solid("#73000000"),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = true,
+        };
+        _aiScrim.Tapped += (_, _) =>
+        {
+            _aiVisible = false;
+            ApplyAiVisibility();
+        };
+        Grid.SetRow(_aiScrim, 1);
+        RootGrid.Children.Add(_aiScrim);
+
+        _aiHost = new Grid();
+        _aiCard = new Border
+        {
+            Width = 560,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 18, 18),
+            Background = Ui.Brush("M3CardBrush"),
+            BorderBrush = Ui.Brush("M3OutlineSoftBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(24),
+            Child = _aiHost,
+            Visibility = Visibility.Collapsed,
+        };
+        try
+        {
+            _aiCard.Shadow = new ThemeShadow();
+            _aiCard.Translation = new System.Numerics.Vector3(0, 0, 32);
+        }
+        catch
+        {
+            // shadow is decorative only
+        }
+        Grid.SetRow(_aiCard, 1);
+        RootGrid.Children.Add(_aiCard);
+
+        // Toast overlay
+        _toast = new InfoBar { IsOpen = false, IsClosable = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, MaxWidth = 640, Margin = new Thickness(0, 6, 0, 0) };
+        Canvas.SetZIndex(_toast, 60);
+        Grid.SetRow(_toast, 1);
+        RootGrid.Children.Add(_toast);
+
+        BuildForm();
+        BuildChecklistContent();
+        RefreshAllUi();
+        RefreshAiPanel();
+        ApplyAiVisibility();
+    }
+
+    private UIElement BuildTopBar()
+    {
+        var bar = new Grid { Margin = new Thickness(24, 12, 24, 10), ColumnSpacing = 12 };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var back = Ui.IconButton(Ico.Back, "返回工作台（自动保存）", (_, _) =>
+        {
+            Store.CloseEditor();
+            App.MainWindow?.BackToHome();
+        });
+        bar.Children.Add(back);
+
+        var title = new StackPanel { Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+        _topName = new TextBlock { Text = string.IsNullOrWhiteSpace(_record!.Patient.Name) ? "未命名患者" : _record.Patient.Name, FontSize = 19, FontWeight = FontWeights.Bold, Foreground = Ui.Brush("M3OnSurfaceBrush"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+        _topSub = new TextBlock { Text = _template!.Name, FontSize = 12, Foreground = Ui.Brush("M3TextSecondaryBrush"), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis };
+        title.Children.Add(_topName);
+        title.Children.Add(_topSub);
+        Grid.SetColumn(title, 1);
+        bar.Children.Add(title);
+
+        var progressStack = new StackPanel { Spacing = 3, Width = 250, VerticalAlignment = VerticalAlignment.Center };
+        var progRow = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
+        _topProgressText = new TextBlock { Text = "必填 0/0", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush") };
+        _topProgressRight = new TextBlock { Text = "", FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush") };
+        Grid.SetColumn(_topProgressRight, 1);
+        progRow.Children.Add(_topProgressText);
+        progRow.Children.Add(_topProgressRight);
+        progressStack.Children.Add(progRow);
+        _topProgress = Ui.Progress(0);
+        progressStack.Children.Add(_topProgress);
+        Grid.SetColumn(progressStack, 2);
+        bar.Children.Add(progressStack);
+
+        var exportBtn = Ui.SecondaryButton("导出 / 复制", async (_, _) => await ShowExportDialogAsync(), Ico.Share);
+        exportBtn.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(exportBtn, 3);
+        bar.Children.Add(exportBtn);
+
+        _aiToggleButton = Ui.PrimaryButton("AI 助手", (_, _) =>
+        {
+            _aiVisible = !_aiVisible;
+            ApplyAiVisibility();
+        }, Ico.Sparkle);
+        _aiToggleButton.VerticalAlignment = VerticalAlignment.Center;
+        ToolTipService.SetToolTip(_aiToggleButton, "打开 AI 助手：审核、补全、润色与问答（不占用病历表单空间）");
+        Grid.SetColumn(_aiToggleButton, 4);
+        bar.Children.Add(_aiToggleButton);
+        return bar;
+    }
+
+    private void ApplyAiVisibility()
+    {
+        if (_aiCard is null || _aiScrim is null) return;
+        _aiCard.Visibility = _aiVisible ? Visibility.Visible : Visibility.Collapsed;
+        _aiScrim.Visibility = _aiVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (_aiToggleButton is not null) _aiToggleButton.Content = _aiVisible ? "收起 AI 面板" : "AI 助手";
+    }
+
+    private void RefreshAllUi()
+    {
+        RefreshProgress();
+        RefreshQuickActions();
+        RefreshToc();
+        RefreshCenterTabs();
+        RefreshComputed();
+        UpdatePatientHeader();
+    }
+
+    // =====================================================================
+    // Form building
+    // =====================================================================
+
+    private void BuildForm()
+    {
+        _bindings.Clear();
+        _fieldAnchors.Clear();
+        _sectionCards.Clear();
+        _sectionCounters.Clear();
+        _formPanel.Children.Clear();
+
+        _formPanel.Children.Add(BuildPatientCard());
+
+        _quickActionsHost = new StackPanel { Spacing = 8 };
+        _formPanel.Children.Add(_quickActionsHost);
+
+        for (var i = 0; i < _template!.Sections.Count; i++)
+        {
+            var section = _template.Sections[i];
+            var card = BuildSectionCard(section, i);
+            _sectionCards[section.Id] = card;
+            _formPanel.Children.Add(card);
+        }
+
+        _formPanel.Children.Add(new TextBlock
+        {
+            Text = "内容修改后自动保存 · 左侧目录可快速定位 · 右上角可切换 AI 面板显示 / 隐藏",
+            FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"), Margin = new Thickness(4, 2, 0, 0),
+        });
+    }
+
+    private void RebuildFormPreservingScroll()
+    {
+        var offset = _formScroll.VerticalOffset;
+        MarkAiStale();
+        BuildForm();
+        RefreshProgress();
+        RefreshQuickActions();
+        RefreshToc();
+        RefreshCenterTabs();
+        RefreshComputed();
+        UpdatePatientHeader();
+        ScheduleAiRefresh();
+        DispatcherQueue.TryEnqueue(() => _formScroll.ChangeView(null, offset, null, true));
+    }
+
+    // ---------------------------------------------------------- patient card
+
+    private Border BuildPatientCard()
+    {
+        var p = _record!.Patient;
+        var card = new Border
+        {
+            Background = Ui.Brush("M3CardBrush"),
+            BorderBrush = Ui.Brush("M3OutlineSoftBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(20),
+            Padding = new Thickness(16, 12, 16, 14),
+        };
+        _patientCard = card;
+        var accent = Ui.AccentColor(_template!.Accent);
+        var outer = new StackPanel { Spacing = 8 };
+
+        // Header (click to collapse/expand)
+        var headerGrid = Ui.Columns((0, GridUnitType.Auto), (1, GridUnitType.Star), (0, GridUnitType.Auto));
+        headerGrid.ColumnSpacing = 12;
+        var avatar = Ui.Avatar(_template.Accent, _template.ShortName, 40);
+        headerGrid.Children.Add(avatar);
+        var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        titleRow.Children.Add(new TextBlock { Text = "患者基本信息", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush") });
+        _patientCountText = new TextBlock { Text = "0/3", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3TextSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(_patientCountText);
+        titleStack.Children.Add(titleRow);
+        _patientSummaryText = new TextBlock { Text = "", FontSize = 12, Foreground = Ui.Brush("M3TextSecondaryBrush") };
+        titleStack.Children.Add(_patientSummaryText);
+        Grid.SetColumn(titleStack, 1);
+        headerGrid.Children.Add(titleStack);
+        _patientChevron = Ui.Glyph(_patientExpanded ? Ico.Up : Ico.Down, 14, Ui.Brush("M3TextSecondaryBrush"));
+        _patientChevron.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_patientChevron, 2);
+        headerGrid.Children.Add(_patientChevron);
+        var headerButton = new Button
+        {
+            Content = headerGrid,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(2, 2, 2, 2),
+            CornerRadius = new CornerRadius(12),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        headerButton.Click += (_, _) =>
+        {
+            _patientExpanded = !_patientExpanded;
+            if (_patientBody is not null) _patientBody.Visibility = _patientExpanded ? Visibility.Visible : Visibility.Collapsed;
+            if (_patientChevron is not null) _patientChevron.Glyph = _patientExpanded ? Ico.Up : Ico.Down;
+        };
+        outer.Children.Add(headerButton);
+
+        var body = new StackPanel { Spacing = 10, Visibility = _patientExpanded ? Visibility.Visible : Visibility.Collapsed };
+        _patientBody = body;
+
+        // Row 1: name + age + unit
+        var row1 = Ui.Columns((1.3, GridUnitType.Star), (1, GridUnitType.Star), (0, GridUnitType.Auto));
+        row1.ColumnSpacing = 10;
+        row1.Children.Add(BuildPatientTextBox(p.Name, "姓名 *", (info, v) => info.Name = v, "patient.name", "如：张三"));
+        var ageStack = new StackPanel { Spacing = 4 };
+        ageStack.Children.Add(Ui.Label("年龄 *"));
+        var ageRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var ageBox = Ui.Input(p.Age, "45");
+        ageBox.Width = 72;
+        ageBox.TextChanged += (_, _) =>
+        {
+            if (_suppressEdits) return;
+            Store.Mutate(rec => rec.Patient.Age = ageBox.Text.Trim());
+            OnPatientEdited();
+        };
+        _fieldAnchors["patient.age"] = ageBox;
+        ageRow.Children.Add(ageBox);
+        foreach (var unit in Store.Catalog.PatientFields.AgeUnits)
+        {
+            var captured = unit;
+            ageRow.Children.Add(Ui.ChipButton(unit.Label, p.AgeUnit == unit.Code, (_, _) =>
+            {
+                Store.Mutate(rec => rec.Patient.AgeUnit = captured.Code);
+                MarkAiStale();
+                RebuildFormPreservingScroll();
+            }));
+        }
+        ageStack.Children.Add(ageRow);
+        Grid.SetColumn(ageStack, 1);
+        row1.Children.Add(ageStack);
+        // Keep row compact: third column empty
+        body.Children.Add(row1);
+
+        // Row 2: gender + marital
+        var row2 = Ui.Columns((1, GridUnitType.Star), (1.2, GridUnitType.Star));
+        row2.ColumnSpacing = 14;
+        var genderStack = new StackPanel { Spacing = 4 };
+        genderStack.Children.Add(Ui.Label("性别 *"));
+        var genderWrap = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+        foreach (var g in Store.Catalog.PatientFields.Genders)
+        {
+            var captured = g;
+            genderWrap.Children.Add(Ui.ChipButton(g.Label, p.Gender == g.Code, (_, _) =>
+            {
+                Store.Mutate(rec => rec.Patient.Gender = captured.Code);
+                RebuildFormPreservingScroll();
+            }));
+        }
+        _fieldAnchors["patient.gender"] = genderWrap;
+        genderStack.Children.Add(genderWrap);
+        row2.Children.Add(genderStack);
+
+        var maritalStack = new StackPanel { Spacing = 4 };
+        maritalStack.Children.Add(Ui.Label("婚姻状况"));
+        var maritalWrap = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+        foreach (var status in Store.Catalog.PatientFields.MaritalStatuses)
+        {
+            var captured = status;
+            maritalWrap.Children.Add(Ui.ChipButton(status, p.MaritalStatus == status, (_, _) =>
+            {
+                Store.Mutate(rec => rec.Patient.MaritalStatus = captured);
+                MarkAiStale();
+                RebuildFormPreservingScroll();
+            }));
+        }
+        maritalStack.Children.Add(maritalWrap);
+        Grid.SetColumn(maritalStack, 1);
+        row2.Children.Add(maritalStack);
+        body.Children.Add(row2);
+
+        // Row 3: occupation + birthplace
+        var row3 = Ui.Columns((1, GridUnitType.Star), (1.4, GridUnitType.Star));
+        row3.ColumnSpacing = 10;
+        row3.Children.Add(BuildPatientTextBox(p.Occupation, "职业", (info, v) => info.Occupation = v, null, "如：工人 / 学生 / 退休"));
+        var birth = BuildPatientTextBox(p.BirthPlace, "出生地", (info, v) => info.BirthPlace = v, null, "如：江苏南京");
+        Grid.SetColumn(birth, 1);
+        row3.Children.Add(birth);
+        body.Children.Add(row3);
+
+        // Row 4: address
+        body.Children.Add(BuildPatientTextBox(p.Address, "现住址", (info, v) => info.Address = v, null, "省市区街道门牌号"));
+
+        // Row 5: dates + today chip
+        var row5 = Ui.Columns((1, GridUnitType.Star), (1, GridUnitType.Star), (0, GridUnitType.Auto));
+        row5.ColumnSpacing = 10;
+        var admit = BuildPatientTextBox(p.AdmissionDate, "入院日期", (info, v) => info.AdmissionDate = v, null, "YYYY-MM-DD");
+        row5.Children.Add(admit);
+        var recDate = BuildPatientTextBox(p.RecordDate, "记录日期", (info, v) => info.RecordDate = v, null, "YYYY-MM-DD");
+        Grid.SetColumn(recDate, 1);
+        row5.Children.Add(recDate);
+        var todayChip = Ui.ActionChip("填今天 " + RecordEngine.TodayYmd(), (_, _) =>
+        {
+            var today = RecordEngine.TodayYmd();
+            _suppressEdits = true;
+            admit.Text = today;
+            recDate.Text = today;
+            _suppressEdits = false;
+            Store.Mutate(rec => { rec.Patient.AdmissionDate = today; rec.Patient.RecordDate = today; });
+            MarkAiStale();
+            OnPatientEdited();
+        });
+        todayChip.VerticalAlignment = VerticalAlignment.Bottom;
+        todayChip.Margin = new Thickness(0, 0, 0, 3);
+        Grid.SetColumn(todayChip, 2);
+        row5.Children.Add(todayChip);
+        body.Children.Add(row5);
+
+        // Row 6: source + reliability
+        var row6 = Ui.Columns((1, GridUnitType.Star), (1, GridUnitType.Star));
+        row6.ColumnSpacing = 14;
+        var sourceStack = new StackPanel { Spacing = 4 };
+        sourceStack.Children.Add(Ui.Label("病史陈述者"));
+        var sourceWrap = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+        foreach (var source in Store.Catalog.PatientFields.Sources)
+        {
+            var captured = source;
+            sourceWrap.Children.Add(Ui.ChipButton(source, p.Source == source, (_, _) =>
+            {
+                Store.Mutate(rec => rec.Patient.Source = captured);
+                MarkAiStale();
+                RebuildFormPreservingScroll();
+            }));
+        }
+        sourceStack.Children.Add(sourceWrap);
+        row6.Children.Add(sourceStack);
+        var relStack = new StackPanel { Spacing = 4 };
+        relStack.Children.Add(Ui.Label("可靠程度"));
+        var relWrap = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+        foreach (var rel in Store.Catalog.PatientFields.Reliabilities)
+        {
+            var captured = rel;
+            relWrap.Children.Add(Ui.ChipButton(rel, p.Reliability == rel, (_, _) =>
+            {
+                Store.Mutate(rec => rec.Patient.Reliability = captured);
+                MarkAiStale();
+                RebuildFormPreservingScroll();
+            }));
+        }
+        relStack.Children.Add(relWrap);
+        Grid.SetColumn(relStack, 1);
+        row6.Children.Add(relStack);
+        body.Children.Add(row6);
+
+        // Row 7: institution, ward, bed, recorder
+        var row7 = Ui.Columns((1.4, GridUnitType.Star), (1, GridUnitType.Star), (0.7, GridUnitType.Star), (1.1, GridUnitType.Star));
+        row7.ColumnSpacing = 10;
+        row7.Children.Add(BuildPatientTextBox(p.Institution, "实习医院 / 科室", (info, v) => info.Institution = v, null, ""));
+        var ward = BuildPatientTextBox(p.Ward, "病区", (info, v) => info.Ward = v, null, "");
+        Grid.SetColumn(ward, 1);
+        row7.Children.Add(ward);
+        var bed = BuildPatientTextBox(p.BedNo, "床号", (info, v) => info.BedNo = v, null, "");
+        Grid.SetColumn(bed, 2);
+        row7.Children.Add(bed);
+        var recorder = BuildPatientTextBox(p.Recorder, "记录者（学生）", (info, v) => info.Recorder = v, null, "");
+        Grid.SetColumn(recorder, 3);
+        row7.Children.Add(recorder);
+        body.Children.Add(row7);
+
+        body.Children.Add(new TextBlock
+        {
+            Text = "姓名、性别、年龄为必填项。出生地、现住址、医院、病区、床号与记录者仅用于本地导出，不会发送给 AI。",
+            FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
+        });
+        outer.Children.Add(body);
+        card.Child = outer;
+        return card;
+    }
+
+    private TextBox BuildPatientTextBox(string value, string header, Action<PatientInfo, string> setter, string? anchorKey, string placeholder)
+    {
+        var box = Ui.Input(value, placeholder).WithHeader(header);
+        box.TextChanged += (_, _) =>
+        {
+            if (_suppressEdits) return;
+            var text = box.Text;
+            Store.Mutate(rec => setter(rec.Patient, text));
+            OnPatientEdited();
+        };
+        if (anchorKey is not null) _fieldAnchors[anchorKey] = box;
+        return box;
+    }
+
+    private void OnPatientEdited()
+    {
+        MarkAiStale();
+        UpdatePatientHeader();
+        RefreshProgress();
+        RefreshQuickActions();
+        RefreshToc();
+        ScheduleAiRefresh();
+    }
+
+    private void UpdatePatientHeader()
+    {
+        var p = _record!.Patient;
+        var gender = Store.Catalog.PatientFields.Genders.FirstOrDefault(g => g.Code == p.Gender)?.Label ?? "性别未填";
+        var unit = Store.Catalog.PatientFields.AgeUnits.FirstOrDefault(u => u.Code == p.AgeUnit)?.Label ?? "";
+        var age = string.IsNullOrWhiteSpace(p.Age) ? "年龄未填" : p.Age.Trim() + unit;
+        var name = string.IsNullOrWhiteSpace(p.Name) ? "未命名患者" : p.Name.Trim();
+        if (_topName is not null) _topName.Text = name;
+        if (_patientSummaryText is not null) _patientSummaryText.Text = $"{name} · {gender} · {age}";
+    }
+
+    // ---------------------------------------------------------- section card
+
+    private Border BuildSectionCard(SectionDef section, int index)
+    {
+        var card = new Border
+        {
+            Background = Ui.Brush("M3CardBrush"),
+            BorderBrush = Ui.Brush("M3OutlineSoftBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(20),
+            Padding = new Thickness(16, 14, 16, 16),
+        };
+        var stack = new StackPanel { Spacing = 10 };
+
+        var head = Ui.Columns((0, GridUnitType.Auto), (1, GridUnitType.Star));
+        head.ColumnSpacing = 10;
+        var badge = new Border
+        {
+            Width = 28, Height = 28, CornerRadius = new CornerRadius(14),
+            Background = Ui.Brush("M3PrimaryContainerBrush"), VerticalAlignment = VerticalAlignment.Top,
+            Child = new TextBlock
+            {
+                Text = (index + 1).ToString(), FontSize = 12, FontWeight = FontWeights.SemiBold,
+                Foreground = Ui.Brush("M3OnPrimaryContainerBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        head.Children.Add(badge);
+        var titleStack = new StackPanel { Spacing = 2 };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        titleRow.Children.Add(new TextBlock { Text = section.Title, FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush") });
+        var counter = new TextBlock { Text = "", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3TextSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        _sectionCounters[section.Id] = counter;
+        titleRow.Children.Add(counter);
+        titleStack.Children.Add(titleRow);
+        if (section.Subtitle.Length > 0) titleStack.Children.Add(Ui.Caption(section.Subtitle));
+        Grid.SetColumn(titleStack, 1);
+        head.Children.Add(titleStack);
+        stack.Children.Add(head);
+
+        var normalFields = section.Fields.Where(f => !string.IsNullOrWhiteSpace(f.Normal) && f.Type != "computed" && RecordEngine.IsApplicable(f, _record!.Patient)).ToList();
+        var actions = new WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 6 };
+        if (section.Id == "hpi")
+        {
+            actions.Children.Add(Ui.ActionChip(_guideOpen ? "收起引导式采集" : "引导式采集", (_, _) =>
+            {
+                _guideOpen = !_guideOpen;
+                RebuildFormPreservingScroll();
+            }, Ico.Edit));
+        }
+        if (normalFields.Count > 0)
+        {
+            actions.Children.Add(Ui.ActionChip("一键正常", async (_, _) => await ApplyNormalAsync(section, normalFields), Ico.Check));
+        }
+        actions.Children.Add(Ui.ActionChip("清空本节", async (_, _) =>
+        {
+            var hasAny = section.Fields.Any(f => f.Type != "computed" && !string.IsNullOrWhiteSpace(RecordEngine.ValueOf(_record!.Values, f.Id)));
+            if (!hasAny)
+            {
+                ShowToast($"「{section.Title}」当前没有已填写内容", InfoBarSeverity.Informational);
+                return;
+            }
+            if (await Ui.ConfirmAsync($"清空「{section.Title}」？", "将清空本节所有已填写内容，且无法撤销。", "清空", danger: true))
+            {
+                ClearSection(section);
+            }
+        }));
+        stack.Children.Add(actions);
+
+        if (section.Id == "hpi" && _guideOpen) stack.Children.Add(BuildGuidePanel());
+
+        foreach (var field in section.Fields)
+        {
+            stack.Children.Add(BuildFieldControl(section, field));
+        }
+        card.Child = stack;
+        return card;
+    }
+
+    private UIElement BuildGuidePanel()
+    {
+        var stack = new StackPanel { Spacing = 8 };
+        stack.Children.Add(new TextBlock { Text = "引导式采集 · 按提示填写后一键合成", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnPrimaryContainerBrush") });
+        stack.Children.Add(Ui.Caption("只需要填写知道的片段；合成后可继续在现病史中修改。引导内容仅本机保存，不会出现在病历正文中，也不会发送给 AI。"));
+        foreach (var step in Store.Catalog.HpiGuide)
+        {
+            var captured = step;
+            var box = Ui.Input(RecordEngine.ValueOf(_record!.Values, step.Key), step.Placeholder, multiline: true, minHeight: 38).WithHeader(step.Label);
+            box.MaxHeight = 96;
+            box.TextChanged += (_, _) =>
+            {
+                if (_suppressEdits) return;
+                Store.Mutate(rec => rec.Values[captured.Key] = box.Text);
+            };
+            stack.Children.Add(box);
+        }
+        stack.Children.Add(Ui.PrimaryButton("合成现病史草稿", async (_, _) => await GenerateHpiAsync(), Ico.Sparkle));
+        return Ui.SoftPanel(stack, Ui.Brush("M3PrimaryContainerBrush"), 14, 16);
+    }
+
+    // ---------------------------------------------------------- field controls
+
+    private FrameworkElement BuildFieldControl(SectionDef section, FieldDef field)
+    {
+        var record = _record!;
+        var value = RecordEngine.ValueOf(record.Values, field.Id);
+        var label = field.Label + (field.Required && field.Type != "computed" ? " *" : "");
+        var container = new StackPanel { Spacing = 4 };
+
+        if (field.Type == "computed")
+        {
+            var grid = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
+            var texts = new StackPanel { Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+            texts.Children.Add(new TextBlock { Text = field.Label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3TextSecondaryBrush") });
+            texts.Children.Add(Ui.Caption("由身高、体重自动计算"));
+            grid.Children.Add(texts);
+            var valText = new TextBlock
+            {
+                Text = RecordEngine.ComputedDisplay(field, record.Values), FontSize = 17, FontWeight = FontWeights.SemiBold,
+                Foreground = Ui.Brush("M3PrimaryBrush"), VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(valText, 1);
+            grid.Children.Add(valText);
+            container.Children.Add(Ui.SoftPanel(grid, Ui.Brush("M3SurfaceVariantBrush"), 10, 12));
+            _bindings[field.Id] = new FieldBinding
+            {
+                Field = field, Section = section, Anchor = container,
+                Refresh = () => valText.Text = RecordEngine.ComputedDisplay(field, _record!.Values),
+            };
+            _fieldAnchors[field.Id] = container;
+            return container;
+        }
+
+        if (field.AppliesTo == "female" && record.Patient.Gender != "female")
+        {
+            var note = "「" + field.Label + "」仅女性填写，当前不适用" + (string.IsNullOrWhiteSpace(record.Patient.Gender) ? "（请先在上方选择性别）" : "");
+            container.Children.Add(Ui.SoftPanel(new TextBlock { Text = note, FontSize = 12, Foreground = Ui.Brush("M3TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap }, Ui.Brush("M3SurfaceVariantBrush"), 10, 12));
+            _fieldAnchors[field.Id] = container;
+            return container;
+        }
+
+        if (field.Type is "multi" or "select")
+        {
+            var isMulti = field.Type == "multi";
+            var header = new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush") };
+            container.Children.Add(header);
+            if (field.Hint.Length > 0) container.Children.Add(Ui.Caption(field.Hint));
+            var chipHost = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+            container.Children.Add(chipHost);
+            var extraHost = new StackPanel();
+            container.Children.Add(extraHost);
+
+            void RefreshChips()
+            {
+                chipHost.Children.Clear();
+                extraHost.Children.Clear();
+                var current = RecordEngine.ValueOf(_record!.Values, field.Id);
+                var selected = isMulti ? RecordEngine.ParseMulti(current) : (current.Length > 0 ? new List<string> { current } : new List<string>());
+                foreach (var option in field.Options)
+                {
+                    var captured = option;
+                    var isSelected = selected.Contains(option);
+                    chipHost.Children.Add(Ui.ChipButton(option, isSelected, (_, _) =>
+                    {
+                        var cur = RecordEngine.ValueOf(_record!.Values, field.Id);
+                        string next;
+                        if (isMulti) next = RecordEngine.ToggleMulti(cur, captured, field.Options);
+                        else next = cur == captured ? "" : captured;
+                        ApplyExternalValue(field.Id, next);
+                    }));
+                }
+                if (!isMulti && current.Length > 0 && !field.Options.Contains(current))
+                {
+                    extraHost.Children.Add(Ui.Caption($"当前值：{current}（不在预设选项中，可重新点选）"));
+                }
+            }
+
+            RefreshChips();
+            _bindings[field.Id] = new FieldBinding { Field = field, Section = section, SetExternal = _ => RefreshChips(), Anchor = container };
+            _fieldAnchors[field.Id] = container;
+            return container;
+        }
+
+        var multiline = field.Type == "textarea";
+        var rows = field.Rows ?? (multiline ? 3 : 1);
+        var box = Ui.Input(value, field.Placeholder, multiline, multiline ? Math.Max(50, rows * 24) : 0).WithHeader(label);
+        if (multiline)
+        {
+            box.MaxHeight = 420;
+            ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        }
+        else if (field.Type == "number")
+        {
+            box.InputScope = new InputScope { Names = { new InputScopeName(InputScopeNameValue.Number) } };
+        }
+
+        if (field.Type == "date")
+        {
+            var dateGrid = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
+            dateGrid.ColumnSpacing = 8;
+            dateGrid.Children.Add(box);
+            var today = Ui.ActionChip("今天", (_, _) =>
+            {
+                var ymd = RecordEngine.TodayYmd();
+                ApplyExternalValue(field.Id, ymd);
+            });
+            today.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(today, 1);
+            dateGrid.Children.Add(today);
+            container.Children.Add(dateGrid);
+        }
+        else
+        {
+            container.Children.Add(box);
+        }
+
+        if (field.Hint.Length > 0 && field.Type != "textarea") container.Children.Add(Ui.Caption(field.Hint));
+
+        box.TextChanged += (_, _) =>
+        {
+            if (_suppressEdits) return;
+            var v = box.Text;
+            if (RecordEngine.ValueOf(_record!.Values, field.Id) == v) return;
+            Store.Mutate(rec => rec.Values[field.Id] = v);
+            OnFieldEdited(field.Id);
+        };
+
+        var binding = new FieldBinding
+        {
+            Field = field, Section = section, Box = box, Anchor = container,
+            SetExternal = v =>
+            {
+                if (box.Text != v) box.Text = v;
+            },
+        };
+        _bindings[field.Id] = binding;
+        _fieldAnchors[field.Id] = container;
+
+        if (field.Suggestions.Count > 0)
+        {
+            var wrap = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6, Margin = new Thickness(0, 2, 0, 0) };
+            foreach (var suggestion in field.Suggestions)
+            {
+                var captured = suggestion;
+                wrap.Children.Add(Ui.ActionChip(suggestion, (_, _) =>
+                {
+                    var current = RecordEngine.ValueOf(_record!.Values, field.Id);
+                    var next = RecordEngine.ApplySuggestion(field, current, captured);
+                    ApplyExternalValue(field.Id, next);
+                }));
+            }
+            container.Children.Add(wrap);
+        }
+        return container;
+    }
+
+    // ---------------------------------------------------------- edits & sync
+
+    private void ApplyExternalValue(string fieldId, string newValue, bool refresh = true)
+    {
+        if (!_bindings.TryGetValue(fieldId, out var binding)) return;
+        _suppressEdits = true;
+        Store.Mutate(rec => rec.Values[fieldId] = newValue);
+        binding.SetExternal?.Invoke(newValue);
+        _suppressEdits = false;
+        if (refresh) OnFieldEdited(fieldId);
+    }
+
+    private void OnFieldEdited(string fieldId)
+    {
+        MarkAiStale();
+        RefreshProgress();
+        RefreshQuickActions();
+        RefreshToc();
+        RefreshCenterTabs();
+        RefreshComputed();
+        ScheduleAiRefresh();
+    }
+
+    private void OnBatchEdited()
+    {
+        MarkAiStale();
+        RefreshProgress();
+        RefreshQuickActions();
+        RefreshToc();
+        RefreshCenterTabs();
+        RefreshComputed();
+        if (_aiTab == 0) RefreshAiPanel();
+        else ScheduleAiRefresh();
+    }
+
+    private void RefreshComputed()
+    {
+        foreach (var binding in _bindings.Values)
+        {
+            binding.Refresh?.Invoke();
+        }
+    }
+
+    private void SetValuesBatch(IEnumerable<(string FieldId, string Value)> changes)
+    {
+        var list = changes.ToList();
+        _suppressEdits = true;
+        Store.Mutate(rec =>
+        {
+            foreach (var (id, value) in list) rec.Values[id] = value;
+        });
+        foreach (var (id, value) in list)
+        {
+            if (_bindings.TryGetValue(id, out var binding)) binding.SetExternal?.Invoke(value);
+        }
+        _suppressEdits = false;
+    }
+
+    private async Task ApplyNormalAsync(SectionDef section, List<FieldDef> normalFields)
+    {
+        var hasAny = normalFields.Any(f => !string.IsNullOrWhiteSpace(RecordEngine.ValueOf(_record!.Values, f.Id)) && RecordEngine.ValueOf(_record.Values, f.Id).Trim() != (f.Normal ?? "").Trim());
+        if (hasAny)
+        {
+            var ok = await Ui.ConfirmAsync("填入正常结果？", $"「{section.Title}」已有填写内容，将用正常结果覆盖其中 {normalFields.Count} 个可预设字段（数值类字段不受影响）。是否继续？", "填入正常");
+            if (!ok) return;
+        }
+        SetValuesBatch(normalFields.Select(f => (f.Id, f.Normal ?? "")));
+        OnBatchEdited();
+        ShowToast($"已填入 {normalFields.Count} 项正常结果，请结合查体实际修改异常项");
+    }
+
+    private void ClearSection(SectionDef section)
+    {
+        var ids = section.Fields.Where(f => f.Type != "computed").Select(f => f.Id).ToList();
+        _suppressEdits = true;
+        Store.Mutate(rec =>
+        {
+            foreach (var id in ids) rec.Values.Remove(id);
+        });
+        foreach (var id in ids)
+        {
+            if (_bindings.TryGetValue(id, out var binding)) binding.SetExternal?.Invoke("");
+        }
+        _suppressEdits = false;
+        OnBatchEdited();
+        ShowToast($"已清空「{section.Title}」");
+    }
+
+    private async Task GenerateHpiAsync()
+    {
+        var text = RecordEngine.ComposeHpi(_record!.Values);
+        if (text.Length == 0)
+        {
+            ShowToast("请先填写至少一项引导式采集内容", InfoBarSeverity.Warning);
+            return;
+        }
+        var current = RecordEngine.ValueOf(_record.Values, "hpi.story").Trim();
+        if (current.Length > 0 && current != text)
+        {
+            var ok = await Ui.ConfirmAsync("替换现病史内容？", "现病史已有内容，合成草稿会覆盖当前文本。是否继续？", "替换", danger: true);
+            if (!ok) return;
+        }
+        _guideOpen = false;
+        ApplyExternalValue("hpi.story", text, refresh: false);
+        RebuildFormPreservingScroll();
+        ShowToast("已生成现病史草稿，请结合病情修改");
+    }
+
+    // =====================================================================
+    // Progress, quick actions, TOC, center tabs
+    // =====================================================================
+
+    private TemplateProgress Progress() => RecordEngine.Progress(_record!, _template!);
+
+    private void RefreshProgress()
+    {
+        if (_record is null || _template is null) return;
+        var prog = Progress();
+        if (_topProgressText is not null) _topProgressText.Text = $"必填 {prog.RequiredDone}/{prog.RequiredTotal} · {prog.Percent}%";
+        if (_topProgressRight is not null) _topProgressRight.Text = $"问诊重点 {prog.HighDone}/{prog.HighTotal}";
+        if (_topProgress is not null) _topProgress.Value = prog.RequiredRatio;
+        if (_topSub is not null) _topSub.Text = $"{_template.Name} · 必填 {prog.RequiredDone}/{prog.RequiredTotal} · 重点问诊 {prog.HighDone}/{prog.HighTotal}";
+
+        if (_patientCountText is not null)
+        {
+            var done = prog.SectionDone.TryGetValue("patient", out var d) ? d : 0;
+            var total = prog.SectionTotal.TryGetValue("patient", out var t) ? t : 3;
+            _patientCountText.Text = $"{done}/{total}";
+            _patientCountText.Foreground = done == total ? Ui.Brush("M3SuccessBrush") : Ui.Brush("M3TextSecondaryBrush");
+        }
+        foreach (var (id, counter) in _sectionCounters)
+        {
+            var total = prog.SectionTotal.TryGetValue(id, out var t) ? t : 0;
+            var done = prog.SectionDone.TryGetValue(id, out var d) ? d : 0;
+            if (total == 0)
+            {
+                counter.Text = "选填";
+                counter.Foreground = Ui.Brush("M3TextSecondaryBrush");
+            }
+            else
+            {
+                counter.Text = $"{done}/{total}";
+                counter.Foreground = done == total ? Ui.Brush("M3SuccessBrush") : Ui.Brush("M3TextSecondaryBrush");
+            }
+        }
+    }
+
+    private void RefreshQuickActions()
+    {
+        if (_quickActionsHost is null || _record is null || _template is null) return;
+        _quickActionsHost.Children.Clear();
+        var completed = _record.Status == "completed";
+        var wrap = new WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 6 };
+        wrap.Children.Add(Ui.ActionChip(completed ? "✓ 已完成 · 点击恢复草稿" : "标记为已完成", (_, _) =>
+        {
+            var next = completed ? "draft" : "completed";
+            Store.Mutate(rec => rec.Status = next);
+            RefreshQuickActions();
+            RefreshToc();
+            ShowToast(next == "completed" ? "已标记为已完成" : "已恢复为草稿", InfoBarSeverity.Informational);
+        }, completed ? Ico.Check : null));
+        wrap.Children.Add(Ui.ActionChip("复制病历全文", (_, _) =>
+        {
+            Ui.CopyText(Store.ExportCurrentText());
+            ShowToast("已复制病历全文到剪贴板");
+        }, Ico.Copy));
+        wrap.Children.Add(Ui.ActionChip("拍照识病历", async (_, _) => await StartOcrFlowAsync(), Ico.Document));
+        var hasKey = !string.IsNullOrWhiteSpace(Store.ApiKey);
+        wrap.Children.Add(Ui.ActionChip(hasKey ? "AI 审核病历" : "AI 审核（需配置）", (_, _) =>
+        {
+            _aiVisible = true;
+            ApplyAiVisibility();
+            _ = RunAiAsync(AiPrompts.ModeReview);
+        }, Ico.Sparkle));
+        if (_aiReport is not null)
+        {
+            wrap.Children.Add(Ui.ActionChip("查看 AI 结果", (_, _) =>
+            {
+                _aiVisible = true;
+                ApplyAiVisibility();
+                _aiTab = 0;
+                _aiShowLocal = false;
+                RefreshAiPanel();
+            }));
+        }
+        _quickActionsHost.Children.Add(wrap);
+
+        var local = RecordEngine.LocalReport(_record, _template, Store.Catalog);
+        var critical = local.Issues.Where(i => i.Severity == "critical").ToList();
+        if (critical.Count > 0)
+        {
+            var content = new StackPanel { Spacing = 2 };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            head.Children.Add(Ui.Glyph(Ico.Warning, 14, Ui.Brush("M3ErrorBrush")));
+            head.Children.Add(new TextBlock { Text = $"自动检查发现 {critical.Count} 项临床警示", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3ErrorBrush") });
+            content.Children.Add(head);
+            content.Children.Add(new TextBlock { Text = critical[0].Message, FontSize = 12, Foreground = Ui.Brush("M3OnSurfaceBrush"), TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis });
+            var banner = new Button
+            {
+                Content = content,
+                Background = Ui.Brush("M3ErrorContainerBrush"),
+                Foreground = Ui.Brush("M3OnSurfaceBrush"),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 10, 14, 10),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            };
+            banner.Click += (_, _) =>
+            {
+                _aiVisible = true;
+                ApplyAiVisibility();
+                _aiTab = 0;
+                _aiShowLocal = true;
+                RefreshAiPanel();
+            };
+            _quickActionsHost.Children.Add(banner);
+        }
+    }
+
+    private void RefreshToc()
+    {
+        if (_tocPanel is null || _record is null || _template is null) return;
+        _tocPanel.Children.Clear();
+        var prog = Progress();
+        _tocPanel.Children.Add(new TextBlock { Text = "病历目录", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3TextSecondaryBrush"), Margin = new Thickness(8, 4, 0, 4) });
+        _tocPanel.Children.Add(BuildTocItem("患者信息", prog.SectionDone.GetValueOrDefault("patient"), 3, () => ScrollToElement(_patientCard)));
+        for (var i = 0; i < _template.Sections.Count; i++)
+        {
+            var section = _template.Sections[i];
+            var captured = section;
+            var done = prog.SectionDone.GetValueOrDefault(section.Id);
+            var total = prog.SectionTotal.GetValueOrDefault(section.Id);
+            _tocPanel.Children.Add(BuildTocItem($"{i + 1}. {section.Title}", done, total, () => ScrollToElement(_sectionCards.GetValueOrDefault(captured.Id))));
+        }
+        _tocPanel.Children.Add(Ui.Divider());
+    }
+
+    private Button BuildTocItem(string title, int done, int total, Action onClick)
+    {
+        var grid = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
+        var text = new TextBlock { Text = title, FontSize = 12.5, Foreground = Ui.Brush("M3OnSurfaceBrush"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+        grid.Children.Add(text);
+        var count = new TextBlock
+        {
+            Text = total == 0 ? "选填" : $"{done}/{total}",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = total > 0 && done == total ? Ui.Brush("M3SuccessBrush") : Ui.Brush("M3TextSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0),
+        };
+        Grid.SetColumn(count, 1);
+        grid.Children.Add(count);
+        var button = new Button
+        {
+            Content = grid,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(8, 6, 8, 6),
+            CornerRadius = new CornerRadius(10),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            MinHeight = 0,
+        };
+        ToolTipService.SetToolTip(button, title);
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private void RefreshCenterTabs()
+    {
+        if (_centerTabs is null || _record is null || _template is null) return;
+        _centerTabs.Children.Clear();
+        var prog = Progress();
+        _centerTabs.Children.Add(Ui.ChipButton("病历内容", _centerTab == 0, (_, _) => SwitchCenterTab(0)));
+        _centerTabs.Children.Add(Ui.ChipButton($"问诊清单 {prog.ChecklistDone}/{prog.ChecklistTotal}", _centerTab == 1, (_, _) => SwitchCenterTab(1)));
+        _centerTabs.Children.Add(new TextBlock
+        {
+            Text = _centerTab == 0 ? "按科室模板逐项采集 · 必填项带 *" : "勾选仅用于自查，不进入病历正文 · 未确认的重点条目会在自动检查中提醒",
+            FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+        });
+        if (_formScroll is not null && _checklistScroll is not null)
+        {
+            _formScroll.Visibility = _centerTab == 0 ? Visibility.Visible : Visibility.Collapsed;
+            _checklistScroll.Visibility = _centerTab == 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void SwitchCenterTab(int tab)
+    {
+        _centerTab = tab;
+        RefreshCenterTabs();
+        if (tab == 0) RefreshToc();
+    }
+
+    // =====================================================================
+    // Checklist tab
+    // =====================================================================
+
+    private void BuildChecklistContent()
+    {
+        if (_checklistPanel is null || _record is null || _template is null) return;
+        _checklistPanel.Children.Clear();
+        _checklistPanel.Children.Add(Ui.SoftPanel(
+            Ui.Body("问诊清单用于自查是否逐项询问（类似 Mini-CEX / OSCE 评分表）：勾选状态仅保存在本机，不进入病历正文；未确认的重点条目会在自动检查中提醒。", "M3Caption"),
+            Ui.Brush("M3PrimaryContainerBrush"), 14, 16));
+
+        var items = _template.Checklist.Where(i => RecordEngine.IsItemApplicable(i, _record.Patient)).ToList();
+        foreach (var group in items.GroupBy(i => i.Group))
+        {
+            var groupItems = group.ToList();
+            var done = groupItems.Count(i => _record.Checklist.TryGetValue(i.Id, out var c) && c);
+            var stack = new StackPanel { Spacing = 6 };
+            var head = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
+            head.Children.Add(new TextBlock { Text = group.Key, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush") });
+            var count = new TextBlock { Text = $"{done}/{groupItems.Count}", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = done == groupItems.Count ? Ui.Brush("M3SuccessBrush") : Ui.Brush("M3TextSecondaryBrush") };
+            Grid.SetColumn(count, 1);
+            head.Children.Add(count);
+            stack.Children.Add(head);
+            stack.Children.Add(Ui.Progress(groupItems.Count == 0 ? 0 : (double)done / groupItems.Count, 4, done == groupItems.Count ? Ui.Brush("M3SuccessBrush") : Ui.Brush("M3PrimaryBrush")));
+
+            foreach (var item in groupItems)
+            {
+                var captured = item;
+                var content = new StackPanel { Spacing = 2 };
+                content.Children.Add(new TextBlock { Text = item.Text, FontSize = 13.5, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Brush("M3OnSurfaceBrush") });
+                if (item.Priority == "high")
+                    content.Children.Add(Ui.Chip("重点", Ui.Brush("M3TertiaryContainerBrush"), Ui.Brush("M3OnTertiaryContainerBrush")));
+                var check = new CheckBox
+                {
+                    IsChecked = _record.Checklist.TryGetValue(item.Id, out var c) && c,
+                    Content = content,
+                    MinWidth = 0,
+                    Margin = new Thickness(0, 2, 0, 2),
+                };
+                check.Click += (_, _) => SetChecklist(captured.Id, check.IsChecked == true);
+                stack.Children.Add(check);
+            }
+            _checklistPanel.Children.Add(Ui.Card(stack, 14));
+        }
+    }
+
+    private void SetChecklist(string itemId, bool isChecked)
+    {
+        Store.Mutate(rec =>
+        {
+            if (isChecked) rec.Checklist[itemId] = true;
+            else rec.Checklist.Remove(itemId);
+        });
+        MarkAiStale();
+        var offset = _checklistScroll.VerticalOffset;
+        BuildChecklistContent();
+        RefreshProgress();
+        RefreshToc();
+        RefreshCenterTabs();
+        RefreshQuickActions();
+        ScheduleAiRefresh();
+        DispatcherQueue.TryEnqueue(() => _checklistScroll.ChangeView(null, offset, null, true));
+    }
+
+    // =====================================================================
+    // Scrolling, export, toast
+    // =====================================================================
+
+    private void ScrollToElement(FrameworkElement? element)
+    {
+        if (element is null) return;
+        if (_centerTab != 0)
+        {
+            _centerTab = 0;
+            RefreshCenterTabs();
+            RefreshToc();
+        }
+        element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.08 });
+    }
+
+    private async Task ShowExportDialogAsync()
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = RootGrid.XamlRoot,
+            Title = "导出与复制",
+            CloseButtonText = "关闭",
+        };
+        var stack = new StackPanel { Spacing = 8, MinWidth = 500 };
+        stack.Children.Add(Ui.Caption($"当前病历：{_record!.Patient.Name.Trim().IfBlank("未命名患者")} · {_template!.Name}"));
+        var pdfBtn = Ui.PrimaryButton("导出标准病历 PDF（A4 多页，推荐）", null, Ico.Document);
+        pdfBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        pdfBtn.Click += (_, _) =>
+        {
+            dialog.Hide();
+            _ = ExportStandardDocumentAsync(pdf: true);
+        };
+        stack.Children.Add(pdfBtn);
+        var pngBtn = Ui.SecondaryButton("导出标准病历图片（PNG 长图）", null, Ico.Document);
+        pngBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        pngBtn.Click += (_, _) =>
+        {
+            dialog.Hide();
+            _ = ExportStandardDocumentAsync(pdf: false);
+        };
+        stack.Children.Add(pngBtn);
+        stack.Children.Add(Ui.Caption("标准病历版式：A4 纸张、标题「入院记录」、患者信息栏、主诉/现病史/各章节/签名栏及页码，可直接打印或提交。"));
+        stack.Children.Add(Ui.Divider());
+        var copyBtn = Ui.SecondaryButton("复制病历全文（纯文本）", null, Ico.Copy);
+        copyBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        copyBtn.Click += (_, _) =>
+        {
+            Ui.CopyText(Store.ExportCurrentText());
+            dialog.Hide();
+            ShowToast("已复制病历全文到剪贴板");
+        };
+        stack.Children.Add(copyBtn);
+        var recordBtn = Ui.SecondaryButton("导出结构化病历（.json，可导入 Android 端）", null, Ico.Export);
+        recordBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        recordBtn.Click += (_, _) =>
+        {
+            dialog.Hide();
+            _ = ExportRecordFileAsync();
+        };
+        stack.Children.Add(recordBtn);
+        var backupBtn = Ui.SecondaryButton("导出全部病历备份（.json）", null, Ico.Save);
+        backupBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        backupBtn.Click += (_, _) =>
+        {
+            dialog.Hide();
+            _ = ExportBackupFileAsync();
+        };
+        stack.Children.Add(backupBtn);
+        stack.Children.Add(Ui.Caption("JSON 文件保留全部结构化字段、引导式采集内容和问诊清单勾选状态，可在 Android 与 Windows 端互相导入；纯文本适合直接粘贴到教学作业或文档。"));
+        dialog.Content = stack;
+        await dialog.ShowAsync();
+    }
+
+    private async Task ExportStandardDocumentAsync(bool pdf)
+    {
+        await Task.Delay(200);
+        try
+        {
+            if (_record is null || _template is null) return;
+            var doc = MedicalDocument.Build(_record, _template, Store.Catalog);
+            var who = Ui.SafeFileName(_record.Patient.Name.Trim().IfBlank("未命名"));
+            var tpl = Ui.SafeFileName(_template.ShortName.IfBlank(_template.Id));
+            var stamp = RecordEngine.StampForFile();
+            string saved;
+            if (pdf)
+            {
+                var bytes = await Task.Run(() => MedicalDocumentRenderer.RenderPdf(doc));
+                saved = await Ui.PickSaveBytesAsync($"易病历-{who}-{tpl}-{stamp}.pdf", "PDF 文档", ".pdf", bytes) ?? "";
+                if (saved.Length > 0) ShowToast($"标准病历 PDF 已导出：{saved}（{MedicalDocumentRenderer.CountPages(doc)} 页）");
+            }
+            else
+            {
+                var bytes = await Task.Run(() => MedicalDocumentRenderer.RenderPng(doc));
+                saved = await Ui.PickSaveBytesAsync($"易病历-{who}-{tpl}-{stamp}.png", "PNG 图片", ".png", bytes) ?? "";
+                if (saved.Length > 0) ShowToast($"标准病历图片已导出：{saved}（共 {MedicalDocumentRenderer.CountPages(doc)} 页，长图）");
+            }
+        }
+        catch (Exception e)
+        {
+            ShowToast("导出失败：" + e.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async Task ExportRecordFileAsync()
+    {
+        await Task.Delay(200);
+        try
+        {
+            var who = Ui.SafeFileName(_record!.Patient.Name.Trim().IfBlank("未命名"));
+            var tpl = Ui.SafeFileName(_template!.ShortName.IfBlank(_template.Id));
+            var name = $"易病历-{who}-{tpl}-{RecordEngine.StampForFile()}.json";
+            var saved = await Ui.PickSaveTextAsync(name, Store.ExportCurrentJson());
+            if (saved is not null) ShowToast($"病历文件已导出：{saved}");
+        }
+        catch (Exception e)
+        {
+            ShowToast("导出失败：" + e.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async Task ExportBackupFileAsync()
+    {
+        await Task.Delay(200);
+        try
+        {
+            var name = $"easycase-backup-{RecordEngine.StampForFile()}.json";
+            var saved = await Ui.PickSaveTextAsync(name, Store.ExportBackupJson());
+            if (saved is not null) ShowToast($"备份已导出：{saved}（{Store.Records.Count} 份病历）");
+        }
+        catch (Exception e)
+        {
+            ShowToast("导出失败：" + e.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private void ShowToast(string message, InfoBarSeverity severity = InfoBarSeverity.Success)
+    {
+        if (_toast is null) return;
+        _toast.Severity = severity;
+        _toast.Title = severity switch { InfoBarSeverity.Error => "操作失败", InfoBarSeverity.Warning => "提示", InfoBarSeverity.Informational => "提示", _ => "完成" };
+        _toast.Message = message;
+        _toast.IsOpen = true;
+        _toastTimer ??= Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _toastTimer.Interval = TimeSpan.FromSeconds(5);
+        _toastTimer.IsRepeating = false;
+        _toastTimer.Tick -= ToastTimer_Tick;
+        _toastTimer.Tick += ToastTimer_Tick;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    private void ToastTimer_Tick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_toast is not null) _toast.IsOpen = false;
+    }
+}
+
+internal static class StringUiExtensions
+{
+    public static string IfBlank(this string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+}

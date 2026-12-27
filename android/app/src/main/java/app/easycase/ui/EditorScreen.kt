@@ -1,0 +1,1338 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package app.easycase.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import app.easycase.core.AiPrompts
+import app.easycase.core.MedicalDocumentBuilder
+import app.easycase.core.MedicalDocumentRenderer
+import app.easycase.core.OcrHelper
+import app.easycase.core.RecordEngine
+import app.easycase.data.AiReport
+import app.easycase.data.CaseRecord
+import app.easycase.data.Catalog
+import app.easycase.data.ChecklistItem
+import app.easycase.data.FieldDef
+import app.easycase.data.PatientInfo
+import app.easycase.data.SectionDef
+import app.easycase.data.Template
+import app.easycase.data.TemplateProgress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@Composable
+fun EditorScreen(vm: AppViewModel, state: AppState) {
+    val record = state.current ?: return
+    val template = state.catalog.templates.firstOrNull { it.id == record.templateId }
+    if (template == null) {
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("未找到对应的科室模板：${record.templateId}", style = MaterialTheme.typography.titleMedium)
+            Button(onClick = { vm.goBack() }) { Text("返回病历列表") }
+        }
+        return
+    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val progress = remember(record, template) { RecordEngine.progress(record, template) }
+    val localReport = remember(record, template, state.catalog) { RecordEngine.localReport(record, template, state.catalog) }
+
+    var uiTab by rememberSaveable(record.id) { mutableStateOf(0) }
+    var showAi by rememberSaveable(record.id) { mutableStateOf(false) }
+    var showExport by rememberSaveable(record.id) { mutableStateOf(false) }
+    var patientExpanded by rememberSaveable(record.id) { mutableStateOf(true) }
+    var guideOpen by remember(record.id) { mutableStateOf(record.values["hpi.story"].isNullOrBlank()) }
+    var pendingHpi by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val checklistState = rememberLazyListState()
+    var pendingExport by remember { mutableStateOf("") }
+
+    // ---- Photo OCR state (offline ML Kit Chinese OCR → editable text → AI organize) ----
+    var showOcr by rememberSaveable(record.id) { mutableStateOf(false) }
+    var ocrText by remember { mutableStateOf("") }
+    var ocrBusy by remember { mutableStateOf(false) }
+    var ocrError by remember { mutableStateOf("") }
+    var cameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingOcrUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun runOcr(uri: Uri) {
+        ocrBusy = true
+        ocrError = ""
+        ocrText = ""
+        showOcr = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { OcrHelper.recognize(context, uri) } }
+            ocrBusy = false
+            result.onSuccess { text ->
+                if (text.isBlank()) ocrError = "未识别到文字，请确保照片清晰、文字尽量水平、光线充足后重试。"
+                else ocrText = text
+            }.onFailure { ocrError = "文字识别失败：${it.message ?: "请重试"}" }
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val file = cameraFile
+        if (ok && file != null && file.exists()) pendingOcrUri = Uri.fromFile(file)
+    }
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingOcrUri = uri
+    }
+    LaunchedEffect(pendingOcrUri) {
+        val uri = pendingOcrUri
+        if (uri != null) {
+            pendingOcrUri = null
+            runOcr(uri)
+        }
+    }
+
+    fun openCamera() {
+        try {
+            val dir = File(context.cacheDir, "ocr").apply { mkdirs() }
+            val file = File(dir, "ocr_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            cameraFile = file
+            ocrError = ""
+            showOcr = true
+            takePictureLauncher.launch(uri)
+        } catch (e: Exception) {
+            ocrError = "无法启动相机：${e.message ?: "未知错误"}。可改用「从相册选择」。"
+            showOcr = true
+        }
+    }
+
+    fun exportStandard(pdf: Boolean) {
+        showExport = false
+        val rec = record
+        val tpl = template
+        val catalog = state.catalog
+        vm.showMessage(if (pdf) "正在生成标准病历 PDF…" else "正在生成标准病历图片…")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val doc = MedicalDocumentBuilder.build(rec, tpl, catalog)
+                    val pages = MedicalDocumentRenderer.pageCount(doc)
+                    val bytes = if (pdf) MedicalDocumentRenderer.renderPdf(doc) else MedicalDocumentRenderer.renderPng(doc)
+                    val who = rec.patient.name.trim().ifEmpty { "未命名" }.replace(Regex("""[\\/:*?"<>|\s]+"""), "_")
+                    val tplName = tpl.shortName.ifBlank { tpl.id }
+                    val ext = if (pdf) "pdf" else "png"
+                    val name = "易病历-${who}-${tplName}-${RecordEngine.stampForFile()}.$ext"
+                    val path = FileIo.saveToDownloads(context, name, if (pdf) "application/pdf" else "image/png", bytes)
+                    Triple(path, pages, bytes.size)
+                }
+            }
+            result.onSuccess { (path, pages, size) ->
+                vm.showMessage("已保存到 $path（$pages 页，${"%.1f".format(size / 1024.0 / 1024.0)} MB）")
+            }.onFailure { vm.showMessage("导出失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val text = pendingExport
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { FileIo.writeText(context, uri, text) }
+                vm.showMessage(if (ok) "已保存到所选位置" else "写入文件失败，请重试")
+            }
+        }
+    }
+
+    fun jumpToField(fieldId: String) {
+        val sectionId = when {
+            fieldId.startsWith("patient.") -> "patient"
+            fieldId.isBlank() -> return
+            else -> RecordEngine.locate(template, fieldId)?.first?.id ?: return
+        }
+        showAi = false
+        uiTab = 0
+        val listIndex = if (sectionId == "patient") {
+            patientExpanded = true
+            0
+        } else {
+            val idx = template.sections.indexOfFirst { it.id == sectionId }
+            if (idx < 0) return else idx + 2
+        }
+        scope.launch {
+            delay(300)
+            listState.animateScrollToItem(listIndex)
+        }
+    }
+
+    fun generateHpi() {
+        val text = RecordEngine.composeHpi(record.values)
+        if (text.isBlank()) {
+            vm.showMessage("请先填写至少一项引导式采集内容")
+            return
+        }
+        val current = record.values["hpi.story"]?.trim().orEmpty()
+        if (current.isNotEmpty() && current != text) {
+            pendingHpi = text
+        } else {
+            vm.generateHpi()
+            vm.showMessage("已生成现病史草稿，请结合病情修改")
+            guideOpen = false
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        TopAppBar(
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            navigationIcon = {
+                IconButton(onClick = { vm.goBack() }) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
+                }
+            },
+            title = {
+                Column {
+                    Text(
+                        record.patient.name.ifBlank { "未命名患者" },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${template.name} · 必填 ${progress.requiredDone}/${progress.requiredTotal}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            },
+            actions = {
+                IconButton(onClick = { showExport = true }) {
+                    Icon(Icons.Rounded.Share, contentDescription = "导出或复制")
+                }
+                val criticalCount = localReport.issues.count { it.severity == "critical" }
+                IconButton(onClick = { showAi = true }) {
+                    BadgedBox(badge = {
+                        if (criticalCount > 0) {
+                            Badge(containerColor = CriticalColor(), contentColor = Color.White) {
+                                Text(criticalCount.toString())
+                            }
+                        }
+                    }) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = "AI 助手",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            },
+        )
+        LinearProgressIndicator(
+            progress = { progress.requiredRatio },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+        TabRow(
+            selectedTabIndex = uiTab,
+            containerColor = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.primary,
+        ) {
+            Tab(selected = uiTab == 0, onClick = { uiTab = 0 }, text = { Text("病历内容") })
+            Tab(
+                selected = uiTab == 1,
+                onClick = { uiTab = 1 },
+                text = { Text("问诊清单 ${progress.checklistDone}/${progress.checklistTotal}") },
+            )
+        }
+
+        if (uiTab == 0) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "patient") {
+                    PatientCard(vm, record, state.catalog, progress, patientExpanded) {
+                        patientExpanded = !patientExpanded
+                    }
+                }
+                item(key = "quick-actions") {
+                    QuickActions(
+                        vm = vm,
+                        record = record,
+                        localReport = localReport,
+                        hasKey = state.apiKey.isNotBlank(),
+                        onExport = { showExport = true },
+                        onOpenAi = { showAi = true },
+                        onOcr = { ocrError = ""; showOcr = true },
+                    )
+                }
+                itemsIndexed(template.sections, key = { _, s -> s.id }) { index, section ->
+                    SectionCard(
+                        vm = vm,
+                        state = state,
+                        section = section,
+                        index = index,
+                        record = record,
+                        progress = progress,
+                        guideOpen = guideOpen,
+                        onToggleGuide = { guideOpen = !guideOpen },
+                        onGenerateHpi = { generateHpi() },
+                    )
+                }
+                item(key = "editor-footer") {
+                    Text(
+                        "内容修改后自动保存 · 使用「引导式采集」可快速成稿 · 右上角 ✨ 打开 AI 助手",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        } else {
+            ChecklistPane(vm, template, record, checklistState)
+        }
+    }
+
+    pendingHpi?.let { generated ->
+        AlertDialog(
+            onDismissRequest = { pendingHpi = null },
+            title = { Text("替换现病史内容？") },
+            text = { Text("现病史已有内容，合成草稿会覆盖当前文本。是否继续？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.generateHpi()
+                    vm.showMessage("已生成现病史草稿，请结合病情修改")
+                    guideOpen = false
+                    pendingHpi = null
+                }) { Text("替换") }
+            },
+            dismissButton = { TextButton(onClick = { pendingHpi = null }) { Text("取消") } },
+        )
+    }
+
+    if (showExport) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = { showExport = false }, sheetState = sheetState) {
+            ExportSheetContent(
+                record = record,
+                template = template,
+                onExportPdf = { exportStandard(true) },
+                onExportPng = { exportStandard(false) },
+                onCopyText = {
+                    FileIo.copyText(context, "病历", vm.exportCurrentText())
+                    showExport = false
+                    vm.showMessage("已复制病历全文到剪贴板")
+                },
+                onShareText = {
+                    FileIo.shareText(context, "易病历 · ${record.patient.name.ifBlank { template.name }}", vm.exportCurrentText())
+                    showExport = false
+                },
+                onExportRecord = {
+                    pendingExport = vm.exportCurrentJson()
+                    showExport = false
+                    val who = record.patient.name.ifBlank { "未命名" }
+                    exportLauncher.launch("易病历-${who}-${template.shortName.ifBlank { template.id }}-${RecordEngine.stampForFile()}.json")
+                },
+                onExportBackup = {
+                    pendingExport = vm.exportBackupJson()
+                    showExport = false
+                    exportLauncher.launch("easycase-backup-${RecordEngine.stampForFile()}.json")
+                },
+            )
+        }
+    }
+
+    if (showOcr) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { if (!ocrBusy) showOcr = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.background,
+        ) {
+            OcrSheetContent(
+                text = ocrText,
+                onTextChange = { ocrText = it },
+                busy = ocrBusy,
+                error = ocrError,
+                onCamera = { openCamera() },
+                onGallery = { ocrError = ""; galleryLauncher.launch("image/*") },
+                onAi = {
+                    if (ocrText.isBlank()) {
+                        vm.showMessage("请先拍照/选择图片识别文字，或手动输入要整理的文字")
+                    } else {
+                        showOcr = false
+                        showAi = true
+                        vm.runAi(AiPrompts.MODE_OCR, ocrText)
+                    }
+                },
+                onAppendHpi = {
+                    val clean = ocrText.trim()
+                    if (clean.isEmpty()) {
+                        vm.showMessage("没有可填入的识别文字")
+                    } else {
+                        val existing = record.values["hpi.story"]?.trim().orEmpty()
+                        val block = "【拍照识别文字 · 待整理】\n$clean"
+                        vm.updateValue("hpi.story", if (existing.isEmpty()) block else existing + "\n\n" + block)
+                        showOcr = false
+                        vm.showMessage("识别文字已填入现病史，请整理为规范病历")
+                    }
+                },
+                onCopy = {
+                    if (ocrText.isNotBlank()) {
+                        FileIo.copyText(context, "识别文字", ocrText)
+                        vm.showMessage("识别文字已复制")
+                    }
+                },
+            )
+        }
+    }
+
+    if (showAi) {
+        AiSheet(
+            vm = vm,
+            state = state,
+            template = template,
+            record = record,
+            localReport = localReport,
+            onDismiss = { showAi = false },
+            onJumpToField = { fieldId -> jumpToField(fieldId) },
+            onOpenSettings = {
+                showAi = false
+                vm.navigateTab(Screen.SETTINGS)
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Patient information card
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun PatientCard(
+    vm: AppViewModel,
+    record: CaseRecord,
+    catalog: Catalog,
+    progress: TemplateProgress,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val p = record.patient
+    val done = progress.sectionDone["patient"] ?: 0
+    val total = progress.sectionTotal["patient"] ?: 3
+    val genderLabel = catalog.patientFields.genders.firstOrNull { it.code == p.gender }?.label ?: "性别未填"
+    val unitLabel = catalog.patientFields.ageUnits.firstOrNull { it.code == p.ageUnit }?.label ?: ""
+    val ageLabel = if (p.age.isBlank()) "年龄未填" else p.age + unitLabel
+    val today = remember { RecordEngine.todayYmd() }
+    val accent = parseHexColor(catalog.templates.firstOrNull { it.id == record.templateId }?.accent ?: "#0F766E")
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggle() }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(shape = CircleShape, color = accent.copy(alpha = 0.14f), modifier = Modifier.size(40.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("患者基本信息", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "$done/$total",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (done == total) SuccessColor() else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        "${p.name.ifBlank { "未填姓名" }} · $genderLabel · $ageLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = if (expanded) "收起" else "展开")
+            }
+            if (expanded) {
+                Column(
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = p.name,
+                        onValueChange = { v -> vm.updatePatient { it.copy(name = v) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("姓名 *") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = p.age,
+                            onValueChange = { v -> vm.updatePatient { it.copy(age = v.filter { it.isDigit() || it == '.' }.take(5)) } },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("年龄 *") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                        Column(Modifier.weight(1.5f)) {
+                            Text("年龄单位", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(4.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                catalog.patientFields.ageUnits.forEach { unit ->
+                                    SelectChip(unit.label, p.ageUnit == unit.code, onClick = {
+                                        vm.updatePatient { it.copy(ageUnit = unit.code) }
+                                    })
+                                }
+                            }
+                        }
+                    }
+                    Column {
+                        Text("性别 *", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            catalog.patientFields.genders.forEach { g ->
+                                SelectChip(g.label, p.gender == g.code, onClick = {
+                                    vm.updatePatient { it.copy(gender = g.code) }
+                                })
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = p.occupation,
+                        onValueChange = { v -> vm.updatePatient { it.copy(occupation = v) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("职业") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Column {
+                        Text("婚姻状况", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            catalog.patientFields.maritalStatuses.forEach { status ->
+                                SelectChip(status, p.maritalStatus == status, onClick = {
+                                    vm.updatePatient { it.copy(maritalStatus = if (p.maritalStatus == status) "" else status) }
+                                })
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = p.birthPlace,
+                        onValueChange = { v -> vm.updatePatient { it.copy(birthPlace = v) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("出生地") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = p.address,
+                        onValueChange = { v -> vm.updatePatient { it.copy(address = v) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("现住址") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = p.admissionDate,
+                            onValueChange = { v -> vm.updatePatient { it.copy(admissionDate = v) } },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("入院日期") },
+                            placeholder = { Text("YYYY-MM-DD") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        OutlinedTextField(
+                            value = p.recordDate,
+                            onValueChange = { v -> vm.updatePatient { it.copy(recordDate = v) } },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("记录日期") },
+                            placeholder = { Text("YYYY-MM-DD") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+                    ActionChip("入院日期、记录日期填今天（$today）", onClick = {
+                        vm.updatePatient { it.copy(admissionDate = today, recordDate = today) }
+                    })
+                    Column {
+                        Text("病史陈述者", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            catalog.patientFields.sources.forEach { source ->
+                                SelectChip(source, p.source == source, onClick = {
+                                    vm.updatePatient { it.copy(source = source) }
+                                })
+                            }
+                        }
+                    }
+                    Column {
+                        Text("可靠程度", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            catalog.patientFields.reliabilities.forEach { r ->
+                                SelectChip(r, p.reliability == r, onClick = {
+                                    vm.updatePatient { it.copy(reliability = r) }
+                                })
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = p.institution,
+                            onValueChange = { v -> vm.updatePatient { it.copy(institution = v) } },
+                            modifier = Modifier.weight(1.4f),
+                            label = { Text("实习医院 / 科室") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        OutlinedTextField(
+                            value = p.ward,
+                            onValueChange = { v -> vm.updatePatient { it.copy(ward = v) } },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("病区") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = p.bedNo,
+                            onValueChange = { v -> vm.updatePatient { it.copy(bedNo = v) } },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("床号") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        OutlinedTextField(
+                            value = p.recorder,
+                            onValueChange = { v -> vm.updatePatient { it.copy(recorder = v) } },
+                            modifier = Modifier.weight(1.4f),
+                            label = { Text("记录者（学生）") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+                    Text(
+                        "出生地、现住址、医院、床号与记录者仅用于本地导出，不会发送给 AI。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Quick actions + local critical banner
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun QuickActions(
+    vm: AppViewModel,
+    record: CaseRecord,
+    localReport: AiReport,
+    hasKey: Boolean,
+    onExport: () -> Unit,
+    onOpenAi: () -> Unit,
+    onOcr: () -> Unit,
+) {
+    val completed = record.status == "completed"
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionChip(
+                text = if (completed) "✓ 已完成 · 点击恢复草稿" else "标记为已完成",
+                onClick = { vm.setStatus(if (completed) "draft" else "completed") },
+            )
+            ActionChip("导出 / 复制", onClick = onExport)
+            ActionChip("拍照识病历", onClick = onOcr)
+            ActionChip(if (hasKey) "AI 审核" else "AI 审核（需配置）", onClick = {
+                onOpenAi()
+                vm.runAi(AiPrompts.MODE_REVIEW)
+            })
+        }
+        val critical = localReport.issues.filter { it.severity == "critical" }
+        if (critical.isNotEmpty()) {
+            Surface(
+                onClick = onOpenAi,
+                shape = RoundedCornerShape(14.dp),
+                color = CriticalContainer(),
+                contentColor = CriticalColor(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Warning, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("自动检查发现 ${critical.size} 项临床警示", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            critical.first().message,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section card, guided HPI panel and field renderers
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun SectionCard(
+    vm: AppViewModel,
+    state: AppState,
+    section: SectionDef,
+    index: Int,
+    record: CaseRecord,
+    progress: TemplateProgress,
+    guideOpen: Boolean,
+    onToggleGuide: () -> Unit,
+    onGenerateHpi: () -> Unit,
+) {
+    val done = progress.sectionDone[section.id] ?: 0
+    val total = progress.sectionTotal[section.id] ?: 0
+    val hasAnyValue = section.fields.any { it.type != "computed" && record.values[it.id].isNullOrBlank().not() }
+    val normalCount = section.fields.count {
+        !it.normal.isNullOrBlank() && it.type != "computed" && RecordEngine.isApplicable(it, record.patient)
+    }
+    var confirmNormal by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val complete = total > 0 && done == total
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (complete) SuccessColor().copy(alpha = 0.15f) else MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (complete) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = SuccessColor(), modifier = Modifier.size(16.dp))
+                        } else {
+                            Text(
+                                "${index + 1}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(section.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
+                        if (total > 0) {
+                            Text(
+                                "$done/$total",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (complete) SuccessColor() else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(
+                                "选填",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (section.subtitle.isNotBlank()) {
+                        Text(
+                            section.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (section.id == "hpi" || normalCount > 0 || hasAnyValue) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (section.id == "hpi") {
+                        ActionChip(if (guideOpen) "收起引导式采集" else "引导式采集", onClick = onToggleGuide)
+                    }
+                    if (normalCount > 0) {
+                        ActionChip("一键正常", onClick = {
+                            if (hasAnyValue) confirmNormal = true else vm.applyNormal(section.id)
+                        })
+                    }
+                    if (hasAnyValue) {
+                        ActionChip("清空本节", onClick = { confirmClear = true })
+                    }
+                }
+            }
+            if (section.id == "hpi" && guideOpen) {
+                HpiGuidePanel(vm, state.catalog, record, onGenerate = onGenerateHpi)
+            }
+            section.fields.forEach { field ->
+                FieldBlock(vm, record, field)
+            }
+        }
+    }
+
+    if (confirmNormal) {
+        AlertDialog(
+            onDismissRequest = { confirmNormal = false },
+            title = { Text("填入正常结果？") },
+            text = { Text("「${section.title}」已有填写内容，将用正常结果覆盖其中 $normalCount 个可预设字段（数值类字段不受影响）。是否继续？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.applyNormal(section.id)
+                    confirmNormal = false
+                }) { Text("填入正常") }
+            },
+            dismissButton = { TextButton(onClick = { confirmNormal = false }) { Text("取消") } },
+        )
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空「${section.title}」？") },
+            text = { Text("将清空本节所有已填写内容，且无法撤销。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.clearSection(section.id)
+                    confirmClear = false
+                }) { Text("清空", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun HpiGuidePanel(vm: AppViewModel, catalog: Catalog, record: CaseRecord, onGenerate: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "引导式采集 · 按提示填写后一键合成",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Text(
+                "只需要填写知道的片段；合成后可继续在现病史中修改。引导内容仅本机保存，不会出现在病历正文中。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            catalog.hpiGuide.forEach { step ->
+                OutlinedTextField(
+                    value = record.values[step.key].orEmpty(),
+                    onValueChange = { vm.updateValue(step.key, it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(step.label) },
+                    placeholder = { Text(step.placeholder) },
+                    minLines = 1,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ),
+                )
+            }
+            Button(onClick = onGenerate, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("合成现病史草稿")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionRow(suggestions: List<String>, onClick: (String) -> Unit) {
+    if (suggestions.isEmpty()) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        suggestions.forEach { s ->
+            ActionChip(text = s, onClick = { onClick(s) })
+        }
+    }
+}
+
+@Composable
+private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
+    val value = record.values[field.id].orEmpty()
+    val today = remember { RecordEngine.todayYmd() }
+    val label = field.label + if (field.required && field.type != "computed") " *" else ""
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        when {
+            field.type == "computed" -> {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(field.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("由身高、体重自动计算", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(
+                            RecordEngine.computedDisplay(field, record.values),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            field.appliesTo == "female" && record.patient.gender != "female" -> {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "「${field.label}」仅女性填写，当前不适用" + if (record.patient.gender.isBlank()) "（请先选择性别）" else "",
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            field.type == "multi" || field.type == "select" -> {
+                val isMulti = field.type == "multi"
+                val selected = if (isMulti) RecordEngine.parseMulti(value) else listOf(value).filter { it.isNotBlank() }
+                Text(label, style = MaterialTheme.typography.titleSmall)
+                if (field.hint.isNotBlank()) {
+                    Text(field.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    field.options.forEach { option ->
+                        val isSelected = option in selected
+                        SelectChip(option, isSelected, onClick = {
+                            val next = if (isMulti) RecordEngine.toggleMulti(value, option, field.options) else if (isSelected) "" else option
+                            vm.updateValue(field.id, next)
+                        })
+                    }
+                }
+                if (!isMulti && value.isNotBlank() && value !in field.options) {
+                    Text(
+                        "当前值：$value（不在预设选项中，可重新点选）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            field.type == "date" -> {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { vm.updateValue(field.id, it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(label) },
+                    placeholder = { Text(field.placeholder.ifBlank { "YYYY-MM-DD" }) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    trailingIcon = {
+                        TextButton(
+                            onClick = { vm.updateValue(field.id, today) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) { Text("今天", style = MaterialTheme.typography.labelMedium) }
+                    },
+                    supportingText = if (field.hint.isNotBlank()) {
+                        { Text(field.hint, style = MaterialTheme.typography.labelSmall) }
+                    } else null,
+                )
+            }
+            field.type == "number" -> {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { vm.updateValue(field.id, it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(label) },
+                    placeholder = if (field.placeholder.isNotBlank()) ({ Text(field.placeholder) }) else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    suffix = if (field.unit.isNotBlank()) {
+                        { Text(field.unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    } else null,
+                    supportingText = if (field.hint.isNotBlank()) {
+                        { Text(field.hint, style = MaterialTheme.typography.labelSmall) }
+                    } else null,
+                )
+            }
+            field.type == "textarea" -> {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { vm.updateValue(field.id, it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(label) },
+                    placeholder = if (field.placeholder.isNotBlank()) ({ Text(field.placeholder) }) else null,
+                    minLines = field.rows ?: 2,
+                    maxLines = 24,
+                    shape = RoundedCornerShape(12.dp),
+                    supportingText = if (field.hint.isNotBlank()) {
+                        { Text(field.hint, style = MaterialTheme.typography.labelSmall) }
+                    } else null,
+                )
+                SuggestionRow(field.suggestions) { s ->
+                    vm.updateValue(field.id, RecordEngine.applySuggestion(field, value, s))
+                }
+            }
+            else -> {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { vm.updateValue(field.id, it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(label) },
+                    placeholder = if (field.placeholder.isNotBlank()) ({ Text(field.placeholder) }) else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    supportingText = if (field.hint.isNotBlank()) {
+                        { Text(field.hint, style = MaterialTheme.typography.labelSmall) }
+                    } else null,
+                )
+                SuggestionRow(field.suggestions) { s ->
+                    vm.updateValue(field.id, RecordEngine.applySuggestion(field, value, s))
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Checklist tab
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ChecklistPane(vm: AppViewModel, template: Template, record: CaseRecord, listState: LazyListState) {
+    val items = template.checklist.filter { RecordEngine.isItemApplicable(it, record.patient) }
+    val groups = items.groupBy { it.group }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "checklist-intro") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                Text(
+                    "问诊清单用于自查是否逐项询问（类似 Mini-CEX / OSCE 评分表）：勾选状态仅保存在本机，不进入病历正文；未确认的重点条目会在自动检查中提醒。",
+                    modifier = Modifier.padding(14.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        groups.forEach { (group, groupItems) ->
+            item(key = "group-$group") {
+                ChecklistGroupCard(vm, group, groupItems, record)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChecklistGroupCard(vm: AppViewModel, group: String, items: List<ChecklistItem>, record: CaseRecord) {
+    val done = items.count { record.checklist[it.id] == true }
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(group, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(
+                    "$done/${items.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (done == items.size) SuccessColor() else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { if (items.isEmpty()) 0f else done.toFloat() / items.size },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = if (done == items.size) SuccessColor() else MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            items.forEach { item ->
+                val checked = record.checklist[item.id] == true
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.toggleChecklist(item.id) }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = checked, onCheckedChange = { vm.toggleChecklist(item.id) })
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            textDecoration = if (checked) TextDecoration.LineThrough else null,
+                        )
+                        if (item.priority == "high") {
+                            Spacer(Modifier.height(2.dp))
+                            StatusBadge(
+                                "重点",
+                                MaterialTheme.colorScheme.tertiaryContainer,
+                                MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Export sheet content
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ExportSheetContent(
+    record: CaseRecord,
+    template: Template,
+    onExportPdf: () -> Unit,
+    onExportPng: () -> Unit,
+    onCopyText: () -> Unit,
+    onShareText: () -> Unit,
+    onExportRecord: () -> Unit,
+    onExportBackup: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("导出与分享", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "「${record.patient.name.ifBlank { "未命名患者" }} · ${template.name}」",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onClick = onExportPdf, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Text("导出标准病历 PDF（A4 多页，推荐）")
+        }
+        OutlinedButton(onClick = onExportPng, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Text("导出标准病历图片（PNG 长图）")
+        }
+        Text(
+            "标准病历版式：A4 纸、标题「入院记录」、患者信息栏、主诉/现病史/各章节/签名栏及页码，自动保存到手机「下载/EasyCase」文件夹，可直接打印或提交。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        OutlinedButton(onClick = onCopyText, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Text("复制病历全文（纯文本）")
+        }
+        OutlinedButton(onClick = onShareText, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Text("分享 / 发送病历全文")
+        }
+        OutlinedButton(onClick = onExportRecord, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Text("导出结构化病历（.json，可导入电脑端）")
+        }
+        OutlinedButton(onClick = onExportBackup, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Text("导出全部病历备份（.json）")
+        }
+        Text(
+            "JSON 文件保留全部结构化字段和勾选状态，可在 Android 与 Windows 端之间互相导入；纯文本适合直接粘贴到教学作业或文档。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OcrSheetContent(
+    text: String,
+    onTextChange: (String) -> Unit,
+    busy: Boolean,
+    error: String,
+    onCamera: () -> Unit,
+    onGallery: () -> Unit,
+    onAi: () -> Unit,
+    onAppendHpi: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("拍照识病历", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "拍摄纸质病历、问诊笔记或检查单，或从相册选择图片；文字识别在本机离线完成。校对后交给 AI，按当前科室模板整理到主诉、现病史、既往史、查体等字段，并给出可逐项核对应用的建议。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onCamera, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("拍照") }
+            OutlinedButton(onClick = onGallery, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("从相册选择") }
+        }
+        if (busy) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("正在识别文字，请稍候…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (error.isNotBlank()) {
+            Surface(shape = RoundedCornerShape(12.dp), color = CriticalContainer(), modifier = Modifier.fillMaxWidth()) {
+                Text(error, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = CriticalColor())
+            }
+        }
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("识别到的文字（可校对修改）") },
+            placeholder = { Text("识别结果会显示在这里，也可以直接粘贴或手动输入文字……") },
+            minLines = 6,
+            maxLines = 12,
+            enabled = !busy,
+            shape = RoundedCornerShape(12.dp),
+        )
+        Button(onClick = onAi, enabled = !busy && text.isNotBlank(), modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+            Text("AI 整理并完善病历")
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onAppendHpi, enabled = !busy && text.isNotBlank(), shape = RoundedCornerShape(12.dp)) { Text("填入现病史") }
+            TextButton(onClick = onCopy, enabled = text.isNotBlank()) { Text("复制识别文字") }
+        }
+        Text(
+            "「AI 整理并完善病历」需要先在「设置 → AI 助手」中配置 API Key；未配置时仍可拍照识别文字，再点「填入现病史」后手动整理。识别文字只有在你点击上述按钮后才会写入病历。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

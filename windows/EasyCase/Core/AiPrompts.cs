@@ -1,0 +1,383 @@
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace EasyCase.Core;
+
+/// <summary>
+/// Prompt builders and JSON parser. Mirrors android/.../core/AiPrompts.kt.
+/// Privacy: patient name, address, institution, bed number and recorder are NEVER sent to the model.
+/// </summary>
+public static class AiPrompts
+{
+    public const string ModeReview = "review";
+    public const string ModeComplete = "complete";
+    public const string ModePolish = "polish";
+    public const string ModeOcr = "ocr";
+
+    public static string BuildContext(Template template, CaseRecord record, Catalog catalog)
+    {
+        var p = record.Patient;
+        var gender = catalog.PatientFields.Genders.FirstOrDefault(g => g.Code == p.Gender)?.Label ?? "未填";
+        var unit = catalog.PatientFields.AgeUnits.FirstOrDefault(u => u.Code == p.AgeUnit)?.Label ?? "";
+        var sb = new StringBuilder();
+        sb.AppendLine($"【科室模板】{template.Name}（{template.Department}）");
+        sb.AppendLine($"【模板质控要点】{template.AiFocus}");
+        sb.AppendLine($"【患者信息（已隐去身份）】性别：{gender}；年龄：{(p.Age.Trim().Length > 0 ? p.Age.Trim() : "未填")}{unit}；职业：{(p.Occupation.Trim().Length > 0 ? p.Occupation.Trim() : "未填")}；婚姻：{(p.MaritalStatus.Trim().Length > 0 ? p.MaritalStatus.Trim() : "未填")}");
+
+        sb.AppendLine("【已填写病历内容】");
+        var filled = 0;
+        foreach (var section in template.Sections)
+        {
+            foreach (var field in section.Fields)
+            {
+                if (field.Type == "computed" || !RecordEngine.IsApplicable(field, p)) continue;
+                var value = RecordEngine.ValueOf(record.Values, field.Id).Trim();
+                if (value.Length == 0) continue;
+                filled++;
+                sb.AppendLine($"- {section.Title}｜{field.Label} [{field.Id}]：{value.Replace("\n", " / ")}");
+            }
+        }
+        if (filled == 0) sb.AppendLine("（暂无已填写内容）");
+
+        var missing = new List<string>();
+        foreach (var section in template.Sections)
+        {
+            foreach (var field in section.Fields)
+            {
+                if (field.Type is "computed" or "number" or "date") continue;
+                if (!field.Required || !RecordEngine.IsApplicable(field, p)) continue;
+                if (string.IsNullOrWhiteSpace(RecordEngine.ValueOf(record.Values, field.Id)))
+                    missing.Add($"{section.Title}｜{field.Label} [{field.Id}]");
+            }
+        }
+        sb.AppendLine("【未填写的必填项（文本类）】");
+        if (missing.Count == 0) sb.AppendLine("（无）");
+        else foreach (var m in missing) sb.AppendLine("- " + m);
+
+        sb.AppendLine("【问诊清单情况】");
+        var applicable = template.Checklist.Where(it => RecordEngine.IsItemApplicable(it, p)).ToList();
+        var done = applicable.Count(it => record.Checklist.TryGetValue(it.Id, out var c) && c);
+        var uncheckedHigh = applicable.Where(it => it.Priority == "high" && !(record.Checklist.TryGetValue(it.Id, out var c) && c)).ToList();
+        sb.AppendLine($"已确认 {done}/{applicable.Count} 项；未确认的重点条目：{(uncheckedHigh.Count == 0 ? "无" : string.Join("；", uncheckedHigh.Select(i => i.Text)))}");
+
+        sb.AppendLine("【可修改字段ID清单（fieldId 只能取自此表）】");
+        foreach (var section in template.Sections)
+        {
+            foreach (var field in section.Fields)
+            {
+                if (field.Type == "computed") continue;
+                sb.AppendLine($"- {field.Id}｜{field.Label}｜{section.Title}｜{(field.Required ? "必填" : "选填")}｜{field.Type}");
+            }
+        }
+
+        var localFlags = RecordEngine.MatchRedFlags(record, template);
+        if (localFlags.Count > 0)
+        {
+            sb.AppendLine("【本地红旗规则命中（仅供参考，请独立判断）】");
+            foreach (var flag in localFlags) sb.AppendLine("- " + flag);
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    private const string SurveyNote =
+        "注：以上清单中的既往疾病、过敏史、用药、家族史等“否认/无”类条目，若病历中没有明确记录，不得默认推断为“否认”；如需补全，请使用【待核实】提示。";
+
+    public static List<ChatTurn> ReviewMessages(Template template, CaseRecord record, Catalog catalog)
+    {
+        const string system =
+            """
+            你是“易病历”临床病历质控与教学助手，服务对象是医学生和规培医生。请依据给定科室模板审核这份病历，帮助发现缺漏、逻辑问题和临床风险，并给出可执行的改进建议。
+            必须遵守：
+            1. 仅基于提供的病历内容进行评价，不编造患者信息、检查结果或既往史。
+            2. 不替代上级医师的诊疗决策；发现危及生命的警示信号时，明确建议立即按临床规范处理。
+            3. 使用规范、简洁的中文医学术语，语气像认真负责的带教老师。
+            4. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+            {"score": 0, "summary": "总体评价（2-4 句）", "issues": [{"severity": "critical|warning|info", "fieldId": "字段ID或空字符串", "title": "简短标题", "message": "具体问题与依据", "suggestion": "修改建议"}], "redFlags": ["需要立即关注的临床警示"], "differentials": ["结合本病例的鉴别诊断思路：疾病名——支持点/不支持点/待排检查"], "questions": ["建议下一步追问或核对的问题"], "patches": []}
+            5. 评分（0-100）参考：必填项完整性 50%，病史内在质量与逻辑 25%，专科查体与辅助检查的针对性 15%，诊断、鉴别诊断与诊疗计划的合理性 10%。存在重大缺漏、逻辑矛盾或明显错误时应降低评分。
+            6. issues 按严重程度排序，最多 12 条，尽量具体到字段；fieldId 必须来自【可修改字段ID清单】，无法对应时填空字符串。不要逐个罗列所有空白字段（本地检查已提示），请聚焦内容质量、逻辑一致性和临床思维。
+            7. redFlags 只列真正需要警惕的临床风险，没有则给空数组；differentials 必须结合本病例已有信息，不要只罗列病名；questions 面向医学生下一步应追问或核对的问题，最多 8 条。
+            8. patches 固定为空数组 []。
+            """;
+        var user = BuildContext(template, record, catalog) + "\n\n请审核以上病历，并按要求输出 JSON。";
+        return new List<ChatTurn> { new("system", system), new("user", user) };
+    }
+
+    public static List<ChatTurn> CompleteMessages(Template template, CaseRecord record, Catalog catalog)
+    {
+        var p = record.Patient;
+        var candidates = new List<string>();
+        foreach (var section in template.Sections)
+        {
+            foreach (var field in section.Fields)
+            {
+                if (field.Type is "computed" or "number" or "date") continue;
+                if (!field.Required || !RecordEngine.IsApplicable(field, p)) continue;
+                if (!string.IsNullOrWhiteSpace(RecordEngine.ValueOf(record.Values, field.Id))) continue;
+                var opts = field.Options.Count > 0 ? "；可选值：" + string.Join(" / ", field.Options) : "";
+                var sug = field.Suggestions.Count > 0 ? "；常用表述：" + string.Join(" / ", field.Suggestions.Take(3)) : "";
+                var ph = field.Placeholder.Trim().Length > 0 ? "；示例：" + field.Placeholder : "";
+                candidates.Add($"- {field.Id}｜{section.Title}｜{field.Label}{ph}{opts}{sug}");
+            }
+        }
+        const string system =
+            """
+            你是“易病历”临床病历完善助手，帮助医学生把病历草稿补充完整。请针对【待补全字段】给出可以直接粘贴的完整草稿。
+            必须遵守：
+            1. 只能依据已有病历内容进行合理推断；严禁编造具体的检查数值、既往疾病、过敏史、用药、家族史、发病时间等事实性信息。
+            2. 若某字段无法从已有信息推断，请给出以“【待核实】”开头的规范化草稿或追问式占位（例如“【待核实】有无高血压、糖尿病病史及用药情况”），而不是下断言。
+            3. 保留已有信息的原意，使用规范的中文医学术语，符合该字段的书写要求；value 必须是该字段完整的新文本，而不是只写新增部分。
+            4. 不符合患者情况的字段（例如男性患者的月经史、与本次就诊无关的专科内容）不要生成补全。
+            5. 最多 12 条 patches，优先补全必填项；没有把握的字段降低 confidence。
+            6. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+            {"score": 0, "summary": "补全思路说明（2-3 句）", "issues": [], "redFlags": [], "differentials": [], "questions": ["仍需向患者或上级医师核实的问题"], "patches": [{"fieldId": "字段ID", "value": "完整的新文本", "reason": "依据或为何需要核实", "confidence": "high|medium|low"}]}
+            """;
+        var user = new StringBuilder();
+        user.Append(BuildContext(template, record, catalog)).AppendLine().AppendLine();
+        user.AppendLine("【待补全字段】");
+        if (candidates.Count == 0) user.AppendLine("（无：文本类必填项均已填写。请仅返回 summary 说明无需补全，patches 为空数组。）");
+        else foreach (var c in candidates) user.AppendLine(c);
+        user.AppendLine(SurveyNote);
+        user.Append("请按要求输出 JSON。");
+        return new List<ChatTurn> { new("system", system), new("user", user.ToString()) };
+    }
+
+    public static List<ChatTurn> PolishMessages(Template template, CaseRecord record, Catalog catalog)
+    {
+        var p = record.Patient;
+        var candidates = new List<string>();
+        foreach (var section in template.Sections)
+        {
+            foreach (var field in section.Fields)
+            {
+                if (field.Id.StartsWith("_guide.", StringComparison.Ordinal) || field.Type is not ("text" or "textarea")) continue;
+                if (!RecordEngine.IsApplicable(field, p)) continue;
+                var value = RecordEngine.ValueOf(record.Values, field.Id).Trim();
+                if (value.Length > 0) candidates.Add($"- {field.Id}｜{section.Title}｜{field.Label}｜当前字数 {value.Length}");
+            }
+        }
+        const string system =
+            """
+            你是“易病历”临床病历润色助手，帮助医学生把已填写的病历内容修改得更规范、精炼、条理清晰。
+            必须遵守：
+            1. 严格保留原文的全部事实信息：不得新增或删除症状、体征、时间、数值、剂量、阴阳性结论和诊断；不得改变原意。
+            2. 仅优化医学术语、句式、逻辑顺序、条理和客观性（例如把口语改为规范书面语、按时间顺序重组现病史、使诊断依据分条更清晰）。
+            3. 原文存在矛盾、缺漏或可疑之处时，不要臆测修改，把它写进 questions 供核实。
+            4. 只对确实需要修改的字段输出 patch；不需要修改的字段不要输出。value 必须是修改后的完整文本。
+            5. 最多 12 条 patches。只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+            {"score": 0, "summary": "润色说明（2-3 句）", "issues": [], "redFlags": [], "differentials": [], "questions": ["需要核实的问题"], "patches": [{"fieldId": "字段ID", "value": "润色后的完整文本", "reason": "修改说明", "confidence": "high|medium|low"}]}
+            """;
+        var user = new StringBuilder();
+        user.Append(BuildContext(template, record, catalog)).AppendLine().AppendLine();
+        user.AppendLine("【可润色字段（已填写）】");
+        if (candidates.Count == 0) user.AppendLine("（无：暂无可润色的文本内容。）");
+        else foreach (var c in candidates) user.AppendLine(c);
+        user.Append("请按要求输出 JSON。");
+        return new List<ChatTurn> { new("system", system), new("user", user.ToString()) };
+    }
+
+    public static List<ChatTurn> OcrMessages(Template template, CaseRecord record, Catalog catalog, string ocrText)
+    {
+        const string system =
+            """
+            你是“易病历”病历整理助手。用户通过拍照识别（OCR）得到了一段纸质病历、问诊记录或查体笔记的文字，其中可能存在错别字、识别错误、顺序混乱、口语化表达和缺漏信息。
+            请把这段文字准确整理并映射到当前病历模板的对应字段，同时在不编造事实的前提下帮助完善病历。
+            必须遵守：
+            1. 只使用【OCR 识别文字】中明确出现的事实，以及【已填写病历内容】中的已有信息；严禁编造 OCR 中没有的检查数值、既往史、过敏史、用药、家族史、时间等事实。
+            2. 对 OCR 明显识别错误的医学术语可结合上下文纠正，并在 reason 中注明“已按上下文纠正 OCR 错字”。
+            3. OCR 未提供、但该字段为必填或重要缺项时，可用“【待核实】”开头的规范化追问或占位草稿补全，不得下断言。
+            4. 如果 OCR 文字同时涉及多个字段（例如主诉、现病史、既往史、查体、诊断），请分别输出对应的 patch；每个 value 是该字段完整的新文本。
+            5. 不符合患者情况的字段（如男性患者的月经史、无关专科内容）不要生成。
+            6. 最多 16 条 patches；OCR 中无法归属或含糊的内容写进 questions 供人工核对。
+            7. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+            {"score": 0, "summary": "整理思路说明（2-3 句）", "issues": [], "redFlags": [], "differentials": [], "questions": ["需要人工核对的问题"], "patches": [{"fieldId": "字段ID", "value": "完整的新文本", "reason": "来自 OCR 的哪段内容或补全依据", "confidence": "high|medium|low"}]}
+            """;
+        var user = new StringBuilder();
+        user.Append(BuildContext(template, record, catalog)).AppendLine().AppendLine();
+        user.AppendLine("【OCR 识别文字（经用户初步校对）】");
+        user.AppendLine(ocrText.Trim());
+        user.AppendLine();
+        user.Append("请按要求输出 JSON。");
+        return new List<ChatTurn> { new("system", system), new("user", user.ToString()) };
+    }
+
+    public static List<ChatTurn> ChatMessages(Template template, CaseRecord record, Catalog catalog, IReadOnlyList<ChatTurn> history)
+    {
+        var system =
+            "你是“易病历”AI 临床带教助手，正在协助医学生分析当前这份病历。\n" +
+            "要求：\n" +
+            "1. 仅基于提供的病历内容和通用医学知识回答，不编造患者信息；信息不足时明确说明需要补充什么。\n" +
+            "2. 回答简洁、分点、可操作，使用规范中文医学术语，像带教老师一样解释“为什么”。\n" +
+            "3. 不替代上级医师决策；涉及危急情况时，先提示立即按临床规范处置。\n" +
+            "4. 如果用户要求修改病历，请说明可以在「审核/补全/润色」中一键生成修改建议；不要声称你已经修改了病历。\n\n" +
+            "【当前病历上下文】\n" + BuildContext(template, record, catalog);
+        var turns = new List<ChatTurn> { new("system", system) };
+        var recent = history.TakeLast(12).SkipWhile(t => t.Role != "user").ToList();
+        turns.AddRange(recent);
+        return turns;
+    }
+}
+
+public static class AiParser
+{
+    private static string Str(JsonNode? node)
+    {
+        if (node is JsonValue value)
+        {
+            if (value.TryGetValue<string>(out var s)) return s.Trim();
+            return value.ToJsonString().Trim();
+        }
+        return "";
+    }
+
+    private static IEnumerable<JsonNode> Arr(JsonObject root, string key) =>
+        root[key] is JsonArray arr ? arr.Where(n => n is not null).Select(n => n!) : Enumerable.Empty<JsonNode>();
+
+    private static JsonObject? ExtractObject(string content)
+    {
+        var text = (content ?? "").Trim();
+        if (text.StartsWith("```", StringComparison.Ordinal))
+        {
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"^```[a-zA-Z]*\s*", "");
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"\s*```$", "");
+        }
+        var start = text.IndexOf('{');
+        var end = text.LastIndexOf('}');
+        if (start < 0 || end <= start) return null;
+        try { return JsonNode.Parse(text[start..(end + 1)]) as JsonObject; }
+        catch { return null; }
+    }
+
+    private static string ElementText(JsonNode? el)
+    {
+        if (el is JsonValue) return Str(el);
+        if (el is JsonObject obj)
+        {
+            var name = Str(obj["name"]);
+            if (name.Length == 0) name = Str(obj["disease"]);
+            if (name.Length == 0) name = Str(obj["title"]);
+            var support = Str(obj["support"]);
+            if (support.Length == 0) support = Str(obj["supports"]);
+            var against = Str(obj["against"]);
+            if (against.Length == 0) against = Str(obj["againstSupport"]);
+            var desc = Str(obj["description"]);
+            if (desc.Length == 0) desc = Str(obj["detail"]);
+            if (name.Length > 0 && (support.Length > 0 || against.Length > 0))
+            {
+                var parts = new List<string> { name };
+                if (support.Length > 0) parts.Add("支持：" + support);
+                if (against.Length > 0) parts.Add("不支持/待排：" + against);
+                return string.Join("；", parts);
+            }
+            if (name.Length > 0 && desc.Length > 0) return $"{name}：{desc}";
+            if (name.Length > 0) return name;
+            return desc;
+        }
+        return "";
+    }
+
+    private static string NormalizeSeverity(string raw)
+    {
+        var s = (raw ?? "").ToLowerInvariant();
+        if (s.Contains("crit") || s.Contains("error") || s.Contains("high") || s.Contains("严重") || s.Contains("危急")) return "critical";
+        if (s.Contains("info") || s.Contains("low") || s.Contains("提示")) return "info";
+        return "warning";
+    }
+
+    private static string NormalizeConfidence(string raw)
+    {
+        var s = (raw ?? "").ToLowerInvariant();
+        if (s.Contains("high") || s.Contains("高")) return "high";
+        if (s.Contains("low") || s.Contains("低")) return "low";
+        return "medium";
+    }
+
+    public static AiReport Parse(string content, string mode, Template template)
+    {
+        var root = ExtractObject(content);
+        if (root is null)
+        {
+            var text = (content ?? "").Trim();
+            return new AiReport
+            {
+                Source = "ai", Mode = mode, Score = 0,
+                Summary = text.Length == 0 ? "AI 未返回有效内容，请重试。" : text[..Math.Min(4000, text.Length)],
+            };
+        }
+        var score = int.TryParse(Str(root["score"]), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sc)
+            ? sc
+            : double.TryParse(Str(root["score"]), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sd) ? (int)sd : 0;
+        score = Math.Clamp(score, 0, 100);
+        var summary = Str(root["summary"]);
+        if (summary.Length == 0) summary = mode == AiPrompts.ModeReview ? "AI 审核完成。" : "AI 处理完成。";
+        var fields = RecordEngine.FieldMap(template);
+
+        var issues = new List<ReviewIssue>();
+        foreach (var el in Arr(root, "issues"))
+        {
+            if (el is not JsonObject obj) continue;
+            var message = Str(obj["message"]);
+            var title = Str(obj["title"]);
+            if (title.Length == 0) title = "AI 提示";
+            if (message.Length == 0 && title == "AI 提示") continue;
+            var fieldId = Str(obj["fieldId"]);
+            if (fieldId.Length == 0) fieldId = Str(obj["field"]);
+            if (!fields.TryGetValue(fieldId, out var field) || field.Type == "computed") fieldId = "";
+            var sectionId = fieldId.Length > 0 ? RecordEngine.Locate(template, fieldId)?.Section.Id ?? "" : "";
+            var suggestion = Str(obj["suggestion"]);
+            if (suggestion.Length == 0) suggestion = Str(obj["advice"]);
+            issues.Add(new ReviewIssue
+            {
+                Severity = NormalizeSeverity(Str(obj["severity"])),
+                FieldId = fieldId,
+                SectionId = sectionId,
+                Title = title,
+                Message = message,
+                Suggestion = suggestion,
+            });
+            if (issues.Count >= 16) break;
+        }
+        var redFlags = Arr(root, "redFlags").Select(ElementText).Where(s => s.Length > 0).Take(10).ToList();
+        var differentials = Arr(root, "differentials").Select(ElementText).Where(s => s.Length > 0).Take(10).ToList();
+        var questions = Arr(root, "questions").Select(ElementText).Where(s => s.Length > 0).Take(10).ToList();
+
+        var patches = new List<AiPatch>();
+        if (mode != AiPrompts.ModeReview)
+        {
+            foreach (var el in Arr(root, "patches"))
+            {
+                if (el is not JsonObject obj) continue;
+                var fieldId = Str(obj["fieldId"]);
+                if (fieldId.Length == 0) fieldId = Str(obj["field"]);
+                var value = Str(obj["value"]);
+                if (value.Length == 0) value = Str(obj["newValue"]);
+                var located = RecordEngine.Locate(template, fieldId);
+                if (located is null || located.Value.Field.Type == "computed" || value.Length == 0) continue;
+                if (patches.Any(p => p.FieldId == fieldId)) continue;
+                var reason = Str(obj["reason"]);
+                if (reason.Length == 0) reason = Str(obj["explanation"]);
+                patches.Add(new AiPatch
+                {
+                    FieldId = fieldId,
+                    SectionTitle = located.Value.Section.Title,
+                    Label = located.Value.Field.Label,
+                    Value = value,
+                    Reason = reason,
+                    Confidence = NormalizeConfidence(Str(obj["confidence"])),
+                });
+                if (patches.Count >= 20) break;
+            }
+        }
+        return new AiReport
+        {
+            Source = "ai",
+            Mode = mode,
+            Score = mode == AiPrompts.ModeReview ? score : 0,
+            Summary = summary,
+            Issues = issues.OrderBy(i => i.Severity switch { "critical" => 0, "warning" => 1, _ => 2 }).ToList(),
+            RedFlags = redFlags,
+            Differentials = differentials,
+            Questions = questions,
+            Patches = patches,
+        };
+    }
+}

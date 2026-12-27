@@ -1,0 +1,218 @@
+package app.easycase.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Female
+import androidx.compose.material.icons.rounded.Healing
+import androidx.compose.material.icons.rounded.LocalHospital
+import androidx.compose.material.icons.rounded.PregnantWoman
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+fun templateIcon(icon: String): ImageVector = when (icon) {
+    "lung" -> Icons.Rounded.Air
+    "heart" -> Icons.Rounded.Favorite
+    "stomach" -> Icons.Rounded.Restaurant
+    "brain" -> Icons.Rounded.Psychology
+    "thyroid" -> Icons.Rounded.Science
+    "surgery" -> Icons.Rounded.Healing
+    "bone" -> Icons.Rounded.AccessibilityNew
+    "gyne" -> Icons.Rounded.Female
+    "ob" -> Icons.Rounded.PregnantWoman
+    "child" -> Icons.Rounded.ChildCare
+    "emergency" -> Icons.Rounded.Warning
+    else -> Icons.Rounded.LocalHospital
+}
+
+/** Soft tinted circle that carries the department icon and accent colour. */
+@Composable
+fun TemplateAvatar(accentHex: String, icon: String, size: Dp = 44.dp) {
+    val accent = parseHexColor(accentHex)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .background(accent.copy(alpha = 0.14f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            templateIcon(icon),
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(size * 0.52f),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ActionChip(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = if (enabled) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+        contentColor = if (enabled) MaterialTheme.colorScheme.onSecondaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SelectChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (selected) {
+                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+            }
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun StatusBadge(text: String, background: Color, foreground: Color, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = background,
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = foreground,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun SeverityBadge(severity: String) {
+    val color = severityColor(severity)
+    val label = when (severity) {
+        "critical" -> "临床警示"
+        "warning" -> "待完善"
+        else -> "提示"
+    }
+    StatusBadge(label, color.copy(alpha = 0.14f), color)
+}
+
+@Composable
+fun BulletLine(text: String, color: Color = MaterialTheme.colorScheme.onSurface) {
+    Row(verticalAlignment = Alignment.Top) {
+        Box(
+            Modifier
+                .padding(top = 7.dp)
+                .size(5.dp)
+                .background(color.copy(alpha = 0.7f), CircleShape)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
+    }
+}
+
+@Composable
+fun EmptyHint(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier.padding(vertical = 8.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+fun formatUpdated(iso: String): String {
+    if (iso.isBlank()) return ""
+    return try {
+        val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val date = parser.parse(iso) ?: return iso
+        val out = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+        out.format(date)
+    } catch (_: Exception) {
+        iso.take(16).replace('T', ' ')
+    }
+}
+
+fun confidenceLabel(confidence: String): String = when (confidence) {
+    "high" -> "把握较高"
+    "low" -> "把握较低 · 需重点核实"
+    else -> "把握中等 · 需核实"
+}

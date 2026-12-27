@@ -1,0 +1,28 @@
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.idea/
+android/captures/
+*.iml
+
+# Windows / .NET
+windows/**/bin/
+windows/**/obj/
+windows/EasyCase/publish/
+windows/.vs/
+*.user
+
+# Release binaries are uploaded to S3 / GitHub Releases, not committed to git
+release/*.zip
+release/*.apk
+release/*.exe
+release/*.pdf
+release/*.png
+
+# Secrets & local logs (never commit API keys, S3 keys, admin tokens)
+*.keystore
+*.jks
+secrets*
+*.log
+.dev.vars

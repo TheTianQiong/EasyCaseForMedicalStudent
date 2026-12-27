@@ -1,0 +1,359 @@
+package app.easycase.core
+
+import app.easycase.data.AiPatch
+import app.easycase.data.AiReport
+import app.easycase.data.AppJson
+import app.easycase.data.CaseRecord
+import app.easycase.data.Catalog
+import app.easycase.data.ChatTurn
+import app.easycase.data.FieldDef
+import app.easycase.data.ReviewIssue
+import app.easycase.data.Template
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/**
+ * Prompt builders shared (by spec) with the Windows client.
+ * Privacy: patient name, address, institution, bed number and recorder are NEVER sent to the model.
+ */
+object AiPrompts {
+    const val MODE_REVIEW = "review"
+    const val MODE_COMPLETE = "complete"
+    const val MODE_POLISH = "polish"
+    const val MODE_OCR = "ocr"
+
+    private fun line(label: String, value: String): String = "- $label：$value"
+
+    fun buildContext(template: Template, record: CaseRecord, catalog: Catalog): String {
+        val p = record.patient
+        val gender = catalog.patientFields.genders.firstOrNull { it.code == p.gender }?.label ?: "未填"
+        val unit = catalog.patientFields.ageUnits.firstOrNull { it.code == p.ageUnit }?.label ?: ""
+        val sb = StringBuilder()
+        sb.appendLine("【科室模板】${template.name}（${template.department}）")
+        sb.appendLine("【模板质控要点】${template.aiFocus}")
+        sb.appendLine("【患者信息（已隐去身份）】性别：$gender；年龄：${p.age.ifBlank { "未填" }}$unit；职业：${p.occupation.ifBlank { "未填" }}；婚姻：${p.maritalStatus.ifBlank { "未填" }}")
+
+        sb.appendLine("【已填写病历内容】")
+        var filled = 0
+        for (section in template.sections) {
+            for (field in section.fields) {
+                if (field.type == "computed" || !RecordEngine.isApplicable(field, p)) continue
+                val value = record.values[field.id]?.trim().orEmpty()
+                if (value.isEmpty()) continue
+                filled++
+                sb.appendLine(line("${section.title}｜${field.label} [${field.id}]", value.replace("\n", " / ")))
+            }
+        }
+        if (filled == 0) sb.appendLine("（暂无已填写内容）")
+
+        val missing = mutableListOf<String>()
+        for (section in template.sections) {
+            for (field in section.fields) {
+                if (field.type == "computed" || field.type == "number" || field.type == "date") continue
+                if (!field.required || !RecordEngine.isApplicable(field, p)) continue
+                if (record.values[field.id].isNullOrBlank()) missing.add("${section.title}｜${field.label} [${field.id}]")
+            }
+        }
+        sb.appendLine("【未填写的必填项（文本类）】")
+        if (missing.isEmpty()) sb.appendLine("（无）") else missing.forEach { sb.appendLine("- $it") }
+
+        sb.appendLine("【问诊清单情况】")
+        val applicable = template.checklist.filter { RecordEngine.isItemApplicable(it, p) }
+        val done = applicable.count { record.checklist[it.id] == true }
+        val uncheckedHigh = applicable.filter { it.priority == "high" && record.checklist[it.id] != true }
+        sb.appendLine("已确认 $done/${applicable.size} 项；未确认的重点条目：${uncheckedHigh.joinToString("；") { it.text }.ifEmpty { "无" }}")
+
+        sb.appendLine("【可修改字段ID清单（fieldId 只能取自此表）】")
+        for (section in template.sections) {
+            for (field in section.fields) {
+                if (field.type == "computed") continue
+                sb.appendLine("- ${field.id}｜${field.label}｜${section.title}｜${if (field.required) "必填" else "选填"}｜${field.type}")
+            }
+        }
+
+        val localFlags = RecordEngine.matchRedFlags(record, template)
+        if (localFlags.isNotEmpty()) {
+            sb.appendLine("【本地红旗规则命中（仅供参考，请独立判断）】")
+            localFlags.forEach { sb.appendLine("- $it") }
+        }
+        return sb.toString().trimEnd()
+    }
+
+    private fun surveyNote(): String =
+        "注：以上清单中的既往疾病、过敏史、用药、家族史等“否认/无”类条目，若病历中没有明确记录，不得默认推断为“否认”；如需补全，请使用【待核实】提示。"
+
+    fun reviewMessages(template: Template, record: CaseRecord, catalog: Catalog): List<ChatTurn> {
+        val system = """
+你是“易病历”临床病历质控与教学助手，服务对象是医学生和规培医生。请依据给定科室模板审核这份病历，帮助发现缺漏、逻辑问题和临床风险，并给出可执行的改进建议。
+必须遵守：
+1. 仅基于提供的病历内容进行评价，不编造患者信息、检查结果或既往史。
+2. 不替代上级医师的诊疗决策；发现危及生命的警示信号时，明确建议立即按临床规范处理。
+3. 使用规范、简洁的中文医学术语，语气像认真负责的带教老师。
+4. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+{"score": 0, "summary": "总体评价（2-4 句）", "issues": [{"severity": "critical|warning|info", "fieldId": "字段ID或空字符串", "title": "简短标题", "message": "具体问题与依据", "suggestion": "修改建议"}], "redFlags": ["需要立即关注的临床警示"], "differentials": ["结合本病例的鉴别诊断思路：疾病名——支持点/不支持点/待排检查"], "questions": ["建议下一步追问或核对的问题"], "patches": []}
+5. 评分（0-100）参考：必填项完整性 50%，病史内在质量与逻辑 25%，专科查体与辅助检查的针对性 15%，诊断、鉴别诊断与诊疗计划的合理性 10%。存在重大缺漏、逻辑矛盾或明显错误时应降低评分。
+6. issues 按严重程度排序，最多 12 条，尽量具体到字段；fieldId 必须来自【可修改字段ID清单】，无法对应时填空字符串。不要逐个罗列所有空白字段（本地检查已提示），请聚焦内容质量、逻辑一致性和临床思维。
+7. redFlags 只列真正需要警惕的临床风险，没有则给空数组；differentials 必须结合本病例已有信息，不要只罗列病名；questions 面向医学生下一步应追问或核对的问题，最多 8 条。
+8. patches 固定为空数组 []。
+            """.trim()
+        val user = buildContext(template, record, catalog) + "\n\n请审核以上病历，并按要求输出 JSON。"
+        return listOf(ChatTurn("system", system), ChatTurn("user", user))
+    }
+
+    fun completeMessages(template: Template, record: CaseRecord, catalog: Catalog): List<ChatTurn> {
+        val p = record.patient
+        val candidates = mutableListOf<String>()
+        for (section in template.sections) {
+            for (field in section.fields) {
+                if (field.type == "computed" || field.type == "number" || field.type == "date") continue
+                if (!field.required || !RecordEngine.isApplicable(field, p)) continue
+                if (record.values[field.id].isNullOrBlank()) {
+                    val opts = if (field.options.isNotEmpty()) "；可选值：${field.options.joinToString(" / ")}" else ""
+                    val sug = if (field.suggestions.isNotEmpty()) "；常用表述：${field.suggestions.take(3).joinToString(" / ")}" else ""
+                    candidates.add("- ${field.id}｜${section.title}｜${field.label}${if (field.placeholder.isNotBlank()) "；示例：${field.placeholder}" else ""}$opts$sug")
+                }
+            }
+        }
+        val system = """
+你是“易病历”临床病历完善助手，帮助医学生把病历草稿补充完整。请针对【待补全字段】给出可以直接粘贴的完整草稿。
+必须遵守：
+1. 只能依据已有病历内容进行合理推断；严禁编造具体的检查数值、既往疾病、过敏史、用药、家族史、发病时间等事实性信息。
+2. 若某字段无法从已有信息推断，请给出以“【待核实】”开头的规范化草稿或追问式占位（例如“【待核实】有无高血压、糖尿病病史及用药情况”），而不是下断言。
+3. 保留已有信息的原意，使用规范的中文医学术语，符合该字段的书写要求；value 必须是该字段完整的新文本，而不是只写新增部分。
+4. 不符合患者情况的字段（例如男性患者的月经史、与本次就诊无关的专科内容）不要生成补全。
+5. 最多 12 条 patches，优先补全必填项；没有把握的字段降低 confidence。
+6. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+{"score": 0, "summary": "补全思路说明（2-3 句）", "issues": [], "redFlags": [], "differentials": [], "questions": ["仍需向患者或上级医师核实的问题"], "patches": [{"fieldId": "字段ID", "value": "完整的新文本", "reason": "依据或为何需要核实", "confidence": "high|medium|low"}]}
+            """.trim()
+        val user = buildString {
+            append(buildContext(template, record, catalog))
+            appendLine()
+            appendLine()
+            appendLine("【待补全字段】")
+            if (candidates.isEmpty()) appendLine("（无：文本类必填项均已填写。请仅返回 summary 说明无需补全，patches 为空数组。）")
+            else candidates.forEach { appendLine(it) }
+            appendLine(surveyNote())
+            append("请按要求输出 JSON。")
+        }
+        return listOf(ChatTurn("system", system), ChatTurn("user", user))
+    }
+
+    fun polishMessages(template: Template, record: CaseRecord, catalog: Catalog): List<ChatTurn> {
+        val p = record.patient
+        val candidates = mutableListOf<String>()
+        for (section in template.sections) {
+            for (field in section.fields) {
+                if (field.id.startsWith("_guide.") || (field.type != "text" && field.type != "textarea")) continue
+                if (!RecordEngine.isApplicable(field, p)) continue
+                val value = record.values[field.id]?.trim().orEmpty()
+                if (value.isNotEmpty()) candidates.add("- ${field.id}｜${section.title}｜${field.label}｜当前字数 ${value.length}")
+            }
+        }
+        val system = """
+你是“易病历”临床病历润色助手，帮助医学生把已填写的病历内容修改得更规范、精炼、条理清晰。
+必须遵守：
+1. 严格保留原文的全部事实信息：不得新增或删除症状、体征、时间、数值、剂量、阴阳性结论和诊断；不得改变原意。
+2. 仅优化医学术语、句式、逻辑顺序、条理和客观性（例如把口语改为规范书面语、按时间顺序重组现病史、使诊断依据分条更清晰）。
+3. 原文存在矛盾、缺漏或可疑之处时，不要臆测修改，把它写进 questions 供核实。
+4. 只对确实需要修改的字段输出 patch；不需要修改的字段不要输出。value 必须是修改后的完整文本。
+5. 最多 12 条 patches。只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+{"score": 0, "summary": "润色说明（2-3 句）", "issues": [], "redFlags": [], "differentials": [], "questions": ["需要核实的问题"], "patches": [{"fieldId": "字段ID", "value": "润色后的完整文本", "reason": "修改说明", "confidence": "high|medium|low"}]}
+        """.trim()
+        val user = buildString {
+            append(buildContext(template, record, catalog))
+            appendLine()
+            appendLine()
+            appendLine("【可润色字段（已填写）】")
+            if (candidates.isEmpty()) appendLine("（无：暂无可润色的文本内容。）")
+            else candidates.forEach { appendLine(it) }
+            append("请按要求输出 JSON。")
+        }
+        return listOf(ChatTurn("system", system), ChatTurn("user", user))
+    }
+
+    fun ocrMessages(template: Template, record: CaseRecord, catalog: Catalog, ocrText: String): List<ChatTurn> {
+        val system = """
+你是“易病历”病历整理助手。用户通过拍照识别（OCR）得到了一段纸质病历、问诊记录或查体笔记的文字，其中可能存在错别字、识别错误、顺序混乱、口语化表达和缺漏信息。
+请把这段文字准确整理并映射到当前病历模板的对应字段，同时在不编造事实的前提下帮助完善病历。
+必须遵守：
+1. 只使用【OCR 识别文字】中明确出现的事实，以及【已填写病历内容】中的已有信息；严禁编造 OCR 中没有的检查数值、既往史、过敏史、用药、家族史、时间等事实。
+2. 对 OCR 明显识别错误的医学术语可结合上下文纠正，并在 reason 中注明“已按上下文纠正 OCR 错字”。
+3. OCR 未提供、但该字段为必填或重要缺项时，可用“【待核实】”开头的规范化追问或占位草稿补全，不得下断言。
+4. 如果 OCR 文字同时涉及多个字段（例如主诉、现病史、既往史、查体、诊断），请分别输出对应的 patch；每个 value 是该字段完整的新文本。
+5. 不符合患者情况的字段（如男性患者的月经史、无关专科内容）不要生成。
+6. 最多 16 条 patches；OCR 中无法归属或含糊的内容写进 questions 供人工核对。
+7. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+{"score": 0, "summary": "整理思路说明（2-3 句）", "issues": [], "redFlags": [], "differentials": [], "questions": ["需要人工核对的问题"], "patches": [{"fieldId": "字段ID", "value": "完整的新文本", "reason": "来自 OCR 的哪段内容或补全依据", "confidence": "high|medium|low"}]}
+        """.trim()
+        val user = buildString {
+            append(buildContext(template, record, catalog))
+            appendLine()
+            appendLine()
+            appendLine("【OCR 识别文字（经用户初步校对）】")
+            appendLine(ocrText.trim())
+            appendLine()
+            append("请按要求输出 JSON。")
+        }
+        return listOf(ChatTurn("system", system), ChatTurn("user", user))
+    }
+
+    fun chatMessages(template: Template, record: CaseRecord, catalog: Catalog, history: List<ChatTurn>): List<ChatTurn> {
+        val system = """
+你是“易病历”AI 临床带教助手，正在协助医学生分析当前这份病历。
+要求：
+1. 仅基于提供的病历内容和通用医学知识回答，不编造患者信息；信息不足时明确说明需要补充什么。
+2. 回答简洁、分点、可操作，使用规范中文医学术语，像带教老师一样解释“为什么”。
+3. 不替代上级医师决策；涉及危急情况时，先提示立即按临床规范处置。
+4. 如果用户要求修改病历，请说明可以在「审核/补全/润色」中一键生成修改建议；不要声称你已经修改了病历。
+
+【当前病历上下文】
+${buildContext(template, record, catalog)}
+        """.trim()
+        val turns = mutableListOf(ChatTurn("system", system))
+        // keep the latest 12 turns, starting from a user turn
+        val recent = history.takeLast(12).dropWhile { it.role != "user" }
+        turns.addAll(recent)
+        return turns
+    }
+}
+
+object AiParser {
+    private fun str(el: JsonElement?): String = when (el) {
+        is JsonPrimitive -> el.contentOrNull.orEmpty().trim()
+        else -> ""
+    }
+
+    private fun arr(root: JsonObject, key: String): List<JsonElement> = (root[key] as? JsonArray)?.toList() ?: emptyList()
+
+    private fun extractObject(content: String): JsonObject? {
+        var text = content.trim()
+        if (text.startsWith("```")) {
+            text = text.replace(Regex("^```[a-zA-Z]*\\s*"), "").replace(Regex("\\s*```$"), "")
+        }
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            AppJson.parseToJsonElement(text.substring(start, end + 1)) as? JsonObject
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun elementText(el: JsonElement): String {
+        if (el is JsonPrimitive) return el.contentOrNull.orEmpty().trim()
+        if (el is JsonObject) {
+            val name = str(el["name"]).ifEmpty { str(el["disease"]).ifEmpty { str(el["title"]) } }
+            val support = str(el["support"]).ifEmpty { str(el["supports"]) }
+            val against = str(el["against"]).ifEmpty { str(el["againstSupport"]) }
+            val desc = str(el["description"]).ifEmpty { str(el["detail"]) }
+            return when {
+                name.isNotEmpty() && (support.isNotEmpty() || against.isNotEmpty()) ->
+                    listOf(name, if (support.isNotEmpty()) "支持：$support" else "", if (against.isNotEmpty()) "不支持/待排：$against" else "").filter { it.isNotEmpty() }.joinToString("；")
+                name.isNotEmpty() && desc.isNotEmpty() -> "$name：$desc"
+                name.isNotEmpty() -> name
+                desc.isNotEmpty() -> desc
+                else -> ""
+            }
+        }
+        return ""
+    }
+
+    private fun normalizeSeverity(raw: String): String {
+        val s = raw.lowercase()
+        return when {
+            s.contains("crit") || s.contains("error") || s.contains("high") || s.contains("严重") || s.contains("危急") -> "critical"
+            s.contains("info") || s.contains("low") || s.contains("提示") -> "info"
+            else -> "warning"
+        }
+    }
+
+    private fun normalizeConfidence(raw: String): String {
+        val s = raw.lowercase()
+        return when {
+            s.contains("high") || s.contains("高") -> "high"
+            s.contains("low") || s.contains("低") -> "low"
+            else -> "medium"
+        }
+    }
+
+    fun parse(content: String, mode: String, template: Template): AiReport {
+        val root = extractObject(content)
+            ?: return AiReport(
+                source = "ai", mode = mode, score = 0,
+                summary = content.trim().take(4000).ifEmpty { "AI 未返回有效内容，请重试。" },
+            )
+        val score = str(root["score"]).toDoubleOrNull()?.toInt()?.coerceIn(0, 100) ?: 0
+        val summary = str(root["summary"]).ifEmpty { if (mode == AiPrompts.MODE_REVIEW) "AI 审核完成。" else "AI 处理完成。" }
+        val fields = RecordEngine.fieldMap(template)
+
+        val issues = mutableListOf<ReviewIssue>()
+        for (el in arr(root, "issues")) {
+            val obj = el as? JsonObject ?: continue
+            val message = str(obj["message"])
+            val title = str(obj["title"]).ifEmpty { "AI 提示" }
+            if (message.isEmpty() && title == "AI 提示") continue
+            var fieldId = str(obj["fieldId"]).ifEmpty { str(obj["field"]) }
+            val field = fields[fieldId]
+            if (field == null || field.type == "computed") fieldId = ""
+            val sectionId = if (fieldId.isNotEmpty()) RecordEngine.locate(template, fieldId)?.first?.id.orEmpty() else ""
+            issues.add(
+                ReviewIssue(
+                    severity = normalizeSeverity(str(obj["severity"])),
+                    fieldId = fieldId,
+                    sectionId = sectionId,
+                    title = title,
+                    message = message,
+                    suggestion = str(obj["suggestion"]).ifEmpty { str(obj["advice"]) },
+                )
+            )
+            if (issues.size >= 16) break
+        }
+        val redFlags = arr(root, "redFlags").map { elementText(it) }.filter { it.isNotEmpty() }.take(10)
+        val differentials = arr(root, "differentials").map { elementText(it) }.filter { it.isNotEmpty() }.take(10)
+        val questions = arr(root, "questions").map { elementText(it) }.filter { it.isNotEmpty() }.take(10)
+
+        val patches = mutableListOf<AiPatch>()
+        if (mode != AiPrompts.MODE_REVIEW) {
+            for (el in arr(root, "patches")) {
+                val obj = el as? JsonObject ?: continue
+                val fieldId = str(obj["fieldId"]).ifEmpty { str(obj["field"]) }
+                val value = str(obj["value"]).ifEmpty { str(obj["newValue"]) }
+                val located = RecordEngine.locate(template, fieldId) ?: continue
+                if (located.second.type == "computed" || value.isEmpty()) continue
+                if (patches.any { it.fieldId == fieldId }) continue
+                patches.add(
+                    AiPatch(
+                        fieldId = fieldId,
+                        sectionTitle = located.first.title,
+                        label = located.second.label,
+                        value = value,
+                        reason = str(obj["reason"]).ifEmpty { str(obj["explanation"]) },
+                        confidence = normalizeConfidence(str(obj["confidence"])),
+                    )
+                )
+                if (patches.size >= 20) break
+            }
+        }
+        return AiReport(
+            source = "ai",
+            mode = mode,
+            score = if (mode == AiPrompts.MODE_REVIEW) score else 0,
+            summary = summary,
+            issues = issues.sortedBy {
+                when (it.severity) {
+                    "critical" -> 0
+                    "warning" -> 1
+                    else -> 2
+                }
+            },
+            redFlags = redFlags,
+            differentials = differentials,
+            questions = questions,
+            patches = patches,
+        )
+    }
+}

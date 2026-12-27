@@ -1,0 +1,88 @@
+# 架构设计
+
+## 1. 目标与约束
+
+- 目标用户：医学生、实习/规培医师；核心场景是**床旁/问诊现场快速采集**与**回到电脑前整理成规范大病历**。
+- 首期平台：Android（手机，Compose + Material 3）与 Windows（桌面，WinUI 3）。
+- 不要求服务器即可完成全部本地功能；AI 与更新检查是可选网络能力，均为直连用户/项目自己的服务。
+- 科室差异大，模板必须可配置；两端必须读取同一份模板与规则，避免“安卓一套、电脑一套”。
+
+## 2. 总体结构
+
+```
+                    shared/catalog/catalog.json  (唯一事实来源)
+                 /               |                  \
+      Android assets          Windows Assets       tools/build_catalog.py
+            |                       |                       ^
+   Kotlin RecordEngine      C# RecordEngine         Python 模板构建器
+   Kotlin AiPrompts/Parser  C# AiPrompts/AiParser  (12 个科室模板)
+   Compose UI (MD3)         WinUI 3 代码构建 UI
+            \                      /
+         .ecase.json / backup.json 文件互导
+            /                      \
+   MediaStore PDF/PNG       GDI+ → JPEG → 内置 PDF 1.4 写入器 / PNG 长图
+```
+
+- **不引入共享运行时**：Android 与 Windows 各自原生实现，但 `RecordEngine`（进度、自动检查、红旗匹配、文本导出、导入解析）和 `AiPrompts/AiParser` 逐函数镜像，并由相同测试用例（`android/app/src/test/.../CoreTest.kt` 与 `windows/tools/CoreCheck/Program.cs`）约束。
+- 模板内容差异全部收敛在 `catalog.json`：通用模块由 `tools/catalog_common.py` 复用，科室差异通过字段/清单/规则/查体追加实现；新增科室只需在 Python 模板文件中增加一个函数并运行 `python tools/build_catalog.py`。
+
+## 3. 数据与规则模型
+
+- `Template → SectionDef → FieldDef`：字段类型 `text / textarea / select / multi / number / date / computed`；`computed`（如 BMI）不入库，由身高体重实时计算。
+- 每份病历 `CaseRecord`：固定 `patient` 基本信息 + `values: {fieldId: string}` + `checklist: {itemId: true}` + `status(draft/completed)` + 时间戳。
+- 引导式采集值写入 `values` 的 `_guide.*` 键：不计入进度/导出/审核/AI 上下文；合成时才写入 `hpi.story`。
+- `RecordEngine.Progress`：患者基本信息（姓名/性别/年龄）+ 模板必填字段；女性专属字段（`appliesTo=female`）对男性自动跳过。
+- `RecordEngine.LocalReport`：
+  1. 必填项缺失（`warning`，含字段 ID，可点击定位）；
+  2. 生命体征超出参考范围（`warning`）；
+  3. 科室红旗规则 + 生命体征危急提醒（`critical`）；红旗匹配为“任一关键词被肯定提及，且 `requires` 中所有关键词被肯定提及”，并在关键词前 6 个字符内识别否定词（无/未/否认/不伴/无明显…）；
+  4. 重点问诊清单未确认（`info`，同时生成“建议追问”）；
+  5. 主诉缺少持续时间、现病史过短/要素不足（质量提示）。
+  - 评分（0–100）= 75×必填完成率 + 15×重点问诊完成率 + 10×质量检查通过率；仅反映完成度与规范性，不替代 AI 审核。
+
+## 4. Android 端
+
+- 包名 `app.easycase`，`minSdk 26`，`targetSdk 37`；单 Activity + Compose，状态集中在 `AppViewModel`（`StateFlow<AppState>`）。
+- 主要文件：
+  - `core/RecordEngine.kt`、`core/AiClient.kt`、`core/AiPrompts.kt`、`core/MedicalDocument.kt`、`core/OcrHelper.kt`、`core/UpdateClient.kt`、`core/LocalStore.kt`
+  - `ui/HomeScreen.kt`、`ui/TemplatesScreen.kt`、`ui/EditorScreen.kt`、`ui/AiSheet.kt`、`ui/SettingsScreen.kt`、`ui/UpdateSheet.kt`、`ui/AppRoot.kt`
+- 交互：
+  - 首页：概览、12 科室快速开始、搜索、删除确认、导入/备份；
+  - 编辑页：顶部进度 + 撤回/导出入口、“病历内容 / 问诊清单”两个页签；患者基本信息可折叠；各章节卡片支持快捷短语、“一键正常”（有内容时二次确认）、清空本节（确认）、引导式采集；
+  - 顶部 ✨ 打开 AI 底部抽屉（审核/补全/润色 + 病历问答），“点击定位”跳转到对应章节/字段；
+  - 拍照识病历：`ActivityResultContracts.TakePicture`（FileProvider 临时文件）+ `GetContent("image/*")` → ML Kit `text-recognition-chinese` → 可编辑文本 → AI 整理（mode=`ocr`）或填入现病史。
+- 存储：`filesDir/easycase/cases.json`（原子写入 + 350 ms 防抖保存，`onPause/onStop` 立即落盘）；AI 设置与更新渠道在 SharedPreferences；API Key 由 Android Keystore AES-GCM 加密。
+- 标准病历导出：`MedicalDocumentBuilder` 生成块结构 → `MedicalDocumentRenderer`：
+  - PDF：`android.graphics.pdf.PdfDocument`，A4 595×842 pt，多页；字体为系统 sans-serif（中文 Noto Sans CJK），矢量文本；
+  - PNG：Canvas 以 2× 绘制（1191×1684 px/页），多页纵向拼接成长图（浅灰底 + 24 px 间隔）；
+  - 保存：Android 10+ 走 MediaStore `Downloads/EasyCase`，无需存储权限；API 26–28 写入应用外部下载目录。
+- 更新：`UpdateClient.check(channel)` → 返回信息进入 `UpdateSheet`；下载 ZIP → SHA-256 校验 → 解压 APK → FileProvider + `ACTION_VIEW` 调起系统安装器；需要 `REQUEST_INSTALL_PACKAGES` 权限并由用户允许“安装未知应用”。
+
+## 5. Windows 端
+
+- 项目 `windows/EasyCase`：`net9.0-windows10.0.26100.0`，`UseWinUI=true`，非打包（`WindowsPackageType=None`），`WindowsAppSDKSelfContained=true`，x64；主窗口 1600×960 DIP（按窗口 DPI 换算为物理像素并居中，自动适配 150% 缩放屏幕）。
+- UI 采用代码构建（XAML 仅作为页面壳），共享 `Styles.xaml`（浅/深色主题令牌）与 `Ui.cs`（卡片、标签、输入框、`WrapPanel`、对话框、文件选择器等）。
+- 主要文件：
+  - `Core/RecordEngine.cs`、`Core/AiClient.cs`、`Core/AiPrompts.cs`、`Core/MedicalDocument.cs`、`Core/MedicalDocumentRenderer.cs`、`Core/UpdateService.cs`、`Core/AppStore.cs`、`Core/SecretProtector.cs`
+  - `Pages/DashboardPage`、`Pages/TemplatesPage`、`Pages/EditorPage.xaml.cs`（表单）、`Pages/EditorPage.Ai.cs`（AI 抽屉）、`Pages/EditorPage.Ocr.cs`（拍照/OCR）、`Pages/SettingsPage`
+  - `UpdateDialog.cs`、`MainWindow.xaml(.cs)`、`App.xaml(.cs)`
+- 编辑器布局：
+  - 左侧目录（216 DIP）：患者信息 + 13 个章节完成度，点击滚动定位；
+  - 主区域：病历内容 / 问诊清单 切换，表单占满剩余宽度；
+  - **AI 助手为右侧滑出抽屉（560 DIP）**，点击遮罩或“收起 AI 面板”关闭，不挤压病历表单；进入编辑器时隐藏 NavigationView 的汉堡按钮，只保留页面返回按钮，避免位置冲突。
+- 字段同步：`FieldBinding` 维护 `TextBox` 或 chip 面板，外部修改（快捷短语、一键正常、清空、AI patch、OCR 填入）与用户输入都走同一套更新/刷新逻辑，避免全页重建导致焦点丢失；输入停顿 550 ms 后增量刷新自动检查面板。
+- 存储：`%LOCALAPPDATA%\EasyCase\cases.json`、`settings.json`、`secrets.dat`（DPAPI）。450 ms 防抖保存；窗口关闭时 Flush。
+- 标准病历导出：GDI+ 以 144 dpi 渲染每页（1191×1684 px，`System.Drawing.Common 9.0.0`）：
+  - PNG：各页纵向拼接成长图；
+  - PDF：每页编码为 JPEG（质量 92）后由内置 PDF 1.4 写入器封装为 595.28×841.89 pt 的 A4 多页 PDF（无需嵌入字体，规避中文字体授权与乱码问题）；
+  - 排版常量/分页与 Android 版保持一致（54 pt 页边距、标题/信息栏/章节标题与下划线、首行缩进、续页页眉、页脚页码、记录者签名与日期同页）。
+- 拍照识病历：`CameraCaptureUI`（失败自动回退图片选择器）或 `FileOpenPicker` → `Windows.Media.Ocr`（优先 `zh-Hans-CN`）→ 去除 Windows OCR 在汉字间插入的空格并归一化部分标点 → 可编辑文本对话框 → “AI 整理并完善病历”或“填入现病史”。
+- 更新：`UpdateService`（Release-Pages 检查/下载/校验/解压/启动更新脚本）+ `UpdateDialog`（进度条、错误重试、强制更新不显示“稍后”）+ `SettingsPage` 中的渠道/自动检查设置。
+
+## 6. 扩展 iOS / macOS 的建议
+
+1. 继续以 `shared/catalog/catalog.json` 为模板来源，直接打包进 App Bundle；
+2. 用 Swift 重写 `RecordEngine` / `AiPrompts` / `MedicalDocumentBuilder`，复用本文档与 `docs/AI_PROTOCOL.md` 的协议；单元测试沿用同一份测试用例；
+3. iOS 使用 SwiftUI（含 `PhotosPicker` + `VNRecognizeTextRequest` 离线 OCR + `UIGraphicsPDFRenderer`/`ImageRenderer` 导出）；macOS 可用 SwiftUI 菜单栏与三栏 `NavigationSplitView`；
+4. 更新检查复用同一 `/api/v1/check?app=easycase&platform=ios|macos&channel=…`，发布页已支持 `ios/macos` 平台；iOS 需以 ZIP 内含 IPA（或 TestFlight 链接）分发。
+5. 文件互导格式 `.ecase.json` 与 `easycase.backup` 保持不变，三端可互通。
