@@ -3,8 +3,19 @@
 面向医学生与规培医师的**病历采集、书写训练与 AI 质控工具**。先开发 Android 与 Windows 两端（未来可扩展到 iOS / macOS），共享同一套科室模板、病历数据格式、审核规则与 AI 协议。
 
 - 当前版本：`0.1.0(20261227001)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
+- 源码仓库：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent>
 - 发布页：<https://release.878624.xyz/easycase>
+- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.1.0>
 - 应用 ID：`easycase`
+
+## 下载
+
+| 平台 | 缤纷云（主源，推荐） | GitHub（镜像源） | 说明 |
+| --- | --- | --- | --- |
+| Android 8.0+ | [easycase-0.1.0-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.1.0-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.1.0/easycase-0.1.0-android.zip) | ZIP 内含 `easycase-0.1.0.apk`，解压后安装 |
+| Windows 10/11 x64 | [easycase-0.1.0-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.1.0-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.1.0/easycase-0.1.0-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
+
+校验值见 [`release/checksums.json`](release/checksums.json) 与发布说明 [`docs/release-notes-0.1.0.md`](docs/release-notes-0.1.0.md)。
 
 > ⚠️ 本工具用于医学教学与病历书写训练，**不替代医院电子病历系统、上级医师诊疗决策及临床规范**。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒，危急情况请立即按临床规范处置。
 
@@ -29,7 +40,7 @@
 | Android | Windows |
 | --- | --- |
 | ![Android 首页](docs/screenshots/android-home.png) | ![Windows 工作台](docs/screenshots/windows-home.png) |
-| ![Android 病历编辑](docs/screenshots/android-editor.png) | ![Windows 三栏布局与 AI 抽屉](docs/screenshots/windows-editor.png) |
+| ![Android 病历编辑](docs/screenshots/android-editor.png) | ![Windows 病历编辑与 AI 抽屉](docs/screenshots/windows-editor.png) |
 | ![Android 自动检查与 AI 助手](docs/screenshots/android-ai-check.png) | ![Android 问诊清单](docs/screenshots/android-checklist.png) |
 | ![Android 拍照识别文字](docs/screenshots/android-ocr.png) | ![标准病历导出版式预览](docs/screenshots/standard-record-preview.png) |
 
@@ -117,7 +128,7 @@ rm -f publish/win-x64/EasyCase.pdb
 - 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.1.0(20261227001)`；版本源为 `version.properties`。
 - Android：`versionName=0.1.0`，`BuildConfig.BUILD_NUMBER=20261227001`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122701`，满足 Android ≤ 2,100,000,000 的限制）。
 - Windows：`UpdateService.CurrentVersion/CurrentBuild` 与 `.csproj` 的 `InformationalVersion` 保持一致。
-- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.1.0&currentBuild=20261227001`。
+- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.1.0&currentBuild=20261227001`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
 - 客户端行为：下载更新 ZIP → 校验 SHA-256 → Android 解压 APK 并调起系统安装器（需允许“安装未知应用”）；Windows 解压后由 PowerShell 脚本等待进程退出、robocopy 覆盖当前程序目录并重启（病历数据位于 `%LOCALAPPDATA%\EasyCase`，不受影响）。
 - 发布物（缤纷云禁止直接下载 APK，故 Android 以 ZIP 分发）：
   - `release/easycase-0.1.0-android.zip`（内含 `easycase-0.1.0.apk`）
@@ -130,6 +141,7 @@ rm -f publish/win-x64/EasyCase.pdb
 - [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) — 模板 catalog、病历记录、导入导出与标准病历版式
 - [docs/AI_PROTOCOL.md](docs/AI_PROTOCOL.md) — AI 请求/JSON 响应协议、脱敏规则与各模式提示词
 - [docs/RELEASE.md](docs/RELEASE.md) — 打包、校验值、S3/GitHub 发布与 Release-Pages 配置
+- [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 0.1.0 发布说明（与 GitHub Release / 发布页文案一致）
 
 ## 已知限制与后续方向
 

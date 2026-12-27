@@ -1,0 +1,176 @@
+# 发布、校验与自动更新
+
+本文档说明易病历 EasyCase 的版本号规则、构建打包、S3 与 GitHub 双源上传、Release-Pages 配置以及客户端自动更新流程。**所有密钥（S3 AK/SK、发布页管理口令）只通过环境变量或交互方式提供，不写入仓库与文档。**
+
+## 1. 版本号规则
+
+统一展示格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.1.0(20261227001)`。
+
+| 位置 | 字段 | 当前值 | 说明 |
+| --- | --- | --- | --- |
+| `version.properties` | `versionName` | `0.1.0` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261227001` | 12 位：日期 + 当日序号（001 起） |
+| `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
+| `android/app/build.gradle.kts` | `versionCode` | `2026122701` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261227001` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.1.0` / `0.1.0(20261227001)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.1.0"` / `20261227001L` | 传给更新检查 |
+
+发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
+
+## 2. 构建与打包
+
+### Android
+
+```bash
+cd android
+./gradlew :app:testDebugUnitTest :app:assembleRelease
+# 产物：android/app/build/outputs/apk/release/app-release.apk
+```
+
+将 APK 重命名并压缩为 ZIP（缤纷云禁止 `.apk` 直链下载，自动更新下载的也是 ZIP，由客户端解压出 APK）：
+
+```bash
+cp android/app/build/outputs/apk/release/app-release.apk /tmp/easycase-0.1.0.apk
+python - <<'PY'
+import zipfile
+with zipfile.ZipFile('release/easycase-0.1.0-android.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+    z.write('/tmp/easycase-0.1.0.apk', 'easycase-0.1.0.apk')
+PY
+```
+
+### Windows（x64，非打包，自包含）
+
+```bash
+cd windows/tools/CoreCheck && dotnet run -c Release        # 核心规则 + 标准病历 PDF/PNG 渲染测试
+cd ../../EasyCase
+dotnet build EasyCase.csproj -c Release -p:Platform=x64
+dotnet publish EasyCase.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o publish/win-x64
+# 关键：publish 不会带上编译后的 XAML 资源，需从 build 输出复制，否则启动崩溃
+BIN=bin/x64/Release/net9.0-windows10.0.26100.0
+cp $BIN/{App,MainWindow,Styles}.xbf $BIN/EasyCase.pri publish/win-x64/
+mkdir -p publish/win-x64/Pages && cp $BIN/Pages/*.xbf publish/win-x64/Pages/
+rm -f publish/win-x64/EasyCase.pdb
+```
+
+压缩为 `release/easycase-0.1.0-windows-x64.zip`（ZIP 根目录直接包含 `EasyCase.exe` 与运行时文件，解压即用）。
+
+### 校验值
+
+打包后生成/更新 `release/checksums.json`（SHA-256、MD5、字节数）：
+
+```bash
+sha256sum release/easycase-0.1.0-*.zip
+md5sum release/easycase-0.1.0-*.zip
+```
+
+0.1.0(20261227001) 产物：
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.1.0-android.zip` | 33,672,339 | `63bd7e670cdb87cd39f07548d4d0dea42bf73ecb45c8f19ac9fbec1de7a8f541` | `0781906c4d3992dd711556b3040a03f0` |
+| `easycase-0.1.0-windows-x64.zip` | 95,473,955 | `f2ab80a98b8b8093e83f0e8ff3fa3f342113172d9337b2204c4874b5a882ab67` | `dc3b64642edb35884c47fb8f2038c60f` |
+
+> `release/*.zip`、`*.apk` 在 `.gitignore` 中忽略，不提交到 Git 仓库；只提交 `release/checksums.json`、`docs/release-notes-*.md` 等文本。
+
+## 3. 缤纷云 S3（主下载源）
+
+- 桶：`software-release`，端点：`s3.bitiful.net`，区域：`cn-east-1`
+- 项目前缀：`easycase/`，公网访问地址：`https://software-release.s3.bitiful.net/easycase/<文件名>`
+- 上传脚本 `tools/upload_s3.py` 使用 AWS Signature V4，凭证只从环境变量读取：
+
+```bash
+export S3_AK='...'   # 子用户 release 的 Access Key
+export S3_SK='...'   # Secret Key（不要写入脚本/文档/命令历史）
+python tools/upload_s3.py \
+  release/easycase-0.1.0-android.zip easycase/easycase-0.1.0-android.zip \
+  release/easycase-0.1.0-windows-x64.zip easycase/easycase-0.1.0-windows-x64.zip
+```
+
+脚本连接超时为 900 秒（大文件上传较慢）；上传后可用 `curl -I` 核对 `Content-Length` 与 `ETag`（等于 MD5）。
+
+## 4. GitHub 仓库与 Release（镜像源）
+
+- 仓库：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent>（公开，`main` 分支）
+- 本机推送：`github.com:443` 可能被重置，`origin` 使用 SSH 443：
+
+```bash
+git remote set-url origin ssh://git@ssh.github.com:443/TheTianQiong/EasyCaseForMedicalStudent.git
+git push origin main
+```
+
+- 创建 Release 并上传两个 ZIP（`gh` 已登录 TheTianQiong）：
+
+```bash
+gh release create v0.1.0 \
+  release/easycase-0.1.0-android.zip release/easycase-0.1.0-windows-x64.zip \
+  --repo TheTianQiong/EasyCaseForMedicalStudent --target main \
+  --title "易病历 EasyCase 0.1.0(20261227001)" \
+  --notes-file docs/release-notes-0.1.0.md
+```
+
+- 资产地址：`https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.1.0/<文件名>`。
+- 大文件上传失败（408/超时）可单独补传：`gh release upload v0.1.0 <文件> --repo ... --clobber`。
+
+## 5. Release-Pages 发布页配置
+
+- 站点：<https://release.878624.xyz>，应用页：<https://release.878624.xyz/easycase>
+- 源码项目：`C:\Users\Tian_Qiong\Desktop\Projects\Release-Pages`（结构：`config → apps[] → channels[] → platforms[] → downloads[]`）
+- 管理接口：`GET/PUT https://release.878624.xyz/api/admin/config`，请求头 `Authorization: Bearer <发布页管理口令>`；PUT 体为 `{"config": {...}}`。口令由用户提供，不写入仓库；用 `curl --data-binary @file` 提交避免中文编码问题，修改前先 GET 备份现有配置。
+- 0.1.0 的应用条目要点（`C:\tmp\easycase_app.json` 为生成结果示例，不提交）：
+  - `id: "easycase"`，`name: "易病历 EasyCase"`，`accentColor: "#0F766E"`，`homepage/repoUrl` 指向 GitHub 仓库，`enabled: true`
+  - 渠道：`stable`（正式版）、`beta`（测试版），均 `enabled`，版本 `0.1.0` / build `20261227001` / `releaseDate: 2026-12-27`，`forceUpdate: false`，`minSupportedVersion: "0.1.0"`（低于 0.1.0 的版本会被强制更新）
+  - 平台：`android` 与 `windows`
+    - Android 下载：`s3-android-zip`（primary，`https://software-release.s3.bitiful.net/easycase/easycase-0.1.0-android.zip`）+ `github-android-zip`（备用）
+    - Windows 下载：`s3-win-zip`（primary，`https://software-release.s3.bitiful.net/easycase/easycase-0.1.0-windows-x64.zip`）+ `github-win-zip`（备用）
+    - 每个下载项均带 `sha256` / `md5` / `size`，与 `release/checksums.json` 一致
+
+### 更新检查接口
+
+```
+GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.1.0&currentBuild=20261227001
+GET https://release.878624.xyz/api/v1/latest?app=easycase
+```
+
+返回关键字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `latestVersion` / `latestBuild` | 渠道最新版本与构建号 |
+| `updateAvailable` | 将 `(latestVersion, latestBuild)` 与 `(currentVersion, currentBuild)` 比较 |
+| `forceUpdate` | 渠道 `forceUpdate` 为真，或 `currentVersion` 低于 `minSupportedVersion`（仅当有更新时生效） |
+| `download` | 主下载项（primary）：`url`、`sha256`、`md5`、`size` |
+| `downloads` | 该平台全部下载项，客户端按顺序尝试下载，失败自动切换镜像 |
+| `channels` | 该应用所有启用的渠道（用于设置页展示） |
+| `notes` / `releaseDate` | 更新说明与发布日期（更新弹窗展示） |
+
+验证示例（0.1.0 已发布时）：
+
+- `currentVersion=0.1.0&currentBuild=20261227001` → `updateAvailable=false`
+- `currentVersion=0.0.9&currentBuild=20261226001` → `updateAvailable=true`，`download.url` 为主源 S3 地址且哈希、大小正确
+- `channel=beta` 返回 `channelLabel=测试版`
+
+### 发新版本时更新发布页
+
+1. 准备好新 ZIP 并上传 S3 与 GitHub Release（tag `v<versionName>`）；
+2. `GET /api/admin/config` 获取配置并备份；
+3. 修改 `easycase` 渠道下的 `version`、`build`、`releaseDate`、`notes` 与各平台的 `url`/`sha256`/`md5`/`size`（测试版先更新 `beta` 渠道，稳定后同步到 `stable`）；
+4. `PUT /api/admin/config`，确认响应 `ok: true` 且 `warnings` 为空；
+5. 用 `/api/v1/check` 分别验证“同版本无更新 / 旧版本有更新 / beta 渠道”。
+
+## 6. 客户端更新行为
+
+- **Android**（`core/UpdateClient.kt`）：启动 1.5 秒后自动检查（可在设置关闭）→ 下载 ZIP（失败依次尝试 `downloads` 中的镜像）→ 校验 SHA-256 → 解压出 APK → 通过 FileProvider 调起系统安装器。首次需在系统里允许 EasyCase“安装未知应用”；旧版本也会被新版本覆盖升级，病历数据保留。
+- **Windows**（`Core/UpdateService.cs`、`UpdateDialog.cs`）：启动 2.5 秒后静默检查 → 弹窗显示版本与更新说明 → 下载 ZIP → 校验 SHA-256 → 解压到临时目录 → 生成 PowerShell 脚本（等待进程退出、`robocopy` 覆盖安装目录、重启 `EasyCase.exe`）并退出当前进程。若安装目录不可写，需要用户将程序放在可写目录或手动解压覆盖；病历数据位于 `%LOCALAPPDATA%\EasyCase`，不受更新影响。
+- 渠道与自动检查：Android 在 `设置 → 版本与更新`，Windows 在 `设置 → 版本与更新`，默认 `stable`、自动检查开启。
+
+## 7. 发布检查清单
+
+- [ ] `python tools/build_catalog.py` 通过并提交 catalog 变更
+- [ ] Android `:app:testDebugUnitTest :app:assembleRelease` 通过
+- [ ] Windows `CoreCheck` 测试通过，自包含 publish 已复制 `.xbf`/`.pri` 并实测启动
+- [ ] 版本号四处一致（`version.properties`、`.csproj`、`UpdateService.cs`、发布页）
+- [ ] `release/checksums.json` 与 `docs/release-notes-<version>.md` 更新并提交
+- [ ] ZIP 上传 S3 + GitHub Release，`curl -I`/资产列表核对大小与哈希
+- [ ] Release-Pages 配置 PUT 成功，`/api/v1/check` 三组验证通过
+- [ ] 仓库中无密钥（`git grep -iE "S3_AK|S3_SK|Bearer|secret"` 人工复核）
