@@ -82,12 +82,14 @@ md5sum release/easycase-0.1.0-*.zip
 ```bash
 export S3_AK='...'   # 子用户 release 的 Access Key
 export S3_SK='...'   # Secret Key（不要写入脚本/文档/命令历史）
+# 注意：脚本内部已固定 PREFIX="easycase/"，remote 参数只写文件名，不要再加 easycase/ 前缀，
+# 否则会上传到 easycase/easycase/<文件名> 导致正式地址 404。
 python tools/upload_s3.py \
-  release/easycase-0.1.0-android.zip easycase/easycase-0.1.0-android.zip \
-  release/easycase-0.1.0-windows-x64.zip easycase/easycase-0.1.0-windows-x64.zip
+  release/easycase-0.2.0-android.zip easycase-0.2.0-android.zip \
+  release/easycase-0.2.0-windows-x64.zip easycase-0.2.0-windows-x64.zip
 ```
 
-脚本连接超时为 900 秒（大文件上传较慢）；上传后可用 `curl -I` 核对 `Content-Length` 与 `ETag`（等于 MD5）。
+脚本连接超时为 900 秒（大文件上传较慢）；上传后**必须**用 `curl -I` 核对正式地址 `https://software-release.s3.bitiful.net/easycase/<文件名>` 返回 `200` 以及 `Content-Length` 与 `ETag`（等于 MD5），不要只看脚本打印的 HTTP 200。
 
 ## 4. GitHub 仓库与 Release（镜像源）
 
@@ -181,3 +183,17 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - [ ] ZIP 上传 S3 + GitHub Release，`curl -I`/资产列表核对大小与哈希
 - [ ] Release-Pages 配置 PUT 成功，`/api/v1/check` 三组验证通过
 - [ ] 仓库中无密钥（`git grep -iE "S3_AK|S3_SK|Bearer|secret"` 人工复核）
+
+## 8. 0.2.0(20261227002) 发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.2.0-android.zip`（内含 `easycase-0.2.0.apk`，57,974,341 字节） | 34,066,829 | `1508acc05f0e483440217938c887f416967117468c94342a0d683ef7a309880e` | `80d77d201757b269b894a5870cdb6776` |
+| `easycase-0.2.0-windows-x64.zip`（528 个文件，自包含 x64） | 95,610,139 | `da2feb07ae86abfa1a4a8dd679ac49ab89d67735ca063df4d01b3c9c91f423f4` | `5182e088948d2ff0bf4ba19af52f879b` |
+
+- 版本号：`0.2.0(20261227002)`；Android `versionCode=2026122702`；构建日期 2026-12-27（当日第 2 个版本）。
+- S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.2.0-android.zip`、`.../easycase-0.2.0-windows-x64.zip`。
+- GitHub Release：`v0.2.0`（资产同名，tag 目标 `main`）。
+- Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.2.0` / build `20261227002`，`releaseDate: 2026-12-27`，`minSupportedVersion: "0.1.0"`（0.1.0 用户会收到可选更新，不会被强制），下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
+- Windows 发布包新增 `QRCoder.dll`（二维码生成）；publish 后仍需复制 `App.xbf`、`MainWindow.xbf`、`Styles.xbf`、`EasyCase.pri` 与 `Pages/*.xbf`，并确认 `Assets/terms.json`、`Assets/catalog.json` 已随包发布。
+- 校验命令示例：`curl -sSI https://software-release.s3.bitiful.net/easycase/easycase-0.2.0-android.zip | grep -iE "HTTP|content-length|etag"`。

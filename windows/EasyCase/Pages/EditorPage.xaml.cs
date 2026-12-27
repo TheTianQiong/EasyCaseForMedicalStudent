@@ -103,6 +103,7 @@ public sealed partial class EditorPage : Page
         _sectionCards.Clear();
         _sectionCounters.Clear();
         _guideOpen = string.IsNullOrWhiteSpace(RecordEngine.ValueOf(_record.Values, "hpi.story"));
+        ResetConsultIfRecordChanged();
 
         RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -631,6 +632,7 @@ public sealed partial class EditorPage : Page
                 _guideOpen = !_guideOpen;
                 RebuildFormPreservingScroll();
             }, Ico.Edit));
+            actions.Children.Add(Ui.ActionChip(_consultOpen ? "收起智能问诊" : "AI 智能问诊", async (_, _) => await ToggleConsultAsync(), Ico.Sparkle));
         }
         if (normalFields.Count > 0)
         {
@@ -652,6 +654,7 @@ public sealed partial class EditorPage : Page
         stack.Children.Add(actions);
 
         if (section.Id == "hpi" && _guideOpen) stack.Children.Add(BuildGuidePanel());
+        if (section.Id == "hpi" && _consultOpen) stack.Children.Add(BuildConsultPanel());
 
         foreach (var field in section.Fields)
         {
@@ -665,10 +668,61 @@ public sealed partial class EditorPage : Page
     {
         var stack = new StackPanel { Spacing = 8 };
         stack.Children.Add(new TextBlock { Text = "引导式采集 · 按提示填写后一键合成", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnPrimaryContainerBrush") });
-        stack.Children.Add(Ui.Caption("只需要填写知道的片段；合成后可继续在现病史中修改。引导内容仅本机保存，不会出现在病历正文中，也不会发送给 AI。"));
+        stack.Children.Add(Ui.Caption("只需要填写知道的片段；合成后可继续在现病史中修改。病程可直接输入数字并选择单位（数字键盘输入），引导内容仅本机保存，不会出现在病历正文中，也不会发送给 AI。"));
         foreach (var step in Store.Catalog.HpiGuide)
         {
             var captured = step;
+            if (step.Key == RecordEngine.GuideOnset)
+            {
+                stack.Children.Add(Ui.Label("起病时间：病程（数字）+ 单位，自动组合为「数字+单位+前」"));
+                var onsetRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                var num = RecordEngine.ValueOf(_record!.Values, RecordEngine.GuideOnsetNum);
+                var numBox = Ui.Input(num, "如 3", multiline: false).WithHeader("病程");
+                numBox.Width = 110;
+                numBox.InputScope = new InputScope { Names = { new InputScopeName(InputScopeNameValue.Number) } };
+                numBox.TextChanged += (_, _) =>
+                {
+                    if (_suppressEdits) return;
+                    var text = numBox.Text ?? "";
+                    var filtered = new string(text.Where(ch => char.IsDigit(ch) || ch == '.').ToArray());
+                    if (filtered.Length > 5) filtered = filtered[..5];
+                    if (filtered != text)
+                    {
+                        _suppressEdits = true;
+                        numBox.Text = filtered;
+                        numBox.SelectionStart = filtered.Length;
+                        _suppressEdits = false;
+                    }
+                    Store.Mutate(rec => rec.Values[RecordEngine.GuideOnsetNum] = filtered);
+                };
+                onsetRow.Children.Add(numBox);
+                var unitWrap = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                var currentUnit = RecordEngine.ValueOf(_record.Values, RecordEngine.GuideOnsetUnit);
+                if (currentUnit.Length == 0) currentUnit = "天";
+                foreach (var unit in new[] { "分钟", "小时", "天", "周", "月", "年" })
+                {
+                    var u = unit;
+                    unitWrap.Children.Add(Ui.ChipButton(u, currentUnit == u, (_, _) =>
+                    {
+                        Store.Mutate(rec => rec.Values[RecordEngine.GuideOnsetUnit] = u);
+                        RebuildFormPreservingScroll();
+                    }));
+                }
+                onsetRow.Children.Add(unitWrap);
+                stack.Children.Add(onsetRow);
+                var triggerBox = Ui.Input(RecordEngine.ValueOf(_record.Values, RecordEngine.GuideOnset), "如：受凉后出现发热；或：情绪激动时（女性注意与月经、妊娠的关系）", multiline: true, minHeight: 38).WithHeader("起病诱因与具体情况");
+                triggerBox.MaxHeight = 96;
+                triggerBox.TextChanged += (_, _) =>
+                {
+                    if (_suppressEdits) return;
+                    Store.Mutate(rec => rec.Values[captured.Key] = triggerBox.Text);
+                };
+                stack.Children.Add(triggerBox);
+                stack.Children.Add(BuildVoiceButton(
+                    () => RecordEngine.ValueOf(_record.Values, captured.Key),
+                    text => { triggerBox.Text = Dictation.Append(RecordEngine.ValueOf(_record.Values, captured.Key), text); }));
+                continue;
+            }
             var box = Ui.Input(RecordEngine.ValueOf(_record!.Values, step.Key), step.Placeholder, multiline: true, minHeight: 38).WithHeader(step.Label);
             box.MaxHeight = 96;
             box.TextChanged += (_, _) =>
@@ -677,6 +731,9 @@ public sealed partial class EditorPage : Page
                 Store.Mutate(rec => rec.Values[captured.Key] = box.Text);
             };
             stack.Children.Add(box);
+            stack.Children.Add(BuildVoiceButton(
+                () => RecordEngine.ValueOf(_record!.Values, captured.Key),
+                text => { box.Text = Dictation.Append(RecordEngine.ValueOf(_record!.Values, captured.Key), text); }));
         }
         stack.Children.Add(Ui.PrimaryButton("合成现病史草稿", async (_, _) => await GenerateHpiAsync(), Ico.Sparkle));
         return Ui.SoftPanel(stack, Ui.Brush("M3PrimaryContainerBrush"), 14, 16);
@@ -796,6 +853,13 @@ public sealed partial class EditorPage : Page
         else
         {
             container.Children.Add(box);
+        }
+
+        if (field.Type is "text" or "textarea")
+        {
+            container.Children.Add(BuildVoiceButton(
+                () => RecordEngine.ValueOf(_record!.Values, field.Id),
+                text => ApplyExternalValue(field.Id, Dictation.Append(RecordEngine.ValueOf(_record!.Values, field.Id), text))));
         }
 
         if (field.Hint.Length > 0 && field.Type != "textarea") container.Children.Add(Ui.Caption(field.Hint));

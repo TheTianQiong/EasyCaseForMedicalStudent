@@ -171,8 +171,138 @@ public sealed class AppSettings
     public string Model { get; set; } = "deepseek-chat";
     public double Temperature { get; set; } = 0.2;
     public string Theme { get; set; } = "system"; // system | light | dark
+    public string ThemeColor { get; set; } = "teal"; // theme preset id or "system"
     public string UpdateChannel { get; set; } = "stable"; // stable | beta
     public bool AutoCheckUpdate { get; set; } = true;
+    public string SyncSettingsUpdatedAt { get; set; } = "";
+    public string TermsAcceptedVersion { get; set; } = "";
+    public string LastSyncAt { get; set; } = "";
+    // Online OCR (handwriting) and voice input (keys stored separately, never synced)
+    public string OcrPresetId { get; set; } = "bailian-ocr";
+    public string OcrBaseUrl { get; set; } = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+    public string OcrModel { get; set; } = "qwen-vl-ocr-latest";
+    public string VoicePresetId { get; set; } = "system"; // system | siliconflow | custom
+    public string VoiceBaseUrl { get; set; } = "https://api.siliconflow.cn/v1";
+    public string VoiceModel { get; set; } = "FunAudioLLM/SenseVoiceSmall";
+}
+
+// ---------------------------------------------------------------------------
+// Terms of use (shared/legal/terms.json)
+// ---------------------------------------------------------------------------
+
+public sealed class TermsSection
+{
+    public string Heading { get; set; } = "";
+    public List<string> Paragraphs { get; set; } = new();
+}
+
+public sealed class TermsDoc
+{
+    public string Version { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+    public string EffectiveDate { get; set; } = "";
+    public string Intro { get; set; } = "";
+    public string Notice { get; set; } = "";
+    public List<TermsSection> Sections { get; set; } = new();
+    public string Footer { get; set; } = "";
+}
+
+// ---------------------------------------------------------------------------
+// Sync (WebDAV / S3-compatible)
+// ---------------------------------------------------------------------------
+
+public sealed class SyncConfig
+{
+    public string Provider { get; set; } = "none"; // none | webdav | s3
+    public string WebdavUrl { get; set; } = "";
+    public string WebdavUsername { get; set; } = "";
+    public string RemoteDir { get; set; } = "easycase-sync";
+    public string S3Endpoint { get; set; } = "s3.bitiful.net";
+    public string S3Region { get; set; } = "cn-east-1";
+    public string S3Bucket { get; set; } = "";
+    public string S3Prefix { get; set; } = "easycase-sync";
+    public bool S3PathStyle { get; set; }
+    public bool SyncRecords { get; set; } = true;
+    public bool SyncSettings { get; set; }
+    public bool SyncApiKeys { get; set; }
+    public bool AutoSync { get; set; }
+}
+
+public sealed class SyncSecrets
+{
+    public string WebdavPassword { get; set; } = "";
+    public string S3AccessKey { get; set; } = "";
+    public string S3SecretKey { get; set; } = "";
+}
+
+public sealed class SyncableSettings
+{
+    public string ThemeMode { get; set; } = "system";
+    public string ThemeColor { get; set; } = "teal";
+    public string AiPresetId { get; set; } = "deepseek";
+    public string AiBaseUrl { get; set; } = "https://api.deepseek.com/v1";
+    public string AiModel { get; set; } = "deepseek-chat";
+    public double AiTemperature { get; set; } = 0.2;
+    public string UpdateChannel { get; set; } = "stable";
+    public bool AutoCheckUpdate { get; set; } = true;
+    public string AiApiKey { get; set; } = "";
+    public string OcrApiKey { get; set; } = "";
+    public string VoiceApiKey { get; set; } = "";
+    public bool ApiKeysIncluded { get; set; }
+}
+
+public sealed class SyncSettingsDoc
+{
+    public string Kind { get; set; } = "easycase.sync.settings";
+    public int SchemaVersion { get; set; } = 1;
+    public string UpdatedAt { get; set; } = "";
+    public SyncableSettings Settings { get; set; } = new();
+}
+
+public sealed class SyncRunResult
+{
+    public bool Ok { get; set; } = true;
+    public string Message { get; set; } = "";
+    public int PulledNew { get; set; }
+    public int PulledUpdated { get; set; }
+    public int PushedNew { get; set; }
+    public int PushedUpdated { get; set; }
+    public string SettingsAction { get; set; } = "";
+    public List<CaseRecord>? MergedRecords { get; set; }
+    public SyncableSettings? AppliedSettings { get; set; }
+    public string AppliedSettingsUpdatedAt { get; set; } = "";
+}
+
+// ---------------------------------------------------------------------------
+// AI guided HPI consultation (智能问诊)
+// ---------------------------------------------------------------------------
+
+public sealed class ConsultEntry
+{
+    public string Question { get; set; } = "";
+    public string Answer { get; set; } = "";
+    public string Topic { get; set; } = "";
+}
+
+public sealed class ConsultOption
+{
+    public string Label { get; set; } = "";
+    public string Hint { get; set; } = "";
+    public string Placeholder { get; set; } = "";
+    public string InputType { get; set; } = "text"; // text | number | decimal | textarea
+    public string Unit { get; set; } = "";
+}
+
+public sealed class ConsultStep
+{
+    public string Stage { get; set; } = "";
+    public string Question { get; set; } = "";
+    public List<ConsultOption> Options { get; set; } = new();
+    public bool Finished { get; set; }
+    public string Summary { get; set; } = "";
+    public string Draft { get; set; } = "";
+    public string PlainText { get; set; } = "";
 }
 
 // ---------------------------------------------------------------------------

@@ -32,6 +32,8 @@ import kotlin.math.roundToInt
  */
 object RecordEngine {
     const val GUIDE_ONSET = "_guide.onset"
+    const val GUIDE_ONSET_NUM = "_guide.onsetNum"
+    const val GUIDE_ONSET_UNIT = "_guide.onsetUnit"
     const val GUIDE_MAIN = "_guide.main"
     const val GUIDE_ASSOCIATED = "_guide.associated"
     const val GUIDE_TREATMENT = "_guide.treatment"
@@ -134,7 +136,16 @@ object RecordEngine {
     fun composeHpi(values: Map<String, String>): String {
         fun clean(key: String): String = values[key]?.trim().orEmpty()
         fun stripTail(s: String): String = s.trimEnd('，', ',', '。', '.', '；', ';', '、', ' ')
-        val onset = stripTail(clean(GUIDE_ONSET)).removePrefix("患者")
+        val onsetNum = clean(GUIDE_ONSET_NUM).replace("，", "").replace(",", "")
+        val onsetUnit = clean(GUIDE_ONSET_UNIT)
+        val onsetRaw = stripTail(clean(GUIDE_ONSET)).removePrefix("患者")
+        val onset = buildString {
+            if (onsetNum.isNotEmpty()) append(onsetNum).append(onsetUnit.ifEmpty { "天" }).append("前")
+            if (onsetRaw.isNotEmpty()) {
+                if (isNotEmpty() && !onsetRaw.startsWith("，") && !onsetRaw.startsWith(",")) append("，")
+                append(onsetRaw)
+            }
+        }
         val main = stripTail(clean(GUIDE_MAIN))
         val sb = StringBuilder()
         if (onset.isNotEmpty()) sb.append("患者").append(onset)
@@ -221,7 +232,7 @@ object RecordEngine {
     }
 
     fun evidenceText(record: CaseRecord): String =
-        record.values.entries.filter { !it.key.startsWith("_guide.") }.joinToString("\n") { it.value }
+        record.values.entries.filter { !it.key.startsWith("_") }.joinToString("\n") { it.value }
 
     fun matchRedFlags(record: CaseRecord, template: Template): List<String> {
         val text = evidenceText(record)

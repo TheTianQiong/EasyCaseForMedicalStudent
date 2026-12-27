@@ -94,11 +94,12 @@ public static class Ico
     public const string Document = "";
     public const string ChevronRight = "";
     public const string Clock = "";
+    public const string Mic = "";
 }
 
 public static class Ui
 {
-    public static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
+    public static Brush Brush(string key) => ThemeManager.ResolveBrush(key);
 
     public static Color ParseColor(string hex)
     {
@@ -377,7 +378,7 @@ public static class Ui
             Height = height,
             CornerRadius = new CornerRadius(height),
             Foreground = foreground ?? Brush("M3PrimaryBrush"),
-            Background = new SolidColorBrush(Color.FromArgb(36, 15, 118, 110)),
+            Background = WithAlpha(ThemeManager.CurrentSeed, 36),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
     }

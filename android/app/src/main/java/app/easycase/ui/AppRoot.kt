@@ -1,7 +1,10 @@
 package app.easycase.ui
 
+import android.app.Activity
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -19,13 +22,17 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private data class TabItem(val screen: Screen, val label: String, val icon: ImageVector)
@@ -35,6 +42,37 @@ private val tabs = listOf(
     TabItem(Screen.TEMPLATES, "模板", Icons.Rounded.Description),
     TabItem(Screen.SETTINGS, "设置", Icons.Rounded.Settings),
 )
+
+/**
+ * Keeps system bar icon contrast and window backgrounds in sync with the in-app theme.
+ * Also disables the automatic navigation-bar contrast scrim: on some phones the transparent
+ * bar gets a dark scrim that lingers as a black strip after the soft keyboard closes.
+ */
+@Composable
+private fun SystemBarsEffect(dark: Boolean) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    DisposableEffect(dark, view) {
+        val window = (context as? Activity)?.window
+        if (window != null) {
+            val bg = android.graphics.Color.parseColor(if (dark) "#0E1514" else "#F5F9F8")
+            window.decorView.setBackgroundColor(bg)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
+                window.isStatusBarContrastEnforced = false
+            }
+            @Suppress("DEPRECATION")
+            run {
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            }
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !dark
+            controller.isAppearanceLightNavigationBars = !dark
+        }
+        onDispose { }
+    }
+}
 
 @Composable
 fun EasyCaseRoot(vm: AppViewModel) {
@@ -49,8 +87,9 @@ fun EasyCaseRoot(vm: AppViewModel) {
         }
     }
 
-    EasyCaseTheme {
-        BackHandler(enabled = state.screen != Screen.HOME) { vm.goBack() }
+    EasyCaseTheme(themeMode = state.themeMode, colorId = state.themeColor) {
+        val dark = LocalAppDarkTheme.current
+        SystemBarsEffect(dark)
 
         if (state.loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -62,6 +101,14 @@ fun EasyCaseRoot(vm: AppViewModel) {
             }
             return@EasyCaseTheme
         }
+
+        // First launch / new terms version: block usage until the user accepts the terms.
+        if (state.termsDoc.version.isNotBlank() && !state.termsAccepted) {
+            TermsGate(vm, state.termsDoc)
+            return@EasyCaseTheme
+        }
+
+        BackHandler(enabled = state.screen != Screen.HOME) { vm.goBack() }
 
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -86,6 +133,7 @@ fun EasyCaseRoot(vm: AppViewModel) {
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .consumeWindowInsets(padding)
                     .imePadding()
             ) {
                 when (state.screen) {

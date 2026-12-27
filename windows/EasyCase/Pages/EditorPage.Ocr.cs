@@ -21,15 +21,39 @@ public sealed partial class EditorPage
     {
         if (!IsLoaded) return;
         StorageFile? file = null;
+        var onlineConfigured = !string.IsNullOrWhiteSpace(Store.OcrApiKey) && !string.IsNullOrWhiteSpace(Store.Settings.OcrBaseUrl) && !string.IsNullOrWhiteSpace(Store.Settings.OcrModel);
+        var ocrPresetName = OcrPresets.All.FirstOrDefault(p => p.Id == Store.Settings.OcrPresetId)?.Name ?? Store.Settings.OcrPresetId;
+        var engineBox = new ComboBox { Width = 360, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(10) };
+        engineBox.Items.Add(new ComboBoxItem { Content = "离线 OCR（印刷体，本机识别，不上传图片）", Tag = "offline" });
+        engineBox.Items.Add(new ComboBoxItem { Content = "在线 AI OCR（手写 / 复杂版面）", Tag = "online" });
+        engineBox.SelectedIndex = 0;
+        var engineNote = Ui.Caption(onlineConfigured
+            ? $"在线服务：{ocrPresetName} · {Store.Settings.OcrModel}。识别图片（压缩后）会发送给所选视觉 OCR 服务，请勿包含无关的患者身份信息。"
+            : "尚未配置在线 OCR：请先在「设置 → OCR 与语音输入」选择服务商并填写 API Key；离线 OCR 仅适合印刷体。");
+        engineBox.SelectionChanged += (_, _) =>
+        {
+            var online = (engineBox.SelectedItem as ComboBoxItem)?.Tag as string == "online";
+            engineNote.Text = online
+                ? (onlineConfigured
+                    ? $"在线服务：{ocrPresetName} · {Store.Settings.OcrModel}。识别图片（压缩后）会发送给所选视觉 OCR 服务，请勿包含无关的患者身份信息。"
+                    : "尚未配置在线 OCR：请先在「设置 → OCR 与语音输入」选择服务商并填写 API Key；也可以先改用离线 OCR。")
+                : "离线 OCR 使用 Windows 内置文字识别（需中文简体 OCR 语言包），图片不离开本机，适合印刷体。";
+        };
+        var dlgContent = new StackPanel { Spacing = 8, MaxWidth = 480 };
+        dlgContent.Children.Add(new TextBlock
+        {
+            Text = "拍摄纸质病历、问诊笔记或检查单，或选择一张图片。先选择识别引擎，再选择图片来源；识别结果校对后可交给 AI 整理并补全到当前病历。",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        dlgContent.Children.Add(Ui.Label("识别引擎"));
+        dlgContent.Children.Add(engineBox);
+        dlgContent.Children.Add(engineNote);
+        dlgContent.Children.Add(Ui.Caption("离线 OCR 仅适合印刷体；手写体、复杂版面建议选择在线 AI OCR（阿里云百炼 Qwen-VL-OCR、DeepSeek-OCR 等）。"));
         var choice = new ContentDialog
         {
             XamlRoot = RootGrid.XamlRoot,
             Title = "拍照识别文字",
-            Content = new TextBlock
-            {
-                Text = "使用电脑摄像头拍摄病历纸张/问诊笔记，或选择一张照片（例如手机拍好后传入电脑）。识别在本机离线完成，随后可交给 AI 整理并补全到当前病历。",
-                TextWrapping = TextWrapping.Wrap, MaxWidth = 480,
-            },
+            Content = dlgContent,
             PrimaryButtonText = "摄像头拍照",
             SecondaryButtonText = "选择图片文件",
             CloseButtonText = "取消",
@@ -40,15 +64,40 @@ public sealed partial class EditorPage
         else if (choiceResult == ContentDialogResult.Secondary) file = await Ui.PickImageFileAsync();
         if (file is null) return;
 
+        var engine = (engineBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "offline";
         string text;
-        try
+        if (engine == "online")
         {
-            text = await RecognizeTextAsync(file);
+            try
+            {
+                text = await RecognizeOnlineAsync(file, log: true);
+            }
+            catch (Exception e)
+            {
+                var retryOffline = await Ui.ConfirmAsync("在线 OCR 失败", e.Message + "\n\n是否改用本机离线 OCR 重试？", "离线重试");
+                if (!retryOffline) return;
+                try
+                {
+                    text = await RecognizeTextAsync(file);
+                }
+                catch (Exception e2)
+                {
+                    await Ui.AlertAsync("离线 OCR 失败", e2.Message + "\n\n" + OcrEngineHelpText());
+                    return;
+                }
+            }
         }
-        catch (Exception e)
+        else
         {
-            await Ui.AlertAsync("文字识别失败", e.Message + "\n\n" + OcrEngineHelpText());
-            return;
+            try
+            {
+                text = await RecognizeTextAsync(file);
+            }
+            catch (Exception e)
+            {
+                await Ui.AlertAsync("文字识别失败", e.Message + "\n\n" + OcrEngineHelpText());
+                return;
+            }
         }
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -56,6 +105,34 @@ public sealed partial class EditorPage
             return;
         }
         await ShowOcrResultDialogAsync(text);
+    }
+
+    /// <summary>Online handwriting OCR (Qwen-VL-OCR / DeepSeek-OCR / custom OpenAI-compatible vision endpoint).</summary>
+    private async Task<string> RecognizeOnlineAsync(StorageFile file, bool log)
+    {
+        byte[] original;
+        using (var stream = await file.OpenStreamForReadAsync())
+        using (var ms = new MemoryStream())
+        {
+            await stream.CopyToAsync(ms);
+            original = ms.ToArray();
+        }
+        byte[] jpeg;
+        try { jpeg = OnlineOcrClient.PrepareJpeg(original); }
+        catch (Exception e)
+        {
+            App.Log("ocr.log", $"[{DateTime.Now:O}] online-prepare: {e.Message}\n");
+            jpeg = original;
+        }
+        try
+        {
+            return await OnlineOcrClient.RecognizeAsync(Store.Settings.OcrBaseUrl, Store.Settings.OcrModel, Store.OcrApiKey, jpeg);
+        }
+        catch (Exception e)
+        {
+            if (log) App.Log("ocr.log", $"[{DateTime.Now:O}] online-ocr: {e.Message}\n");
+            throw;
+        }
     }
 
     private async Task<StorageFile?> CapturePhotoAsync()

@@ -14,10 +14,19 @@ public sealed class AppStore
     public CaseRecord? Current { get; private set; }
     public AppSettings Settings { get; private set; } = new();
     public string ApiKey { get; private set; } = "";
+    public TermsDoc Terms { get; private set; } = new();
+    public SyncConfig Sync { get; private set; } = new();
+    public SyncSecrets SyncCreds { get; private set; } = new();
+    public string OcrApiKey { get; private set; } = "";
+    public string VoiceApiKey { get; private set; } = "";
 
     private readonly string _casesFile;
     private readonly string _settingsFile;
     private readonly string _secretFile;
+    private readonly string _syncFile;
+    private readonly string _syncSecretFile;
+    private readonly string _ocrSecretFile;
+    private readonly string _voiceSecretFile;
     private readonly DispatcherQueueTimer? _saveTimer;
 
     public AppStore()
@@ -27,6 +36,10 @@ public sealed class AppStore
         _casesFile = Path.Combine(DataDir, "cases.json");
         _settingsFile = Path.Combine(DataDir, "settings.json");
         _secretFile = Path.Combine(DataDir, "secrets.dat");
+        _syncFile = Path.Combine(DataDir, "sync.json");
+        _syncSecretFile = Path.Combine(DataDir, "sync-secrets.dat");
+        _ocrSecretFile = Path.Combine(DataDir, "ocr-secret.dat");
+        _voiceSecretFile = Path.Combine(DataDir, "voice-secret.dat");
 
         try
         {
@@ -45,8 +58,10 @@ public sealed class AppStore
         }
 
         LoadCatalog();
+        LoadTerms();
         LoadCases();
         LoadSettings();
+        LoadSync();
     }
 
     // ------------------------------------------------------------------ loading
@@ -62,6 +77,19 @@ public sealed class AppStore
                    ?? throw new FileNotFoundException("未找到模板库 Assets/catalog.json，请重新安装或重新构建应用。");
         Catalog = AppJson.Deserialize<Catalog>(File.ReadAllText(path))
                   ?? throw new InvalidDataException("模板库 catalog.json 解析失败。");
+    }
+
+    private void LoadTerms()
+    {
+        var candidates = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "Assets", "terms.json"),
+            Path.Combine(AppContext.BaseDirectory, "terms.json"),
+        };
+        var path = candidates.FirstOrDefault(File.Exists);
+        if (path is null) return;
+        try { Terms = AppJson.Deserialize<TermsDoc>(File.ReadAllText(path)) ?? new TermsDoc(); }
+        catch { Terms = new TermsDoc(); }
     }
 
     private void LoadCases()
@@ -96,11 +124,48 @@ public sealed class AppStore
                 Settings = AppJson.Deserialize<AppSettings>(File.ReadAllText(_settingsFile)) ?? new AppSettings();
         }
         catch { Settings = new AppSettings(); }
+        if (string.IsNullOrWhiteSpace(Settings.ThemeColor)) Settings.ThemeColor = "teal";
         try
         {
             if (File.Exists(_secretFile)) ApiKey = SecretProtector.UnprotectString(File.ReadAllText(_secretFile));
         }
         catch { ApiKey = ""; }
+        try
+        {
+            if (File.Exists(_ocrSecretFile)) OcrApiKey = SecretProtector.UnprotectString(File.ReadAllText(_ocrSecretFile));
+        }
+        catch { OcrApiKey = ""; }
+        try
+        {
+            if (File.Exists(_voiceSecretFile)) VoiceApiKey = SecretProtector.UnprotectString(File.ReadAllText(_voiceSecretFile));
+        }
+        catch { VoiceApiKey = ""; }
+    }
+
+    private void LoadSync()
+    {
+        try
+        {
+            if (File.Exists(_syncFile))
+                Sync = AppJson.Deserialize<SyncConfig>(File.ReadAllText(_syncFile)) ?? new SyncConfig();
+        }
+        catch { Sync = new SyncConfig(); }
+        try
+        {
+            if (File.Exists(_syncSecretFile))
+            {
+                var plain = SecretProtector.UnprotectString(File.ReadAllText(_syncSecretFile));
+                if (!string.IsNullOrWhiteSpace(plain))
+                    SyncCreds = AppJson.Deserialize<SyncSecrets>(plain) ?? new SyncSecrets();
+            }
+        }
+        catch { SyncCreds = new SyncSecrets(); }
+    }
+
+    private void SaveSettingsFile()
+    {
+        try { File.WriteAllText(_settingsFile, AppJson.Serialize(Settings)); }
+        catch { /* keep in-memory settings even if disk is unavailable */ }
     }
 
     // ------------------------------------------------------------------ saving
@@ -302,27 +367,49 @@ public sealed class AppStore
 
     // ------------------------------------------------------------------ settings
 
-    public void SaveTheme(string theme)
+    public void SaveTheme(string theme) => SaveTheme(theme, Settings.ThemeColor);
+
+    public void SaveTheme(string theme, string? colorId)
     {
         Settings.Theme = theme is "light" or "dark" ? theme : "system";
-        try { File.WriteAllText(_settingsFile, AppJson.Serialize(Settings)); }
-        catch { /* keep in-memory theme even if disk is unavailable */ }
+        if (!string.IsNullOrWhiteSpace(colorId)) Settings.ThemeColor = colorId;
+        Settings.SyncSettingsUpdatedAt = RecordEngine.NowIso();
+        SaveSettingsFile();
+    }
+
+    public void SaveThemeColor(string colorId)
+    {
+        Settings.ThemeColor = string.IsNullOrWhiteSpace(colorId) ? "teal" : colorId;
+        Settings.SyncSettingsUpdatedAt = RecordEngine.NowIso();
+        SaveSettingsFile();
     }
 
     public void SaveUpdatePrefs(string channel, bool autoCheck)
     {
         Settings.UpdateChannel = channel == "beta" ? "beta" : "stable";
         Settings.AutoCheckUpdate = autoCheck;
-        try { File.WriteAllText(_settingsFile, AppJson.Serialize(Settings)); }
-        catch { /* keep in-memory preferences even if disk is unavailable */ }
+        Settings.SyncSettingsUpdatedAt = RecordEngine.NowIso();
+        SaveSettingsFile();
     }
 
     public void SaveSettings(AppSettings settings, string apiKey)
     {
+        var previous = Settings;
         settings.PresetId = settings.PresetId.Trim();
         settings.BaseUrl = settings.BaseUrl.Trim();
         settings.Model = settings.Model.Trim();
         settings.Temperature = Math.Clamp(settings.Temperature, 0.0, 1.0);
+        // Non-AI fields are owned by their dedicated settings pages; keep them intact.
+        settings.Theme = previous.Theme;
+        settings.ThemeColor = previous.ThemeColor;
+        settings.UpdateChannel = previous.UpdateChannel;
+        settings.AutoCheckUpdate = previous.AutoCheckUpdate;
+        settings.TermsAcceptedVersion = previous.TermsAcceptedVersion;
+        settings.LastSyncAt = previous.LastSyncAt;
+        settings.SyncSettingsUpdatedAt = previous.SyncSettingsUpdatedAt;
+        var aiChanged = previous.PresetId != settings.PresetId || previous.BaseUrl != settings.BaseUrl ||
+                        previous.Model != settings.Model || Math.Abs(previous.Temperature - settings.Temperature) > 0.0001;
+        if (aiChanged) settings.SyncSettingsUpdatedAt = RecordEngine.NowIso();
         var key = (apiKey ?? "").Trim();
         Settings = settings;
         ApiKey = key;
@@ -343,5 +430,139 @@ public sealed class AppStore
         {
             // Settings stay applied for this session even if disk persistence fails.
         }
+    }
+
+    // -------------------------------------------------------- sync / terms
+
+    public SyncableSettings CurrentSyncableSettings() => new()
+    {
+        ThemeMode = Settings.Theme,
+        ThemeColor = Settings.ThemeColor,
+        AiPresetId = Settings.PresetId,
+        AiBaseUrl = Settings.BaseUrl,
+        AiModel = Settings.Model,
+        AiTemperature = Settings.Temperature,
+        UpdateChannel = Settings.UpdateChannel,
+        AutoCheckUpdate = Settings.AutoCheckUpdate,
+    };
+
+    public void ApplySyncedSettings(SyncableSettings s, string updatedAt)
+    {
+        if (!string.IsNullOrWhiteSpace(updatedAt)) Settings.SyncSettingsUpdatedAt = updatedAt;
+        Settings.Theme = s.ThemeMode is "light" or "dark" ? s.ThemeMode : "system";
+        Settings.ThemeColor = string.IsNullOrWhiteSpace(s.ThemeColor) ? "teal" : s.ThemeColor;
+        Settings.PresetId = s.AiPresetId;
+        Settings.BaseUrl = s.AiBaseUrl;
+        Settings.Model = s.AiModel;
+        Settings.Temperature = Math.Clamp(s.AiTemperature, 0.0, 1.0);
+        Settings.UpdateChannel = s.UpdateChannel == "beta" ? "beta" : "stable";
+        Settings.AutoCheckUpdate = s.AutoCheckUpdate;
+        SaveSettingsFile();
+    }
+
+    public void SaveSync(SyncConfig config, SyncSecrets creds)
+    {
+        config.WebdavUrl = config.WebdavUrl.Trim();
+        config.WebdavUsername = config.WebdavUsername.Trim();
+        config.RemoteDir = config.RemoteDir.Trim().Trim('/');
+        if (config.RemoteDir.Length == 0) config.RemoteDir = "easycase-sync";
+        config.S3Endpoint = config.S3Endpoint.Trim();
+        config.S3Region = config.S3Region.Trim();
+        if (config.S3Region.Length == 0) config.S3Region = "us-east-1";
+        config.S3Bucket = config.S3Bucket.Trim();
+        config.S3Prefix = config.S3Prefix.Trim().Trim('/');
+        Sync = config;
+        SyncCreds = creds;
+        try { File.WriteAllText(_syncFile, AppJson.Serialize(Sync)); }
+        catch { }
+        try
+        {
+            var protectedText = SecretProtector.ProtectString(AppJson.Serialize(creds));
+            if (protectedText.Length > 0) File.WriteAllText(_syncSecretFile, protectedText);
+        }
+        catch { }
+    }
+
+    public void SaveLastSync(string at)
+    {
+        Settings.LastSyncAt = at;
+        SaveSettingsFile();
+    }
+
+    public void ReplaceRecords(List<CaseRecord> records)
+    {
+        Flush();
+        var currentId = Current?.Id;
+        Records = records.Where(r => r is not null).Select(NormalizeStored)
+            .OrderByDescending(r => r.UpdatedAt, StringComparer.Ordinal).ToList();
+        if (currentId is not null) Current = Records.FirstOrDefault(r => r.Id == currentId);
+        SaveRecordsNow();
+    }
+
+    public void AcceptTerms(string version)
+    {
+        Settings.TermsAcceptedVersion = version;
+        SaveSettingsFile();
+    }
+
+    // ---------------------------------------------- online OCR / voice input
+
+    private static void SaveSecretFile(string path, string value)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return;
+            }
+            var protectedText = SecretProtector.ProtectString(value);
+            if (protectedText.Length > 0) File.WriteAllText(path, protectedText);
+        }
+        catch { }
+    }
+
+    public void SaveAiApiKey(string key)
+    {
+        ApiKey = (key ?? "").Trim();
+        SaveSecretFile(_secretFile, ApiKey);
+    }
+
+    public void SaveOcrApiKey(string key)
+    {
+        OcrApiKey = (key ?? "").Trim();
+        SaveSecretFile(_ocrSecretFile, OcrApiKey);
+    }
+
+    public void SaveVoiceApiKey(string key)
+    {
+        VoiceApiKey = (key ?? "").Trim();
+        SaveSecretFile(_voiceSecretFile, VoiceApiKey);
+    }
+
+    public void SaveOcrSettings(string presetId, string baseUrl, string model, string? newApiKey)
+    {
+        Settings.OcrPresetId = presetId.Trim();
+        Settings.OcrBaseUrl = baseUrl.Trim();
+        Settings.OcrModel = model.Trim();
+        if (newApiKey is not null)
+        {
+            OcrApiKey = newApiKey.Trim();
+            SaveSecretFile(_ocrSecretFile, OcrApiKey);
+        }
+        SaveSettingsFile();
+    }
+
+    public void SaveVoiceSettings(string presetId, string baseUrl, string model, string? newApiKey)
+    {
+        Settings.VoicePresetId = presetId.Trim();
+        Settings.VoiceBaseUrl = baseUrl.Trim();
+        Settings.VoiceModel = model.Trim();
+        if (newApiKey is not null)
+        {
+            VoiceApiKey = newApiKey.Trim();
+            SaveSecretFile(_voiceSecretFile, VoiceApiKey);
+        }
+        SaveSettingsFile();
     }
 }

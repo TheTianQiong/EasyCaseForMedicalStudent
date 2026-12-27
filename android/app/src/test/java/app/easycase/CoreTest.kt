@@ -2,14 +2,26 @@ package app.easycase
 
 import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
+import app.easycase.core.ConsultLog
 import app.easycase.core.DocBlock
 import app.easycase.core.MedicalDocumentBuilder
+import app.easycase.core.OcrPresets
+import app.easycase.core.QrPayload
+import app.easycase.core.QrSettingsData
+import app.easycase.core.QrSync
 import app.easycase.core.RecordEngine
+import app.easycase.core.SyncLogic
+import app.easycase.core.SyncService
+import app.easycase.core.VoicePresets
+import app.easycase.core.appendDictation
 import app.easycase.data.AiSettings
 import app.easycase.data.AppJson
 import app.easycase.data.CaseRecord
 import app.easycase.data.Catalog
+import app.easycase.data.ConsultEntry
 import app.easycase.data.PatientInfo
+import app.easycase.data.SyncSettingsDoc
+import app.easycase.data.SyncableSettings
 import app.easycase.data.Template
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -380,5 +392,200 @@ class CoreTest {
         assertEquals(1, parsed.patches.size)
         assertEquals("hpi.story", parsed.patches.first().fieldId)
         assertTrue(parsed.patches.first().value.contains("咳黄痰"))
+    }
+
+    @Test
+    fun guidedHpiNumericDurationAndInternalKeys() {
+        val composed = RecordEngine.composeHpi(
+            mapOf(
+                RecordEngine.GUIDE_ONSET_NUM to "3",
+                RecordEngine.GUIDE_ONSET_UNIT to "天",
+                RecordEngine.GUIDE_ONSET to "受凉后出现发热、咳嗽",
+                RecordEngine.GUIDE_MAIN to "体温最高39.0℃，伴咳黄痰",
+                RecordEngine.GUIDE_GENERAL to "精神、食欲欠佳，大小便正常",
+            )
+        )
+        assertTrue(composed.startsWith("患者3天前，受凉后出现发热、咳嗽"))
+        assertTrue(composed.contains("体温最高39.0℃"))
+        val unitOnly = RecordEngine.composeHpi(mapOf(RecordEngine.GUIDE_ONSET_NUM to "2", RecordEngine.GUIDE_ONSET_UNIT to "小时"))
+        assertEquals("患者2小时前。", unitOnly)
+        val legacy = RecordEngine.composeHpi(mapOf(RecordEngine.GUIDE_ONSET to "3天前受凉后"))
+        assertEquals("患者3天前受凉后。", legacy)
+
+        val rec = baseRecord("general_internal").copy(
+            values = mapOf(
+                "past.allergy" to "否认药物过敏",
+                "_consult.log" to ConsultLog.encode(listOf(ConsultEntry("胸痛性质？", "压榨样胸痛伴大汗"))),
+            )
+        )
+        val evidence = RecordEngine.evidenceText(rec)
+        assertTrue(evidence.contains("否认药物过敏"))
+        assertFalse(evidence.contains("压榨样") || evidence.contains("_consult"))
+        val tpl = template("general_internal")
+        val rule = tpl.redFlags.firstOrNull { r -> r.keywords.any { "大汗" in it } || r.keywords.any { "胸痛" in it } }
+        if (rule != null) {
+            assertFalse(RecordEngine.matchRedFlags(rec, tpl).any { it == rule.message })
+        }
+    }
+
+    @Test
+    fun consultPromptParseAndLogRoundTrip() {
+        val cardio = template("cardiology")
+        val log = listOf(
+            ConsultEntry("胸痛的起病诱因是什么？", "情绪激动后", "起病与诱因"),
+            ConsultEntry("疼痛持续多久？", "30分钟", "症状特点"),
+        )
+        val record = baseRecord("cardiology").copy(
+            values = mapOf("chief.complaint" to "胸痛2小时", "_consult.log" to ConsultLog.encode(log))
+        )
+        val messages = AiPrompts.consultMessages(cardio, record, catalog, log)
+        assertEquals(2, messages.size)
+        val userMsg = messages.last().content
+        assertTrue(userMsg.contains("【主诉】胸痛2小时"))
+        assertTrue(userMsg.contains("情绪激动后"))
+        assertFalse(messages.joinToString(" | ") { it.content }.contains("测试患者"))
+        assertTrue(messages.first().content.contains("finished"))
+
+        val step = AiParser.parseConsult(
+            """{"stage":"伴随症状","question":"胸痛时是否伴有大汗、恶心或放射痛？","options":[
+                {"label":"伴大汗","hint":"请描述出汗程度及持续时间","placeholder":"大汗淋漓","inputType":"text","unit":""},
+                {"label":"持续时间","hint":"填写胸痛持续了多少分钟","placeholder":"30","inputType":"number","unit":"分钟"},
+                {"label":"无伴随症状","hint":"请补充有无其他不适","placeholder":"无明显恶心、呕吐","inputType":"text"}
+            ],"finished":false,"summary":"","draft":""}"""
+        )
+        assertFalse(step.finished)
+        assertEquals("伴随症状", step.stage)
+        assertEquals(3, step.options.size)
+        assertEquals("number", step.options[1].inputType)
+        assertEquals("分钟", step.options[1].unit)
+        assertEquals("text", step.options[0].inputType)
+
+        val done = AiParser.parseConsult(
+            """```json
+            {"stage":"小结","question":"问诊已较全面。","options":[],"finished":true,"summary":"已覆盖起病、性质、伴随症状与诊治经过，仍需核实既往史。","draft":"患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。"}
+            ```"""
+        )
+        assertTrue(done.finished)
+        assertTrue(done.options.isEmpty())
+        assertTrue(done.draft.contains("压榨样疼痛"))
+        assertTrue(done.summary.contains("仍需核实"))
+
+        val plain = AiParser.parseConsult("请继续询问胸痛的放射部位和伴随症状。")
+        assertFalse(plain.finished)
+        assertTrue(plain.options.isEmpty())
+        assertTrue(plain.plainText.contains("放射部位"))
+
+        val parsedLog = ConsultLog.parse(ConsultLog.encode(log))
+        assertEquals(2, parsedLog.size)
+        assertEquals("情绪激动后", parsedLog[0].answer)
+        assertEquals("30分钟", parsedLog[1].answer)
+        assertTrue(ConsultLog.parse("bad json").isEmpty())
+    }
+
+    @Test
+    fun syncMergeAndSettingsResolution() {
+        val older = baseRecord("general_internal").copy(id = "a", updatedAt = "2026-12-27T01:00:00.000Z")
+        val newer = older.copy(values = mapOf("chief.complaint" to "新主诉"), updatedAt = "2026-12-27T02:00:00.000Z")
+        val localOnly = older.copy(id = "b", updatedAt = "2026-12-27T01:30:00.000Z")
+        val remoteOnly = older.copy(id = "c", updatedAt = "2026-12-27T01:10:00.000Z")
+        val remoteA = older.copy(updatedAt = "2026-12-27T01:00:00.000Z")
+        val remoteB = older.copy(id = "d", updatedAt = "2026-12-27T03:00:00.000Z")
+
+        val merge = SyncLogic.mergeRecords(listOf(older, localOnly), listOf(remoteA, remoteOnly, remoteB))
+        assertEquals(setOf("a", "b", "c", "d"), merge.merged.map { it.id }.toSet())
+        assertEquals(2, merge.pulledNew)      // c and d
+        assertEquals(0, merge.pulledUpdated)  // a equal timestamps -> local kept
+        assertEquals(1, merge.pushedNew)      // b missing remotely
+        assertEquals(0, merge.pushedUpdated)
+        assertEquals("2026-12-27T03:00:00.000Z", merge.merged.first().updatedAt)
+
+        // local edit of an existing record wins over an older remote copy
+        val pushMerge = SyncLogic.mergeRecords(listOf(newer), listOf(remoteA))
+        assertEquals(1, pushMerge.pushedUpdated)
+        assertEquals("新主诉", pushMerge.merged.single().values["chief.complaint"])
+        // remote newer copy is pulled
+        val pullMerge = SyncLogic.mergeRecords(listOf(remoteA), listOf(newer))
+        assertEquals(1, pullMerge.pulledUpdated)
+        assertEquals("新主诉", pullMerge.merged.single().values["chief.complaint"])
+
+        val local = SyncableSettings(themeMode = "dark", themeColor = "blue", aiModel = "qwen-plus")
+        val remoteNewer = SyncSettingsDoc(updatedAt = "2026-12-27T05:00:00.000Z", settings = SyncableSettings(themeMode = "light", themeColor = "rose"))
+        val localOlder = SyncLogic.resolveSettings(local, "2026-12-27T04:00:00.000Z", remoteNewer, "2026-12-27T06:00:00.000Z")
+        assertEquals("下载", localOlder.action)
+        assertEquals("light", localOlder.applyRemote?.settings?.themeMode)
+        assertTrue(localOlder.pushDoc == null)
+
+        val localNewer = SyncLogic.resolveSettings(local, "2026-12-27T07:00:00.000Z", remoteNewer, "2026-12-27T08:00:00.000Z")
+        assertEquals("上传", localNewer.action)
+        assertEquals("dark", localNewer.pushDoc?.settings?.themeMode)
+        assertEquals("2026-12-27T07:00:00.000Z", localNewer.pushDoc?.updatedAt)
+        assertTrue(localNewer.applyRemote == null)
+
+        val freshInstall = SyncLogic.resolveSettings(SyncableSettings(), "", remoteNewer, "2026-12-27T08:00:00.000Z")
+        assertEquals("下载", freshInstall.action)
+        assertEquals("rose", freshInstall.applyRemote?.settings?.themeColor)
+
+        val same = SyncLogic.resolveSettings(remoteNewer.settings, "2026-12-27T05:00:00.000Z", remoteNewer, "2026-12-27T08:00:00.000Z")
+        assertEquals("一致", same.action)
+        val noRemote = SyncLogic.resolveSettings(local, "", null, "2026-12-27T08:00:00.000Z")
+        assertEquals("上传", noRemote.action)
+        assertEquals("2026-12-27T08:00:00.000Z", noRemote.pushDoc?.updatedAt)
+
+        // Remote file parsing: backup envelope accepted; malformed settings rejected with a readable error
+        val backup = RecordEngine.exportBackupJson(listOf(newer, localOnly))
+        assertEquals(2, SyncService.parseRecords(backup).size)
+        assertTrue(SyncService.parseRecords("").isEmpty())
+        assertTrue(SyncService.parseSettings("") == null)
+        assertTrue(SyncService.parseSettings("""{"kind":"easycase.sync.settings","schemaVersion":1,"updatedAt":"t","settings":{"themeMode":"dark"}}""")?.settings?.themeMode == "dark")
+        var failed = false
+        try {
+            SyncService.parseSettings("""{"kind":"other","settings":{}}""")
+        } catch (e: app.easycase.core.SyncException) {
+            failed = true
+        }
+        assertTrue(failed)
+    }
+
+    @Test
+    fun qrSyncDecodesPcPayloadAndRoundTrips() {
+        // Generated by the Windows client (QrSync.Encode(QrSync.BuildFrom(...))) — proves cross-platform compatibility.
+        val fromPc = "ECASE1:H4sIAAAAAAACCn2SMW-DMBCF90j5DxFzbQKR2oqtS6d0StWh22GOxoqxKWegUZT_XmwSTFKpA9Ldu8_3HuDTcrFaRV2UrZIHXx6GMkKgowBCTmit1F8UjUPrhuk6fWRJytKn92STbZ6zdM2f0-TzwtDAnFzl-ModKKA5jEMnCSflqsVJgtpTiDUhBhJaJ--trSmLY6glvyJcmCrukkBW8wVM7MGGmcu85um1b0d_tBAQJ5WgCK-K8YlykEqCZkY0E2tuQhVAexKmRg5KHlstyEcbnhqszBWyyhQ4j2p81O8eNeuU28wUWKSQt_PWNDgLo0tl-jD58z1mFBd6btN5m9dWv7SFNNvtW7xDTfhhpMBdBUpNJI1-m0novU1o9W1bzO8Ho6MWYRWOq3gurSxbxTWG96LGDYVmw1nLQlLK_SFT2h4aZA2qAQh3g37-8VP3_61xJrZpg0D3AlwE15-Xi_MvnS0euwEDAAA"
+        val p = QrSync.decode(fromPc)
+        assertEquals(1, p.v)
+        assertEquals("dark", p.s.tm)
+        assertEquals("blue", p.s.tc)
+        assertEquals("deepseek-chat", p.s.am)
+        assertEquals("qwen-vl-ocr-latest", p.s.om)
+        assertEquals("siliconflow", p.s.vp)
+        assertEquals("s3", p.s.sp)
+        assertEquals("software-release", p.s.sb)
+        assertEquals(true, p.s.rs)
+        assertEquals(false, p.s.ac)
+
+        val round = QrSync.decode(QrSync.encode(QrPayload(t = "2026-12-27T12:00:00.000Z", s = QrSettingsData(tm = "light", tc = "rose", sp = "webdav", wu = "https://dav.example.com/dav", wn = "student"))))
+        assertEquals("light", round.s.tm)
+        assertEquals("rose", round.s.tc)
+        assertEquals("webdav", round.s.sp)
+        assertEquals("https://dav.example.com/dav", round.s.wu)
+
+        val secure = QrSync.decode(QrSync.encode(QrPayload(s = QrSettingsData(tm = "dark", sp = "webdav", sk = true, ak = "sk-ai", ok = "sk-ocr", vk = "sk-voice", wp = "pw", ka = "AK", ks = "SK"))))
+        assertEquals("sk-ai", secure.s.ak)
+        assertEquals("sk-ocr", secure.s.ok)
+        assertEquals("sk-voice", secure.s.vk)
+        assertEquals("pw", secure.s.wp)
+        assertEquals("AK", secure.s.ka)
+        assertEquals("SK", secure.s.ks)
+        assertEquals(true, secure.s.sk)
+
+        var bad = false
+        try { QrSync.decode("nope") } catch (e: IllegalArgumentException) { bad = true }
+        assertTrue(bad)
+        assertTrue(OcrPresets.items.any { it.id == "bailian-ocr" && it.baseUrl.contains("dashscope") })
+        assertTrue(OcrPresets.items.any { it.id == "deepseek-ocr" && it.model == "deepseek-ocr" })
+        assertTrue(VoicePresets.items.any { it.id == "system" } && VoicePresets.items.any { it.id == "siliconflow" })
+
+        assertEquals("胸痛2小时，伴大汗", appendDictation("胸痛2小时", " 伴大汗 "))
+        assertEquals("已有。新增", appendDictation("已有。", "新增"))
+        assertEquals("新增", appendDictation("", "新增"))
     }
 }

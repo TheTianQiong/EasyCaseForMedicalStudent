@@ -91,3 +91,60 @@
 
 - `differentials` 同时兼容字符串数组与 `{name,support,against}` 对象数组；`fieldId` 兼容 `fieldId`/`field`；`value` 兼容 `value`/`newValue`；`suggestion` 兼容 `suggestion`/`advice`。
 - 解析器不依赖特定供应商的 `response_format`；若所选模型 JSON 稳定性差，建议降低 temperature（0.1–0.2）或更换模型。
+
+## 6. 现病史智能问诊（`consult`）
+
+- 入口条件：已配置 AI API Key 且已填写主诉（`chief.complaint`）。若主诉为空，两端提示“请先填写主诉，再开始 AI 智能问诊”，不发起请求。
+- 上下文：`buildContext(template, record, catalog)`（已隐去身份） + `【主诉】…` + `【问诊记录】`（每条形如 `1. 方向：<question>\n   医学生填写：<answer>`，来自 `record.values["_consult.log"]`）。患者姓名、地址、医院、床号、记录者不发送。
+- system 提示要求：每次只推进一个问诊方向；给出 3–6 个可点击选项（`label` 2–10 字、`hint`、`placeholder`、`inputType`、`unit`）；数值类问题 `inputType` 为 `number/decimal` 并给单位；覆盖起病与诱因、主要症状特点、伴随症状及有鉴别意义的阴性症状、诊治经过、一般情况；已问过的不重复；通常 5–10 个方向后 `finished=true`、`options=[]`、`summary` 小结、`draft` 给出从“患者……”开头的规范现病史草稿，未问及信息用 `【待核实】` 注明，不得编造。
+- 输出 JSON：
+
+```json
+{
+  "stage": "起病与诱因",
+  "question": "当前问诊方向或问题（1-2 句）",
+  "options": [
+    {"label": "受凉后", "hint": "点击后填写受凉经过与时间", "placeholder": "3天前受凉后出现发热", "inputType": "text", "unit": ""},
+    {"label": "持续时间", "hint": "填写胸痛持续多少分钟", "placeholder": "30", "inputType": "number", "unit": "分钟"}
+  ],
+  "finished": false,
+  "summary": "",
+  "draft": ""
+}
+```
+
+- 解析（`AiParser.parseConsult` / `AiParser.ParseConsult`）：剥离 ``` 围栏并截取首个 `{` 到最后一个 `}`；`finished` 接受布尔或 `"true"`；`options` 兼容 `label/text/title`、`hint/description`、`placeholder/example`、`inputType/input`（映射 number/decimal/textarea/text），去重并最多 8 个；非法 JSON 时返回 `plainText` 步骤，UI 提供“重试（要求返回选项）”。
+- 交互：点击选项 → 下方出现填写区（数值型使用数字键盘并过滤字符，自动追加单位）→「提交并继续」把该问答追加到 `_consult.log` 并再次请求；`finished=true` 时展示小结与草稿，点击「写入现病史」写入 `hpi.story`（已有内容二次确认）。「重新开始」清空 `_consult.log` 并重新请求。历史记录可折叠查看。
+
+## 7. 在线 OCR（手写识别）
+
+- 预设（`OcrPresets` / `OcrPresets.All`）：
+
+| id | 名称 | Base URL | 模型 |
+| --- | --- | --- | --- |
+| `bailian-ocr` | 阿里云百炼 · Qwen-VL-OCR | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-vl-ocr-latest` |
+| `bailian-vl` | 阿里云百炼 · Qwen-VL 通用 | 同上 | `qwen-vl-max-latest` |
+| `deepseek-ocr` | DeepSeek-OCR（第三方/自建） | 用户填写 | `deepseek-ocr` |
+| `custom` | 自定义视觉 OCR | 用户填写 | 用户填写 |
+
+- 请求：`POST {BaseURL}/chat/completions`，`Authorization: Bearer <OCR API Key>`，`temperature: 0`，`stream: false`，`messages`：
+  - `system`：医学文档 OCR 助手，逐行输出纯文本、保留术语/数字/单位/阴阳性、不总结不翻译、无法辨认用“□”；
+  - `user` content 数组：`[{"type":"text","text":"请识别并输出这张图片中的全部文字，只返回识别出的文字。"},{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,…"}}]`。
+- 图片处理：Android 端按需下采样并缩放至最长边 1600 px、JPEG 85；Windows 端 `System.Drawing` 等比缩放至最长边 1600 px、JPEG 85。
+- 响应：取 `choices[0].message.content`，兼容字符串或 `[{type:"text",text:"…"}]` 数组；去除 Markdown 代码围栏。错误时给出 HTTP 状态与 `error.message` 摘要。
+- 离线 OCR 与在线 OCR 可随时在拍照识病历面板切换；在线失败后 Windows 端询问是否改用离线 OCR 重试。
+
+## 8. 语音输入（语音转文字）
+
+- 预设（`VoicePresets` / `VoicePresets.All`）：
+
+| id | 名称 | Base URL | 模型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `system` | 系统语音识别 | — | — | Android：`RecognizerIntent.ACTION_RECOGNIZE_SPEECH`（zh-CN）；Windows：`Windows.Media.SpeechRecognition.SpeechRecognizer`（zh-* 语言包） |
+| `siliconflow` | 硅基流动 · SenseVoice | `https://api.siliconflow.cn/v1` | `FunAudioLLM/SenseVoiceSmall` | 在线转写 |
+| `custom` | 自定义语音转写 | 用户填写 | 用户填写 | 任意 OpenAI 兼容服务 |
+
+- 在线请求：`POST {BaseURL}/audio/transcriptions`，`Authorization: Bearer <Voice API Key>`，`multipart/form-data` 字段：`file`（Android 为 AAC/M4A `voice.m4a`，`audio/mp4`；Windows 为 16 kHz/16-bit 单声道 PCM WAV `voice.wav`，`audio/wav`）、`model`、`language=zh`、`response_format=json`。响应读取 `text`（兼容 `choices[0].message.content` 或纯文本），去首尾引号。
+- 追加规则（`appendDictation` / `Dictation.Append`）：结果去除首尾空白；若当前字段为空直接写入；若当前值以 `。；，、！？,.;!?：:` 或空白结尾则直接拼接，否则先补中文逗号“，”再拼接。
+- 系统语音：不录音上传，不消耗在线额度；Windows 若未安装中文语音识别语言包会提示改用在线转写。
+- 密钥与配置：OCR/语音的 Base URL/模型保存在本机设置（不参与 `settings.json` 同步），API Key 分别加密存储（Android Keystore / Windows DPAPI），但会随“扫码同步设置”的二维码在电脑端勾选“包含 API Key”时一并传递。

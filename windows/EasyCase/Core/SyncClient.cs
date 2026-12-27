@@ -1,0 +1,503 @@
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace EasyCase.Core;
+
+// ---------------------------------------------------------------------------
+// Pure merge / settings-resolution logic (mirrored from Android SyncClient.kt)
+// ---------------------------------------------------------------------------
+
+public sealed class RecordMergeResult
+{
+    public List<CaseRecord> Merged { get; set; } = new();
+    public int PulledNew { get; set; }
+    public int PulledUpdated { get; set; }
+    public int PushedNew { get; set; }
+    public int PushedUpdated { get; set; }
+    public bool RemoteChanged => PulledNew + PulledUpdated > 0;
+    public bool LocalChanged => PushedNew + PushedUpdated > 0;
+    public bool Changed => RemoteChanged || LocalChanged;
+}
+
+public static class SyncLogic
+{
+    public const string KindSettings = "easycase.sync.settings";
+    public const string RecordsFile = "records.json";
+    public const string SettingsFile = "settings.json";
+
+    /// <summary>Merges local and remote records: newer updatedAt wins per id; nothing is deleted.</summary>
+    public static RecordMergeResult MergeRecords(IReadOnlyList<CaseRecord> local, IReadOnlyList<CaseRecord> remote)
+    {
+        var localMap = local.Where(r => !string.IsNullOrWhiteSpace(r.Id)).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First());
+        var remoteMap = remote.Where(r => !string.IsNullOrWhiteSpace(r.Id)).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First());
+        int pulledNew = 0, pulledUpdated = 0, pushedNew = 0, pushedUpdated = 0;
+        var merged = new Dictionary<string, CaseRecord>();
+        foreach (var (id, rec) in localMap)
+        {
+            if (!remoteMap.TryGetValue(id, out var other))
+            {
+                merged[id] = rec;
+                pushedNew++;
+            }
+            else if (string.CompareOrdinal(rec.UpdatedAt, other.UpdatedAt) >= 0)
+            {
+                merged[id] = rec;
+                if (string.CompareOrdinal(rec.UpdatedAt, other.UpdatedAt) > 0) pushedUpdated++;
+            }
+            else
+            {
+                merged[id] = other;
+                pulledUpdated++;
+            }
+        }
+        foreach (var (id, rec) in remoteMap)
+        {
+            if (!localMap.ContainsKey(id))
+            {
+                merged[id] = rec;
+                pulledNew++;
+            }
+        }
+        return new RecordMergeResult
+        {
+            Merged = merged.Values.OrderByDescending(r => r.UpdatedAt, StringComparer.Ordinal).ToList(),
+            PulledNew = pulledNew,
+            PulledUpdated = pulledUpdated,
+            PushedNew = pushedNew,
+            PushedUpdated = pushedUpdated,
+        };
+    }
+
+    public sealed class SettingsResolution
+    {
+        public string Action { get; set; } = "一致"; // 上传 | 下载 | 一致
+        public SyncSettingsDoc? ApplyRemote { get; set; }
+        public SyncSettingsDoc? PushDoc { get; set; }
+    }
+
+    public static bool SettingsEqual(SyncableSettings a, SyncableSettings b) =>
+        a.ThemeMode == b.ThemeMode && a.ThemeColor == b.ThemeColor && a.AiPresetId == b.AiPresetId &&
+        a.AiBaseUrl == b.AiBaseUrl && a.AiModel == b.AiModel && Math.Abs(a.AiTemperature - b.AiTemperature) < 0.0001 &&
+        a.UpdateChannel == b.UpdateChannel && a.AutoCheckUpdate == b.AutoCheckUpdate &&
+        a.AiApiKey == b.AiApiKey && a.OcrApiKey == b.OcrApiKey && a.VoiceApiKey == b.VoiceApiKey &&
+        a.ApiKeysIncluded == b.ApiKeysIncluded;
+
+    public static SettingsResolution ResolveSettings(SyncableSettings local, string localUpdatedAt, SyncSettingsDoc? remote, string nowIso)
+    {
+        if (remote is not null && (string.IsNullOrWhiteSpace(localUpdatedAt) || string.CompareOrdinal(remote.UpdatedAt, localUpdatedAt) > 0))
+        {
+            if (!(string.IsNullOrWhiteSpace(remote.UpdatedAt) && !string.IsNullOrWhiteSpace(localUpdatedAt)))
+                return new SettingsResolution { Action = "下载", ApplyRemote = remote };
+        }
+        var ts = string.IsNullOrWhiteSpace(localUpdatedAt) ? nowIso : localUpdatedAt;
+        if (remote is not null && SettingsEqual(remote.Settings, local))
+            return new SettingsResolution { Action = "一致" };
+        return new SettingsResolution
+        {
+            Action = "上传",
+            PushDoc = new SyncSettingsDoc { Kind = KindSettings, UpdatedAt = ts, Settings = local },
+        };
+    }
+}
+
+public sealed class SyncException : Exception
+{
+    public SyncException(string message) : base(message) { }
+}
+
+// ---------------------------------------------------------------------------
+// Remote transport: WebDAV (Basic auth) / S3-compatible (AWS Signature V4)
+// ---------------------------------------------------------------------------
+
+public sealed class RemoteSyncClient
+{
+    private readonly SyncConfig _config;
+    private readonly SyncSecrets _secrets;
+    private readonly HttpClient _client;
+
+    public RemoteSyncClient(SyncConfig config, SyncSecrets secrets)
+    {
+        _config = config;
+        _secrets = secrets;
+        var handler = new HttpClientHandler { AllowAutoRedirect = true };
+        _client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(90) };
+    }
+
+    public async Task<string?> GetTextAsync(string name)
+    {
+        return _config.Provider switch
+        {
+            "webdav" => await WebDavGetAsync(name),
+            "s3" => await S3GetAsync(name),
+            _ => throw new SyncException("尚未选择同步方式（WebDAV 或 S3）"),
+        };
+    }
+
+    public async Task PutTextAsync(string name, string text)
+    {
+        switch (_config.Provider)
+        {
+            case "webdav": await WebDavPutAsync(name, text); break;
+            case "s3": await S3PutAsync(name, text); break;
+            default: throw new SyncException("尚未选择同步方式（WebDAV 或 S3）");
+        }
+    }
+
+    public async Task TestConnectionAsync()
+    {
+        if (_config.Provider == "webdav")
+        {
+            await EnsureWebDavDirsAsync();
+            await WebDavProbeAsync();
+        }
+        else if (_config.Provider == "s3")
+        {
+            await S3ProbeAsync();
+        }
+        else throw new SyncException("尚未选择同步方式（WebDAV 或 S3）");
+    }
+
+    // ------------------------------------------------------------- WebDAV
+
+    private string WebDavBase()
+    {
+        var raw = (_config.WebdavUrl ?? "").Trim();
+        if (raw.Length == 0) throw new SyncException("请填写 WebDAV 服务器地址");
+        if (!raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            raw = "https://" + raw;
+        return raw.TrimEnd('/');
+    }
+
+    private List<string> WebDavDirs() =>
+        (_config.RemoteDir ?? "").Split('/').Select(s => s.Trim()).Where(s => s.Length > 0 && s != "." && s != "..").ToList();
+
+    private string WebDavAuth()
+    {
+        var raw = Encoding.UTF8.GetBytes($"{(_config.WebdavUsername ?? "").Trim()}:{_secrets.WebdavPassword}");
+        return "Basic " + Convert.ToBase64String(raw);
+    }
+
+    private string WebDavUrl(string name)
+    {
+        var baseUrl = WebDavBase();
+        var path = string.Join("/", WebDavDirs().Append(name));
+        return path.Length == 0 ? baseUrl : baseUrl + "/" + path;
+    }
+
+    private static SyncException WebDavStatusError(int code, string body, string action)
+    {
+        var detail = string.Join(" ", (body ?? "").Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
+        if (detail.Length > 160) detail = detail[..160];
+        return code switch
+        {
+            401 => new SyncException("WebDAV 认证失败（401）：请检查用户名与密码"),
+            403 => new SyncException("WebDAV 无权限（403）：请检查账号对目标目录的读写权限"),
+            404 => new SyncException($"WebDAV 地址不存在（404）：{action}"),
+            409 => new SyncException("WebDAV 目录不存在（409）：无法创建远程目录"),
+            507 => new SyncException("WebDAV 存储空间不足（507）"),
+            _ => new SyncException($"WebDAV 请求失败（HTTP {code}）{action}{(detail.Length > 0 ? "：" + detail : "")}"),
+        };
+    }
+
+    private async Task EnsureWebDavDirsAsync()
+    {
+        var current = new StringBuilder(WebDavBase());
+        foreach (var seg in WebDavDirs())
+        {
+            current.Append('/').Append(seg);
+            using var req = new HttpRequestMessage(new HttpMethod("MKCOL"), current.ToString());
+            req.Headers.TryAddWithoutValidation("Authorization", WebDavAuth());
+            using var resp = await _client.SendAsync(req);
+            var code = (int)resp.StatusCode;
+            if (code < 200 || code > 299)
+            {
+                if (code is 405 or 301 or 302) continue;
+                var body = await resp.Content.ReadAsStringAsync();
+                throw WebDavStatusError(code, body, "创建远程目录失败");
+            }
+        }
+    }
+
+    private async Task WebDavPutAsync(string name, string text)
+    {
+        await EnsureWebDavDirsAsync();
+        using var req = new HttpRequestMessage(HttpMethod.Put, WebDavUrl(name));
+        req.Headers.TryAddWithoutValidation("Authorization", WebDavAuth());
+        req.Content = new StringContent(text, Encoding.UTF8, "application/json");
+        using var resp = await _client.SendAsync(req);
+        if (!resp.IsSuccessStatusCode)
+            throw WebDavStatusError((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(), $"上传 {name} 失败");
+    }
+
+    private async Task<string?> WebDavGetAsync(string name)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, WebDavUrl(name));
+        req.Headers.TryAddWithoutValidation("Authorization", WebDavAuth());
+        using var resp = await _client.SendAsync(req);
+        if ((int)resp.StatusCode == 404) return null;
+        if (!resp.IsSuccessStatusCode)
+            throw WebDavStatusError((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(), $"下载 {name} 失败");
+        return await resp.Content.ReadAsStringAsync();
+    }
+
+    private async Task WebDavProbeAsync()
+    {
+        const string probe = ".easycase-probe";
+        var token = "easycase-ok-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await WebDavPutAsync(probe, token);
+        var got = await WebDavGetAsync(probe);
+        if (got != token) throw new SyncException("WebDAV 读写校验失败：上传的内容与读回的不一致");
+        using var req = new HttpRequestMessage(HttpMethod.Delete, WebDavUrl(probe));
+        req.Headers.TryAddWithoutValidation("Authorization", WebDavAuth());
+        using var resp = await _client.SendAsync(req);
+        if (!resp.IsSuccessStatusCode && (int)resp.StatusCode != 404)
+            throw WebDavStatusError((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(), "删除测试文件失败");
+    }
+
+    // --------------------------------------------------------------- S3
+
+    private sealed record S3Endpoint(string Scheme, string Host, int Port, string BasePath);
+    private sealed record S3Target(string Url, string HostHeader, string CanonicalUri);
+
+    private S3Endpoint S3EndpointInfo()
+    {
+        var raw = (_config.S3Endpoint ?? "").Trim();
+        if (raw.Length == 0) throw new SyncException("请填写 S3 服务端点（Endpoint）");
+        if (!raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            raw = "https://" + raw;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri))
+            throw new SyncException($"S3 服务端点格式不正确：{_config.S3Endpoint}");
+        return new S3Endpoint(uri.Scheme, uri.Host, uri.Port, uri.AbsolutePath.TrimEnd('/'));
+    }
+
+    private string S3Key(string name)
+    {
+        var prefix = (_config.S3Prefix ?? "").Trim().Trim('/');
+        return prefix.Length == 0 ? name : prefix + "/" + name;
+    }
+
+    private static string PercentEncode(string segment) =>
+        Uri.EscapeDataString(segment).Replace("%7E", "~");
+
+    private static string EncodeKeyPath(string key) => string.Join("/", key.Split('/').Select(PercentEncode));
+
+    private S3Target S3TargetFor(string name)
+    {
+        var ep = S3EndpointInfo();
+        var bucket = (_config.S3Bucket ?? "").Trim();
+        if (bucket.Length == 0) throw new SyncException("请填写 S3 存储桶名称（Bucket）");
+        var key = S3Key(name);
+        var encodedKey = EncodeKeyPath(key);
+        var defaultPort = (ep.Scheme == "https" && ep.Port == 443) || (ep.Scheme == "http" && ep.Port == 80);
+        var isIp = System.Text.RegularExpressions.Regex.IsMatch(ep.Host, @"^\d{1,3}(\.\d{1,3}){3}$");
+        string hostForUrl;
+        string canonicalUri;
+        if (_config.S3PathStyle || ep.Host == "localhost" || isIp)
+        {
+            hostForUrl = defaultPort ? ep.Host : $"{ep.Host}:{ep.Port}";
+            canonicalUri = $"{ep.BasePath}/{PercentEncode(bucket)}/{encodedKey}";
+        }
+        else
+        {
+            var virtualHost = ep.Host.StartsWith(bucket + ".", StringComparison.OrdinalIgnoreCase) ? ep.Host : $"{bucket}.{ep.Host}";
+            hostForUrl = defaultPort ? virtualHost : $"{virtualHost}:{ep.Port}";
+            canonicalUri = $"{ep.BasePath}/{encodedKey}";
+        }
+        return new S3Target($"{ep.Scheme}://{hostForUrl}{canonicalUri}", hostForUrl, canonicalUri);
+    }
+
+    private static string Hex(byte[] bytes)
+    {
+        var sb = new StringBuilder(bytes.Length * 2);
+        foreach (var b in bytes) sb.Append(b.ToString("x2"));
+        return sb.ToString();
+    }
+
+    private static string Sha256Hex(byte[] data) => Hex(SHA256.HashData(data));
+
+    private static byte[] HmacSha256(byte[] key, string data)
+    {
+        using var hmac = new HMACSHA256(key);
+        return hmac.ComputeHash(Encoding.UTF8.GetBytes(data));
+    }
+
+    private async Task<HttpResponseMessage> S3SendAsync(HttpMethod method, string name, byte[]? body = null)
+    {
+        var accessKey = (_secrets.S3AccessKey ?? "").Trim();
+        var secretKey = (_secrets.S3SecretKey ?? "").Trim();
+        if (accessKey.Length == 0 || secretKey.Length == 0) throw new SyncException("请填写 S3 Access Key 与 Secret Key");
+        var region = string.IsNullOrWhiteSpace(_config.S3Region) ? "us-east-1" : _config.S3Region.Trim();
+        var target = S3TargetFor(name);
+        var payloadHash = Sha256Hex(body ?? Array.Empty<byte>());
+        var amzDate = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'");
+        var dateStamp = amzDate[..8];
+        const string signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+        var canonicalHeaders = $"host:{target.HostHeader}\nx-amz-content-sha256:{payloadHash}\nx-amz-date:{amzDate}\n";
+        var canonicalRequest = $"{method.Method}\n{target.CanonicalUri}\n\n{canonicalHeaders}\n{signedHeaders}\n{payloadHash}";
+        var scope = $"{dateStamp}/{region}/s3/aws4_request";
+        var stringToSign = $"AWS4-HMAC-SHA256\n{amzDate}\n{scope}\n{Sha256Hex(Encoding.UTF8.GetBytes(canonicalRequest))}";
+        var kDate = HmacSha256(Encoding.UTF8.GetBytes("AWS4" + secretKey), dateStamp);
+        var kRegion = HmacSha256(kDate, region);
+        var kService = HmacSha256(kRegion, "s3");
+        var kSigning = HmacSha256(kService, "aws4_request");
+        var signature = Hex(HmacSha256(kSigning, stringToSign));
+        var authorization = $"AWS4-HMAC-SHA256 Credential={accessKey}/{scope}, SignedHeaders={signedHeaders}, Signature={signature}";
+
+        var req = new HttpRequestMessage(method, target.Url);
+        req.Headers.Host = target.HostHeader;
+        req.Headers.TryAddWithoutValidation("x-amz-date", amzDate);
+        req.Headers.TryAddWithoutValidation("x-amz-content-sha256", payloadHash);
+        req.Headers.TryAddWithoutValidation("Authorization", authorization);
+        if (method == HttpMethod.Put) req.Content = new ByteArrayContent(body ?? Array.Empty<byte>()) { Headers = { ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" } } };
+        return await _client.SendAsync(req);
+    }
+
+    private static SyncException S3StatusError(int code, string body, string action)
+    {
+        var detail = string.Join(" ", (body ?? "").Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
+        if (detail.Length > 200) detail = detail[..200];
+        return code switch
+        {
+            403 => new SyncException("S3 拒绝访问（403）：请检查 Access Key / Secret Key、区域（Region）、Bucket 与端点是否匹配"),
+            404 => new SyncException($"S3 资源不存在（404）：{action}{(detail.Length > 0 ? "（" + detail + "）" : "")}"),
+            400 => new SyncException($"S3 请求无效（400）：{action}{(detail.Length > 0 ? "（" + detail + "）" : "")}"),
+            _ => new SyncException($"S3 请求失败（HTTP {code}）{action}{(detail.Length > 0 ? "：" + detail : "")}"),
+        };
+    }
+
+    private async Task S3PutAsync(string name, string text)
+    {
+        using var resp = await S3SendAsync(HttpMethod.Put, name, Encoding.UTF8.GetBytes(text));
+        if (!resp.IsSuccessStatusCode)
+            throw S3StatusError((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(), $"上传 {name} 失败");
+    }
+
+    private async Task<string?> S3GetAsync(string name)
+    {
+        using var resp = await S3SendAsync(HttpMethod.Get, name);
+        if ((int)resp.StatusCode == 404) return null;
+        if (!resp.IsSuccessStatusCode)
+            throw S3StatusError((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(), $"下载 {name} 失败");
+        return await resp.Content.ReadAsStringAsync();
+    }
+
+    private async Task S3ProbeAsync()
+    {
+        const string probe = ".easycase-probe";
+        var token = "easycase-ok-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await S3PutAsync(probe, token);
+        var got = await S3GetAsync(probe);
+        if (got != token) throw new SyncException("S3 读写校验失败：上传的内容与读回的不一致");
+        using var resp = await S3SendAsync(HttpMethod.Delete, probe);
+        if (!resp.IsSuccessStatusCode && (int)resp.StatusCode != 404)
+            throw S3StatusError((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(), "删除测试文件失败");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sync orchestration
+// ---------------------------------------------------------------------------
+
+public static class SyncService
+{
+    public static SyncableSettings CurrentSettings(AppSettings s, bool syncApiKeys = false, string aiKey = "", string ocrKey = "", string voiceKey = "") => new()
+    {
+        ThemeMode = s.Theme,
+        ThemeColor = s.ThemeColor,
+        AiPresetId = s.PresetId,
+        AiBaseUrl = s.BaseUrl,
+        AiModel = s.Model,
+        AiTemperature = s.Temperature,
+        UpdateChannel = s.UpdateChannel,
+        AutoCheckUpdate = s.AutoCheckUpdate,
+        AiApiKey = syncApiKeys ? aiKey : "",
+        OcrApiKey = syncApiKeys ? ocrKey : "",
+        VoiceApiKey = syncApiKeys ? voiceKey : "",
+        ApiKeysIncluded = syncApiKeys && (!string.IsNullOrWhiteSpace(aiKey) || !string.IsNullOrWhiteSpace(ocrKey) || !string.IsNullOrWhiteSpace(voiceKey)),
+    };
+
+    public static List<CaseRecord> ParseRecords(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return new List<CaseRecord>();
+        List<CaseRecord> parsed;
+        try { parsed = RecordEngine.ParseImport(text); }
+        catch (Exception e) { throw new SyncException("远端 records.json 解析失败：" + e.Message); }
+        if (parsed.Count == 0) throw new SyncException("远端 records.json 为空或没有可识别的病历");
+        return parsed;
+    }
+
+    public static SyncSettingsDoc? ParseSettings(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        SyncSettingsDoc? doc;
+        try { doc = AppJson.Deserialize<SyncSettingsDoc>(text); }
+        catch (Exception e) { throw new SyncException("远端 settings.json 解析失败：" + e.Message); }
+        if (doc is null) return null;
+        if (doc.Kind != SyncLogic.KindSettings) throw new SyncException($"远端 settings.json 类型不正确（kind={doc.Kind}）");
+        return doc;
+    }
+
+    public static async Task<SyncRunResult> SyncAsync(SyncConfig config, SyncSecrets secrets, List<CaseRecord> localRecords, SyncableSettings localSettings, string localSettingsUpdatedAt)
+    {
+        if (!config.SyncRecords && !config.SyncSettings) throw new SyncException("请至少勾选「同步病历」或「同步设置」");
+        var remote = new RemoteSyncClient(config, secrets);
+        List<CaseRecord>? merged = null;
+        int pulledNew = 0, pulledUpdated = 0, pushedNew = 0, pushedUpdated = 0;
+        var recordsPushedFile = false;
+        if (config.SyncRecords)
+        {
+            var remoteText = await remote.GetTextAsync(SyncLogic.RecordsFile);
+            var remoteRecords = ParseRecords(remoteText);
+            var merge = SyncLogic.MergeRecords(localRecords, remoteRecords);
+            pulledNew = merge.PulledNew;
+            pulledUpdated = merge.PulledUpdated;
+            pushedNew = merge.PushedNew;
+            pushedUpdated = merge.PushedUpdated;
+            merged = merge.Merged;
+            if (remoteRecords.Count == 0 || merge.Changed || string.IsNullOrWhiteSpace(remoteText))
+            {
+                var envelope = new BackupEnvelope { Records = merge.Merged, ExportedAt = RecordEngine.NowIso() };
+                await remote.PutTextAsync(SyncLogic.RecordsFile, AppJson.Serialize(envelope));
+                recordsPushedFile = true;
+            }
+        }
+        var action = "跳过";
+        SyncableSettings? applied = null;
+        var appliedAt = "";
+        if (config.SyncSettings)
+        {
+            var remoteDoc = ParseSettings(await remote.GetTextAsync(SyncLogic.SettingsFile));
+            var resolution = SyncLogic.ResolveSettings(localSettings, localSettingsUpdatedAt, remoteDoc, RecordEngine.NowIso());
+            action = resolution.Action;
+            if (resolution.ApplyRemote is not null)
+            {
+                applied = resolution.ApplyRemote.Settings;
+                appliedAt = resolution.ApplyRemote.UpdatedAt;
+            }
+            else if (resolution.PushDoc is not null)
+            {
+                await remote.PutTextAsync(SyncLogic.SettingsFile, AppJson.Serialize(resolution.PushDoc));
+            }
+        }
+        var parts = new List<string>();
+        if (config.SyncRecords)
+            parts.Add($"病历：拉取新增 {pulledNew}、更新 {pulledUpdated}；上传新增 {pushedNew}、更新 {pushedUpdated}" + (recordsPushedFile ? "（已写入远端）" : "（远端已是最新）"));
+        if (config.SyncSettings) parts.Add("设置：" + action);
+        return new SyncRunResult
+        {
+            Ok = true,
+            Message = "同步完成 · " + string.Join("；", parts),
+            PulledNew = pulledNew,
+            PulledUpdated = pulledUpdated,
+            PushedNew = pushedNew,
+            PushedUpdated = pushedUpdated,
+            SettingsAction = action,
+            MergedRecords = merged,
+            AppliedSettings = applied,
+            AppliedSettingsUpdatedAt = appliedAt,
+        };
+    }
+}

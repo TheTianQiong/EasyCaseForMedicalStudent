@@ -1,6 +1,8 @@
 package app.easycase.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.easycase.core.AiClient
@@ -8,18 +10,32 @@ import app.easycase.core.AiException
 import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
 import app.easycase.core.AppVersion
+import app.easycase.core.ConsultLog
 import app.easycase.core.LocalStore
+import app.easycase.core.OnlineOcrClient
+import app.easycase.core.QrSync
 import app.easycase.core.RecordEngine
+import app.easycase.core.RemoteSyncClient
+import app.easycase.core.SyncService
 import app.easycase.core.UpdateCheckDto
 import app.easycase.core.UpdateClient
+import app.easycase.core.VoiceClient
 import app.easycase.data.AiReport
 import app.easycase.data.AiSettings
 import app.easycase.data.AppJson
 import app.easycase.data.CaseRecord
 import app.easycase.data.Catalog
 import app.easycase.data.ChatTurn
+import app.easycase.data.ConsultEntry
+import app.easycase.data.ConsultStep
 import app.easycase.data.PatientInfo
+import app.easycase.data.SyncConfig
+import app.easycase.data.SyncSecrets
+import app.easycase.data.SyncableSettings
 import app.easycase.data.Template
+import app.easycase.data.TermsDoc
+import app.easycase.data.ToolSettings
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -46,6 +62,29 @@ data class AppState(
     val aiReport: AiReport? = null,
     val aiStale: Boolean = false,
     val aiChat: List<ChatTurn> = emptyList(),
+    // Appearance
+    val themeMode: String = "system", // system | light | dark
+    val themeColor: String = "teal",  // preset id or "system"
+    // Terms of use
+    val termsDoc: TermsDoc = TermsDoc(),
+    val termsAccepted: Boolean = false,
+    // Sync (WebDAV / S3)
+    val syncConfig: SyncConfig = SyncConfig(),
+    val webdavPasswordSaved: Boolean = false,
+    val s3SecretSaved: Boolean = false,
+    val syncBusy: Boolean = false,
+    val syncMessage: String = "",
+    val syncError: String = "",
+    val lastSyncAt: String = "",
+    // AI guided HPI consultation
+    val consultStep: ConsultStep? = null,
+    val consultBusy: Boolean = false,
+    val consultError: String = "",
+    // Online OCR (handwriting) & voice input
+    val ocrSettings: ToolSettings = ToolSettings(),
+    val ocrApiKey: String = "",
+    val voiceSettings: ToolSettings = ToolSettings(),
+    val voiceApiKey: String = "",
     // Update / release channel
     val updateChannel: String = "stable",
     val autoCheckUpdate: Boolean = true,
@@ -70,13 +109,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val catalogText = app.assets.open("catalog.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val catalog = AppJson.decodeFromString(Catalog.serializer(), catalogText)
+            val termsText = runCatching {
+                app.assets.open("terms.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrDefault("")
+            val termsDoc = if (termsText.isBlank()) TermsDoc() else runCatching {
+                AppJson.decodeFromString(TermsDoc.serializer(), termsText)
+            }.getOrDefault(TermsDoc())
             val records = store.loadCases().sortedByDescending { it.updatedAt }
+            val syncConfig = store.loadSyncConfig()
+            val syncSecrets = store.loadSyncSecrets()
+            val acceptedVersion = store.loadAcceptedTermsVersion()
             _state.value = AppState(
                 loading = false,
                 catalog = catalog,
                 records = records,
                 aiSettings = store.loadSettings(),
                 apiKey = store.loadApiKey(),
+                ocrSettings = store.loadOcrSettings(),
+                ocrApiKey = store.loadOcrApiKey(),
+                voiceSettings = store.loadVoiceSettings(),
+                voiceApiKey = store.loadVoiceApiKey(),
+                themeMode = store.loadThemeMode(),
+                themeColor = store.loadThemeColor(),
+                termsDoc = termsDoc,
+                termsAccepted = termsDoc.version.isNotBlank() && acceptedVersion == termsDoc.version,
+                syncConfig = syncConfig,
+                webdavPasswordSaved = syncSecrets.webdavPassword.isNotBlank(),
+                s3SecretSaved = syncSecrets.s3SecretKey.isNotBlank(),
+                lastSyncAt = store.loadLastSyncAt(),
                 updateChannel = store.loadUpdateChannel(),
                 autoCheckUpdate = store.loadAutoCheck(),
             )
@@ -84,6 +144,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch {
                     delay(1500)
                     checkForUpdate(manual = false)
+                }
+            }
+            if (syncConfig.autoSync && syncConfig.provider != "none" && (syncConfig.syncRecords || syncConfig.syncSettings)) {
+                viewModelScope.launch {
+                    delay(2500)
+                    syncNow(manual = false)
                 }
             }
         } catch (e: Exception) {
@@ -103,7 +169,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     screen = screen, current = null, aiReport = null, aiStale = false,
-                    aiChat = emptyList(), aiError = "", aiBusy = "", records = it.records.sortedByDescending { r -> r.updatedAt },
+                    aiChat = emptyList(), aiError = "", aiBusy = "",
+                    consultStep = null, consultBusy = false, consultError = "",
+                    records = it.records.sortedByDescending { r -> r.updatedAt },
                 )
             }
         } else {
@@ -146,6 +214,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 records = listOf(record) + it.records,
                 current = record,
                 aiReport = null, aiStale = false, aiChat = emptyList(), aiError = "", aiBusy = "",
+                consultStep = null, consultBusy = false, consultError = "",
             )
         }
         persistNow(_state.value.records)
@@ -158,6 +227,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 screen = Screen.EDITOR, current = record, aiReport = null, aiStale = false,
                 aiChat = emptyList(), aiError = "", aiBusy = "",
+                consultStep = null, consultBusy = false, consultError = "",
             )
         }
     }
@@ -412,6 +482,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun testConnection(settings: AiSettings, apiKey: String): String =
         withContext(Dispatchers.IO) { AiClient.test(settings, apiKey) }
 
+    // ------------------------------------------------- online OCR / voice
+
+    fun saveOcrSettings(settings: ToolSettings, apiKey: String) {
+        val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim())
+        runCatching { store.saveOcrSettings(cleaned, apiKey) }
+        _state.update { it.copy(ocrSettings = cleaned, ocrApiKey = apiKey.trim()) }
+        showMessage("在线 OCR 设置已保存")
+    }
+
+    fun saveVoiceSettings(settings: ToolSettings, apiKey: String) {
+        val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim())
+        runCatching { store.saveVoiceSettings(cleaned, apiKey) }
+        _state.update { it.copy(voiceSettings = cleaned, voiceApiKey = apiKey.trim()) }
+        showMessage("语音输入设置已保存")
+    }
+
+    suspend fun recognizeOnline(context: Context, uri: Uri): String {
+        val s = _state.value
+        val settings = s.ocrSettings
+        val key = s.ocrApiKey
+        return withContext(Dispatchers.IO) {
+            val jpeg = OnlineOcrClient.prepareJpeg(context, uri)
+            OnlineOcrClient.recognize(settings, key, jpeg)
+        }
+    }
+
+    suspend fun transcribeVoice(audio: File): String {
+        val s = _state.value
+        return withContext(Dispatchers.IO) { VoiceClient.transcribe(s.voiceSettings, s.voiceApiKey, audio) }
+    }
+
     // ------------------------------------------------------------ import/export
 
     fun exportCurrentJson(): String {
@@ -581,6 +682,341 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    // -------------------------------------------------------------- appearance
+
+    fun setThemeMode(mode: String) {
+        val value = if (mode == "light" || mode == "dark") mode else "system"
+        runCatching { store.saveThemeMode(value) }
+        _state.update { it.copy(themeMode = value) }
+    }
+
+    fun setThemeColor(colorId: String) {
+        runCatching { store.saveThemeColor(colorId) }
+        _state.update { it.copy(themeColor = colorId) }
+    }
+
+    // ------------------------------------------------------------------- terms
+
+    fun acceptTerms() {
+        val version = _state.value.termsDoc.version
+        if (version.isBlank()) return
+        runCatching { store.saveAcceptedTermsVersion(version) }
+        _state.update { it.copy(termsAccepted = true) }
+    }
+
+    // -------------------------------------------------------------------- sync
+
+    fun saveSyncSetup(config: SyncConfig, webdavPassword: String?, s3AccessKey: String?, s3SecretKey: String?) {
+        val cleaned = config.copy(
+            webdavUrl = config.webdavUrl.trim(),
+            webdavUsername = config.webdavUsername.trim(),
+            remoteDir = config.remoteDir.trim().trim('/').ifEmpty { "easycase-sync" },
+            s3Endpoint = config.s3Endpoint.trim(),
+            s3Region = config.s3Region.trim().ifEmpty { "us-east-1" },
+            s3Bucket = config.s3Bucket.trim(),
+            s3Prefix = config.s3Prefix.trim().trim('/'),
+        )
+        val existing = runCatching { store.loadSyncSecrets() }.getOrDefault(SyncSecrets())
+        val next = SyncSecrets(
+            webdavPassword = if (webdavPassword != null) webdavPassword else existing.webdavPassword,
+            s3AccessKey = if (s3AccessKey != null) s3AccessKey.trim() else existing.s3AccessKey,
+            s3SecretKey = if (s3SecretKey != null) s3SecretKey.trim() else existing.s3SecretKey,
+        )
+        runCatching {
+            store.saveSyncConfig(cleaned)
+            store.saveSyncSecrets(next)
+        }
+        _state.update {
+            it.copy(
+                syncConfig = cleaned,
+                webdavPasswordSaved = next.webdavPassword.isNotBlank(),
+                s3SecretSaved = next.s3SecretKey.isNotBlank(),
+                syncError = "",
+            )
+        }
+    }
+
+    fun testSync() {
+        val s = _state.value
+        val config = s.syncConfig
+        if (s.syncBusy) return
+        if (config.provider == "none") {
+            _state.update { it.copy(syncError = "请先选择同步方式（WebDAV 或 S3）并保存") }
+            return
+        }
+        _state.update { it.copy(syncBusy = true, syncError = "", syncMessage = "") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { RemoteSyncClient(config, store.loadSyncSecrets()).testConnection() }
+            }
+            result.onSuccess {
+                _state.update { it.copy(syncBusy = false, syncMessage = "连接成功：已通过远端读写校验") }
+            }.onFailure { e ->
+                _state.update { it.copy(syncBusy = false, syncError = "连接失败：${e.message ?: "网络不可用"}") }
+            }
+        }
+    }
+
+    fun syncNow(manual: Boolean = true) {
+        val s = _state.value
+        val config = s.syncConfig
+        if (s.syncBusy) return
+        if (config.provider == "none") {
+            if (manual) _state.update { it.copy(syncError = "请先选择同步方式（WebDAV 或 S3）并保存") }
+            return
+        }
+        if (!config.syncRecords && !config.syncSettings) {
+            _state.update { it.copy(syncError = "请至少勾选「同步病历」或「同步设置」") }
+            return
+        }
+        val localSettings = SyncService.currentSettings(
+            s.aiSettings, s.themeMode, s.themeColor, s.updateChannel, s.autoCheckUpdate,
+            syncApiKeys = config.syncApiKeys,
+            aiApiKey = s.apiKey, ocrApiKey = s.ocrApiKey, voiceApiKey = s.voiceApiKey,
+        )
+        _state.update { it.copy(syncBusy = true, syncError = "", syncMessage = if (manual) "正在同步…" else it.syncMessage) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val secrets = store.loadSyncSecrets()
+                    val updatedAt = store.loadSettingsUpdatedAt()
+                    SyncService.sync(config, secrets, s.records, localSettings, updatedAt)
+                }
+            }
+            result.onSuccess { run ->
+                val merged = run.mergedRecords
+                val applied = run.appliedSettings
+                if (merged != null) runCatching { store.saveCases(merged) }
+                if (applied != null) {
+                    runCatching { store.applySyncedSettings(applied, run.appliedSettingsUpdatedAt ?: RecordEngine.nowIso()) }
+                }
+                val now = RecordEngine.nowIso()
+                runCatching { store.saveLastSync(now) }
+                // API keys arrive only when the sending device enabled API Key sync; empty keys keep local values.
+                if (applied != null && applied.apiKeysIncluded) {
+                    if (applied.aiApiKey.isNotBlank()) runCatching { store.saveApiKey(applied.aiApiKey) }
+                    if (applied.ocrApiKey.isNotBlank()) runCatching { store.saveOcrApiKey(applied.ocrApiKey) }
+                    if (applied.voiceApiKey.isNotBlank()) runCatching { store.saveVoiceApiKey(applied.voiceApiKey) }
+                }
+                _state.update { st ->
+                    val nextRecords = merged ?: st.records
+                    val nextMode = applied?.themeMode?.let { m -> if (m == "light" || m == "dark") m else "system" } ?: st.themeMode
+                    st.copy(
+                        syncBusy = false,
+                        syncError = "",
+                        syncMessage = run.outcome.message,
+                        lastSyncAt = now,
+                        records = nextRecords,
+                        current = st.current?.let { cur -> nextRecords.firstOrNull { it.id == cur.id } ?: cur },
+                        aiSettings = if (applied != null) {
+                            AiSettings(applied.aiPresetId, applied.aiBaseUrl, applied.aiModel, applied.aiTemperature.coerceIn(0.0, 1.0))
+                        } else st.aiSettings,
+                        apiKey = if (applied?.apiKeysIncluded == true && applied.aiApiKey.isNotBlank()) applied.aiApiKey.trim() else st.apiKey,
+                        ocrApiKey = if (applied?.apiKeysIncluded == true && applied.ocrApiKey.isNotBlank()) applied.ocrApiKey.trim() else st.ocrApiKey,
+                        voiceApiKey = if (applied?.apiKeysIncluded == true && applied.voiceApiKey.isNotBlank()) applied.voiceApiKey.trim() else st.voiceApiKey,
+                        themeMode = nextMode,
+                        themeColor = applied?.themeColor ?: st.themeColor,
+                        updateChannel = applied?.let { if (it.updateChannel == "beta") "beta" else "stable" } ?: st.updateChannel,
+                        autoCheckUpdate = applied?.autoCheckUpdate ?: st.autoCheckUpdate,
+                    )
+                }
+                if (manual) showMessage(run.outcome.message)
+            }.onFailure { e ->
+                _state.update { it.copy(syncBusy = false, syncError = "同步失败：${e.message ?: "网络不可用"}") }
+                if (manual) showMessage("同步失败：${e.message ?: "网络不可用"}")
+            }
+        }
+    }
+
+    /** Applies non-secret settings from a PC-generated QR sync code (ECASE1:...). Returns a summary message. */
+    fun applyQrSync(raw: String): String {
+        val payload = QrSync.decode(raw)
+        val d = payload.s
+        val applied = mutableListOf<String>()
+        if (d.tm.isNotEmpty()) {
+            val mode = if (d.tm == "light" || d.tm == "dark") d.tm else "system"
+            runCatching { store.saveThemeMode(mode) }
+            _state.update { it.copy(themeMode = mode) }
+            applied += "外观模式"
+        }
+        if (d.tc.isNotEmpty() && ThemeColorPresets.any { it.id == d.tc }) {
+            runCatching { store.saveThemeColor(d.tc) }
+            _state.update { it.copy(themeColor = d.tc) }
+            applied += "主题颜色"
+        }
+        if (d.ap.isNotEmpty() || d.au.isNotEmpty() || d.am.isNotEmpty() || d.at != null) {
+            val cur = _state.value.aiSettings
+            val next = cur.copy(
+                presetId = d.ap.ifEmpty { cur.presetId },
+                baseUrl = d.au.ifEmpty { cur.baseUrl },
+                model = d.am.ifEmpty { cur.model },
+                temperature = (d.at ?: cur.temperature).coerceIn(0.0, 1.0),
+            )
+            runCatching { store.saveSettings(next) }
+            _state.update { it.copy(aiSettings = next) }
+            applied += "AI 接口"
+        }
+        if (d.uc.isNotEmpty() || d.ac != null) {
+            if (d.uc.isNotEmpty()) {
+                val channel = if (d.uc == "beta") "beta" else "stable"
+                runCatching { store.saveUpdateChannel(channel) }
+                _state.update { it.copy(updateChannel = channel) }
+            }
+            if (d.ac != null) {
+                runCatching { store.saveAutoCheck(d.ac) }
+                _state.update { it.copy(autoCheckUpdate = d.ac) }
+            }
+            applied += "版本更新"
+        }
+        if (d.ak.isNotBlank() || d.ok.isNotBlank() || d.vk.isNotBlank()) {
+            if (d.ak.isNotBlank()) runCatching { store.saveApiKey(d.ak) }
+            if (d.ok.isNotBlank()) runCatching { store.saveOcrApiKey(d.ok) }
+            if (d.vk.isNotBlank()) runCatching { store.saveVoiceApiKey(d.vk) }
+            _state.update {
+                it.copy(
+                    apiKey = d.ak.ifBlank { it.apiKey }.trim(),
+                    ocrApiKey = d.ok.ifBlank { it.ocrApiKey }.trim(),
+                    voiceApiKey = d.vk.ifBlank { it.voiceApiKey }.trim(),
+                )
+            }
+            applied += "API Key"
+        }
+        if (d.wp.isNotBlank() || d.ka.isNotBlank() || d.ks.isNotBlank()) {
+            val cur = runCatching { store.loadSyncSecrets() }.getOrDefault(SyncSecrets())
+            val next = SyncSecrets(
+                webdavPassword = d.wp.ifBlank { cur.webdavPassword },
+                s3AccessKey = d.ka.ifBlank { cur.s3AccessKey },
+                s3SecretKey = d.ks.ifBlank { cur.s3SecretKey },
+            )
+            runCatching { store.saveSyncSecrets(next) }
+            _state.update { it.copy(webdavPasswordSaved = next.webdavPassword.isNotBlank(), s3SecretSaved = next.s3SecretKey.isNotBlank()) }
+            applied += "同步密码/密钥"
+        }
+        if (d.op.isNotEmpty() || d.ou.isNotEmpty() || d.om.isNotEmpty()) {
+            val cur = _state.value.ocrSettings
+            val next = cur.copy(presetId = d.op.ifEmpty { cur.presetId }, baseUrl = d.ou.ifEmpty { cur.baseUrl }, model = d.om.ifEmpty { cur.model })
+            runCatching { store.saveOcrSettings(next, null) }
+            _state.update { it.copy(ocrSettings = next) }
+            applied += "在线 OCR"
+        }
+        if (d.vp.isNotEmpty() || d.vu.isNotEmpty() || d.vm.isNotEmpty()) {
+            val cur = _state.value.voiceSettings
+            val next = cur.copy(presetId = d.vp.ifEmpty { cur.presetId }, baseUrl = d.vu.ifEmpty { cur.baseUrl }, model = d.vm.ifEmpty { cur.model })
+            runCatching { store.saveVoiceSettings(next, null) }
+            _state.update { it.copy(voiceSettings = next) }
+            applied += "语音输入"
+        }
+        if (d.sp.isNotEmpty()) {
+            val cur = _state.value.syncConfig
+            val next = cur.copy(
+                provider = d.sp,
+                webdavUrl = d.wu.ifEmpty { cur.webdavUrl },
+                webdavUsername = d.wn.ifEmpty { cur.webdavUsername },
+                remoteDir = d.wd.ifEmpty { cur.remoteDir },
+                s3Endpoint = d.se.ifEmpty { cur.s3Endpoint },
+                s3Region = d.sr.ifEmpty { cur.s3Region },
+                s3Bucket = d.sb.ifEmpty { cur.s3Bucket },
+                s3Prefix = d.sx.ifEmpty { cur.s3Prefix },
+                s3PathStyle = d.sl ?: cur.s3PathStyle,
+                syncRecords = d.rr ?: cur.syncRecords,
+                syncSettings = d.rs ?: cur.syncSettings,
+                syncApiKeys = d.sk ?: cur.syncApiKeys,
+                autoSync = d.ra ?: cur.autoSync,
+            )
+            runCatching { store.saveSyncConfig(next) }
+            _state.update { it.copy(syncConfig = next) }
+            applied += "同步配置"
+        }
+        if (applied.isEmpty()) return "同步码中没有可应用于本机的设置"
+        val hasKeys = d.ak.isNotBlank() || d.ok.isNotBlank() || d.vk.isNotBlank() || d.wp.isNotBlank() || d.ka.isNotBlank() || d.ks.isNotBlank()
+        val msg = "已从电脑同步：" + applied.joinToString("、") + "。" +
+            if (hasKeys) "包含 API Key 与同步密码/密钥，可直接使用 AI 与同步。" else "本次同步码未包含 API Key 或同步密码/密钥，需要时请在本机单独填写。"
+        showMessage(msg)
+        return msg
+    }
+
+    // -------------------------------------------------------- AI guided consultation
+
+    private fun requestConsultNext(log: List<ConsultEntry>) {
+        val s = _state.value
+        val record = s.current ?: return
+        val template = templateFor(record.templateId) ?: return
+        val messages = AiPrompts.consultMessages(template, record, s.catalog, log)
+        val settings = s.aiSettings
+        val key = s.apiKey
+        _state.update { it.copy(consultBusy = true, consultError = "") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { AiClient.chat(settings, key, messages) } }
+            result.onSuccess { content ->
+                val step = withContext(Dispatchers.Default) { AiParser.parseConsult(content) }
+                if (_state.value.current?.id == record.id) {
+                    _state.update { it.copy(consultBusy = false, consultError = "", consultStep = step) }
+                } else {
+                    _state.update { it.copy(consultBusy = false) }
+                }
+            }.onFailure { e ->
+                if (_state.value.current?.id == record.id) {
+                    _state.update { it.copy(consultBusy = false, consultError = e.message ?: "AI 请求失败，请稍后重试。") }
+                } else {
+                    _state.update { it.copy(consultBusy = false) }
+                }
+            }
+        }
+    }
+
+    fun consultStart() {
+        val s = _state.value
+        val record = s.current ?: return
+        if (s.consultBusy) return
+        if (s.apiKey.isBlank()) {
+            _state.update {
+                it.copy(consultError = "尚未配置 AI 服务 API Key。请到「设置 → AI 助手」配置后再使用智能问诊；未配置时仍可使用「引导式采集」。")
+            }
+            return
+        }
+        if (record.values["chief.complaint"].isNullOrBlank()) {
+            _state.update { it.copy(consultError = "请先填写主诉，再开始 AI 智能问诊。") }
+            return
+        }
+        requestConsultNext(ConsultLog.parse(record.values[ConsultLog.KEY]))
+    }
+
+    fun consultSubmit(question: String, answer: String) {
+        val rec = _state.value.current ?: return
+        val text = answer.trim()
+        if (text.isEmpty() || _state.value.consultBusy) return
+        val log = ConsultLog.parse(rec.values[ConsultLog.KEY]) + ConsultEntry(
+            question = question.trim(),
+            answer = text,
+            topic = _state.value.consultStep?.stage.orEmpty(),
+        )
+        mutateCurrent { it.copy(values = it.values + (ConsultLog.KEY to ConsultLog.encode(log))) }
+        requestConsultNext(log)
+    }
+
+    fun consultRetry() {
+        val rec = _state.value.current ?: return
+        if (_state.value.consultBusy) return
+        requestConsultNext(ConsultLog.parse(rec.values[ConsultLog.KEY]))
+    }
+
+    fun consultRestart() {
+        if (_state.value.consultBusy) return
+        mutateCurrent { it.copy(values = it.values - ConsultLog.KEY) }
+        _state.update { it.copy(consultStep = null, consultError = "") }
+        consultStart()
+    }
+
+    fun consultApplyDraft(draft: String) {
+        val text = draft.trim()
+        if (text.isEmpty()) {
+            showMessage("AI 未返回现病史草稿，请重试或使用「引导式采集」")
+            return
+        }
+        mutateCurrent { it.copy(values = it.values + ("hpi.story" to text)) }
+        showMessage("已写入现病史草稿，请结合病情逐项核对修改")
     }
 
     // ----------------------------------------------------------------- messaging

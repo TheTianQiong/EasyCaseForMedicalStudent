@@ -35,6 +35,11 @@ internal static class Program
         Run("dpapiRoundTrip", DpapiRoundTrip);
         Run("importErrors", ImportErrors);
         Run("standardRecordPdfAndPng", StandardRecordPdfAndPng);
+        Run("guidedHpiNumericDurationAndInternalKeys", GuidedHpiNumeric);
+        Run("consultPromptParseAndLogRoundTrip", ConsultPromptAndParser);
+        Run("syncMergeAndSettingsResolution", SyncLogicTests);
+        Run("qrSyncEncodeDecodeAndScannable", QrSyncTests);
+        Run("onlineToolsPresetsAndDictation", OnlineToolsTests);
 
         Console.WriteLine();
         Console.WriteLine($"RESULT: {_passed} passed, {_failed} failed");
@@ -473,4 +478,233 @@ internal static class Program
         }
         catch { }
     }
+
+    private static void GuidedHpiNumeric()
+    {
+        var composed = RecordEngine.ComposeHpi(new Dictionary<string, string>
+        {
+            [RecordEngine.GuideOnsetNum] = "3",
+            [RecordEngine.GuideOnsetUnit] = "天",
+            [RecordEngine.GuideOnset] = "受凉后出现发热、咳嗽",
+            [RecordEngine.GuideMain] = "体温最高39.0℃，伴咳黄痰",
+            [RecordEngine.GuideGeneral] = "精神、食欲欠佳，大小便正常",
+        });
+        Assert(composed.StartsWith("患者3天前，受凉后出现发热、咳嗽"), "numeric onset prefix: " + composed);
+        Assert(composed.Contains("体温最高39.0℃"), "main symptom kept");
+        Eq("患者2小时前。", RecordEngine.ComposeHpi(new Dictionary<string, string> { [RecordEngine.GuideOnsetNum] = "2", [RecordEngine.GuideOnsetUnit] = "小时" }));
+        Eq("患者3天前受凉后。", RecordEngine.ComposeHpi(new Dictionary<string, string> { [RecordEngine.GuideOnset] = "3天前受凉后" }));
+
+        var rec = BaseRecord("general_internal");
+        rec.Values["past.allergy"] = "否认药物过敏";
+        rec.Values[ConsultLog.Key] = ConsultLog.Encode(new List<ConsultEntry> { new() { Question = "胸痛性质？", Answer = "压榨样胸痛伴大汗" } });
+        var evidence = RecordEngine.EvidenceText(rec);
+        Assert(evidence.Contains("否认药物过敏"), "normal fields included");
+        Assert(!evidence.Contains("压榨样") && !evidence.Contains("_consult"), "internal consult log must not feed red flags");
+    }
+
+    private static void ConsultPromptAndParser()
+    {
+        var cardio = T("cardiology");
+        var log = new List<ConsultEntry>
+        {
+            new() { Question = "胸痛的起病诱因是什么？", Answer = "情绪激动后", Topic = "起病与诱因" },
+            new() { Question = "疼痛持续多久？", Answer = "30分钟", Topic = "症状特点" },
+        };
+        var record = BaseRecord("cardiology");
+        record.Values["chief.complaint"] = "胸痛2小时";
+        record.Values[ConsultLog.Key] = ConsultLog.Encode(log);
+        var messages = AiPrompts.ConsultMessages(cardio, record, _catalog, log);
+        Eq(2, messages.Count);
+        var user = messages[1].Content;
+        Assert(user.Contains("【主诉】胸痛2小时"), "prompt includes chief complaint");
+        Assert(user.Contains("情绪激动后") && user.Contains("30分钟"), "prompt includes log answers");
+        Assert(!string.Join(" | ", messages.Select(m => m.Content)).Contains("测试患者"), "patient name must not be sent");
+        Assert(messages[0].Content.Contains("finished"), "system prompt explains protocol");
+
+        var step = AiParser.ParseConsult("{\"stage\":\"伴随症状\",\"question\":\"胸痛时是否伴有大汗、恶心或放射痛？\",\"options\":[{\"label\":\"伴大汗\",\"hint\":\"请描述出汗程度\",\"placeholder\":\"大汗淋漓\",\"inputType\":\"text\",\"unit\":\"\"},{\"label\":\"持续时间\",\"hint\":\"填写持续了多少分钟\",\"placeholder\":\"30\",\"inputType\":\"number\",\"unit\":\"分钟\"}],\"finished\":false,\"summary\":\"\",\"draft\":\"\"}");
+        Assert(!step.Finished, "not finished");
+        Eq("伴随症状", step.Stage);
+        Eq(2, step.Options.Count);
+        Eq("number", step.Options[1].InputType);
+        Eq("分钟", step.Options[1].Unit);
+        Eq("text", step.Options[0].InputType);
+
+        var done = AiParser.ParseConsult("```json\n{\"stage\":\"小结\",\"question\":\"问诊已较全面。\",\"options\":[],\"finished\":true,\"summary\":\"已覆盖起病、性质、伴随症状，仍需核实既往史。\",\"draft\":\"患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。\"}\n```");
+        Assert(done.Finished && done.Options.Count == 0, "finished step");
+        Assert(done.Draft.Contains("压榨样疼痛"), "draft parsed");
+        Assert(done.Summary.Contains("仍需核实"), "summary parsed");
+
+        var plain = AiParser.ParseConsult("请继续询问胸痛的放射部位。");
+        Assert(!plain.Finished && plain.Options.Count == 0 && plain.PlainText.Contains("放射部位"), "plain text fallback");
+
+        var round = ConsultLog.Parse(ConsultLog.Encode(log));
+        Eq(2, round.Count);
+        Eq("30分钟", round[1].Answer);
+        Eq(0, ConsultLog.Parse("bad json").Count);
+    }
+
+    private static void SyncLogicTests()
+    {
+        var older = BaseRecord("general_internal");
+        older.Id = "a"; older.UpdatedAt = "2026-12-27T01:00:00.000Z";
+        var newer = BaseRecord("general_internal");
+        newer.Id = "a"; newer.UpdatedAt = "2026-12-27T02:00:00.000Z"; newer.Values["chief.complaint"] = "新主诉";
+        var localOnly = BaseRecord("general_internal");
+        localOnly.Id = "b"; localOnly.UpdatedAt = "2026-12-27T01:30:00.000Z";
+        var remoteOnly = BaseRecord("general_internal");
+        remoteOnly.Id = "c"; remoteOnly.UpdatedAt = "2026-12-27T01:10:00.000Z";
+        var remoteA = BaseRecord("general_internal");
+        remoteA.Id = "a"; remoteA.UpdatedAt = "2026-12-27T01:00:00.000Z";
+        var remoteD = BaseRecord("general_internal");
+        remoteD.Id = "d"; remoteD.UpdatedAt = "2026-12-27T03:00:00.000Z";
+
+        var merge = SyncLogic.MergeRecords(new[] { older, localOnly }, new[] { remoteA, remoteOnly, remoteD });
+        Eq(4, merge.Merged.Count);
+        Eq(2, merge.PulledNew);
+        Eq(0, merge.PulledUpdated);
+        Eq(1, merge.PushedNew);
+        Eq(0, merge.PushedUpdated);
+        Eq("2026-12-27T03:00:00.000Z", merge.Merged[0].UpdatedAt);
+
+        var push = SyncLogic.MergeRecords(new[] { newer }, new[] { remoteA });
+        Eq(1, push.PushedUpdated);
+        Eq("新主诉", push.Merged[0].Values["chief.complaint"]);
+        var pull = SyncLogic.MergeRecords(new[] { remoteA }, new[] { newer });
+        Eq(1, pull.PulledUpdated);
+        Eq("新主诉", pull.Merged[0].Values["chief.complaint"]);
+
+        var local = new SyncableSettings { ThemeMode = "dark", ThemeColor = "blue", AiModel = "qwen-plus" };
+        var remoteNewer = new SyncSettingsDoc { UpdatedAt = "2026-12-27T05:00:00.000Z", Settings = new SyncableSettings { ThemeMode = "light", ThemeColor = "rose" } };
+        var olderRes = SyncLogic.ResolveSettings(local, "2026-12-27T04:00:00.000Z", remoteNewer, "2026-12-27T06:00:00.000Z");
+        Eq("下载", olderRes.Action);
+        Eq("light", olderRes.ApplyRemote!.Settings.ThemeMode);
+        Assert(olderRes.PushDoc is null, "no push when remote newer");
+        var newerRes = SyncLogic.ResolveSettings(local, "2026-12-27T07:00:00.000Z", remoteNewer, "2026-12-27T08:00:00.000Z");
+        Eq("上传", newerRes.Action);
+        Eq("dark", newerRes.PushDoc!.Settings.ThemeMode);
+        Eq("2026-12-27T07:00:00.000Z", newerRes.PushDoc!.UpdatedAt);
+        var fresh = SyncLogic.ResolveSettings(new SyncableSettings(), "", remoteNewer, "2026-12-27T08:00:00.000Z");
+        Eq("下载", fresh.Action);
+        Eq("rose", fresh.ApplyRemote!.Settings.ThemeColor);
+        var same = SyncLogic.ResolveSettings(remoteNewer.Settings, "2026-12-27T05:00:00.000Z", remoteNewer, "2026-12-27T08:00:00.000Z");
+        Eq("一致", same.Action);
+        var noRemote = SyncLogic.ResolveSettings(local, "", null, "2026-12-27T08:00:00.000Z");
+        Eq("上传", noRemote.Action);
+        Eq("2026-12-27T08:00:00.000Z", noRemote.PushDoc!.UpdatedAt);
+
+        var backup = RecordEngine.ExportBackupJson(new[] { newer, localOnly });
+        Eq(2, SyncService.ParseRecords(backup).Count);
+        Eq(0, SyncService.ParseRecords("").Count);
+        Assert(SyncService.ParseSettings("") is null, "missing settings");
+        Eq("dark", SyncService.ParseSettings("{\"kind\":\"easycase.sync.settings\",\"schemaVersion\":1,\"updatedAt\":\"t\",\"settings\":{\"themeMode\":\"dark\"}}")!.Settings.ThemeMode);
+        var failed = false;
+        try { SyncService.ParseSettings("{\"kind\":\"other\",\"settings\":{}}"); } catch (SyncException) { failed = true; }
+        Assert(failed, "wrong settings kind rejected");
+    }
+
+    private static void QrSyncTests()
+    {
+        var settings = new AppSettings
+        {
+            Theme = "dark", ThemeColor = "blue", PresetId = "deepseek", BaseUrl = "https://api.deepseek.com/v1", Model = "deepseek-chat",
+            Temperature = 0.2, UpdateChannel = "beta", AutoCheckUpdate = false,
+            OcrPresetId = "bailian-ocr", OcrBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1", OcrModel = "qwen-vl-ocr-latest",
+            VoicePresetId = "siliconflow", VoiceBaseUrl = "https://api.siliconflow.cn/v1", VoiceModel = "FunAudioLLM/SenseVoiceSmall",
+        };
+        var sync = new SyncConfig
+        {
+            Provider = "s3", S3Endpoint = "s3.bitiful.net", S3Region = "cn-east-1", S3Bucket = "software-release",
+            S3Prefix = "easycase-sync", S3PathStyle = false, SyncRecords = true, SyncSettings = true, AutoSync = true,
+        };
+        var payload = QrSync.BuildFrom(settings, sync);
+        var code = QrSync.Encode(payload);
+        Assert(code.StartsWith(QrSync.Prefix), "prefix");
+        Assert(code.Length < 1100, $"payload should stay compact, got {code.Length}");
+        var decoded = QrSync.Decode(code);
+        Eq("dark", decoded.S.ThemeMode());
+        Eq("blue", decoded.S.Tc);
+        Eq("deepseek-chat", decoded.S.Am);
+        Eq("qwen-vl-ocr-latest", decoded.S.Om);
+        Eq("siliconflow", decoded.S.Vp);
+        Eq("s3", decoded.S.Sp);
+        Eq("software-release", decoded.S.Sb);
+        Eq(true, decoded.S.Rs);
+
+        // Round-trip through a real QR image and decode it with an independent reader (ZXing.Net).
+        var png = QrSync.RenderQrPng(code, 8);
+        Assert(png.Length > 1000, "qr png generated");
+        using var bmp = new System.Drawing.Bitmap(new MemoryStream(png));
+        var rect = new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height);
+        var data = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var raw = new byte[bmp.Width * bmp.Height * 4];
+        System.Runtime.InteropServices.Marshal.Copy(data.Scan0, raw, 0, raw.Length);
+        bmp.UnlockBits(data);
+        var source = new ZXing.RGBLuminanceSource(raw, bmp.Width, bmp.Height, ZXing.RGBLuminanceSource.BitmapFormat.BGRA32);
+        var reader = new ZXing.BarcodeReaderGeneric
+        {
+            Options = new ZXing.Common.DecodingOptions
+            {
+                PossibleFormats = new List<ZXing.BarcodeFormat> { ZXing.BarcodeFormat.QR_CODE },
+                TryHarder = true,
+            },
+        };
+        var result = reader.Decode(source);
+        Assert(result is not null, "QR image must decode with ZXing");
+        Eq(code, result!.Text);
+        Eq(code, QrSync.Encode(QrSync.Decode(result.Text)));
+
+        // One-scan phone setup: secrets included by default with keys present, or explicitly omitted.
+        var creds = new SyncSecrets { WebdavPassword = "pw-123", S3AccessKey = "AK-123", S3SecretKey = "SK-123" };
+        var secureCode = QrSync.Encode(QrSync.BuildFrom(settings, sync, "sk-ai", "sk-ocr", "sk-voice", creds, includeSecrets: true));
+        var secure = QrSync.Decode(secureCode);
+        Eq("sk-ai", secure.S.Ak);
+        Eq("sk-ocr", secure.S.Ok);
+        Eq("sk-voice", secure.S.Vk);
+        Eq("pw-123", secure.S.Wp);
+        Eq("AK-123", secure.S.Ka);
+        Eq("SK-123", secure.S.Ks);
+        Assert(secureCode.Length < 1300, $"secret payload too large ({secureCode.Length})");
+        var plain = QrSync.Decode(QrSync.Encode(QrSync.BuildFrom(settings, sync, "sk-ai", "sk-ocr", "sk-voice", creds, includeSecrets: false)));
+        Eq("", plain.S.Ak);
+        Eq("", plain.S.Ok);
+        Eq("", plain.S.Vk);
+        Eq("", plain.S.Wp);
+        Eq("", plain.S.Ka);
+        Eq("", plain.S.Ks);
+        Assert(!SyncLogic.SettingsEqual(new SyncableSettings { AiApiKey = "a", ApiKeysIncluded = true }, new SyncableSettings { AiApiKey = "b", ApiKeysIncluded = true }), "API key differences must be detected");
+        Assert(!SyncLogic.SettingsEqual(new SyncableSettings { AiApiKey = "a", ApiKeysIncluded = true }, new SyncableSettings { AiApiKey = "a", ApiKeysIncluded = false }), "API key inclusion flag must be compared");
+        var syncWithKeys = SyncService.CurrentSettings(settings, syncApiKeys: true, aiKey: "sk-ai", ocrKey: "sk-ocr", voiceKey: "sk-voice");
+        Assert(syncWithKeys.ApiKeysIncluded && syncWithKeys.AiApiKey == "sk-ai" && syncWithKeys.VoiceApiKey == "sk-voice", "sync settings include API keys when enabled");
+        var syncWithoutKeys = SyncService.CurrentSettings(settings, syncApiKeys: false, aiKey: "sk-ai");
+        Assert(!syncWithoutKeys.ApiKeysIncluded && syncWithoutKeys.AiApiKey == "", "sync settings omit API keys by default");
+
+        var bad = false;
+        try { QrSync.Decode("not-a-code"); } catch (InvalidDataException) { bad = true; }
+        Assert(bad, "invalid sync code rejected");
+        try
+        {
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "easycase_doc");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(System.IO.Path.Combine(dir, "qr_sample.txt"), code);
+            File.WriteAllBytes(System.IO.Path.Combine(dir, "qr_sample.png"), png);
+            Console.WriteLine($"      qr code length={code.Length}, png={bmp.Width}x{bmp.Height}, {png.Length}B");
+        }
+        catch { }
+    }
+
+    private static void OnlineToolsTests()
+    {
+        Eq("abc，def", Dictation.Append("abc", "def"));
+        Eq("abc。def", Dictation.Append("abc。", "def"));
+        Eq("def", Dictation.Append("", "def"));
+        Eq("胸痛2小时，伴大汗", Dictation.Append("胸痛2小时", "  伴大汗 "));
+        Assert(OcrPresets.All.Any(p => p.Id == "bailian-ocr" && p.BaseUrl.Contains("dashscope")), "bailian ocr preset");
+        Assert(OcrPresets.All.Any(p => p.Id == "deepseek-ocr" && p.Model == "deepseek-ocr"), "deepseek-ocr preset");
+        Assert(VoicePresets.All.Any(p => p.Id == "system") && VoicePresets.All.Any(p => p.Id == "siliconflow"), "voice presets");
+    }
+}
+
+internal static class QrSettingsTestExtensions
+{
+    public static string ThemeMode(this QrSettingsData s) => s.Tm;
 }

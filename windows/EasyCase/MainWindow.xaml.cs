@@ -28,7 +28,7 @@ public sealed partial class MainWindow : Window
         Title = "易病历 EasyCase";
         ResizeAndCenter(1600, 960);
         SetWindowIcon();
-        ApplyTheme(App.Store.Settings.Theme);
+        ApplyTheme(App.Store.Settings.Theme, App.Store.Settings.ThemeColor);
         Closed += (_, _) => App.Store.Flush();
         Nav.SelectedItem = Nav.MenuItems[0];
         Navigate("home");
@@ -100,7 +100,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public void ApplyTheme(string theme)
+    public void ApplyTheme(string theme, string? colorId = null)
     {
         RootGrid.RequestedTheme = theme switch
         {
@@ -108,7 +108,15 @@ public sealed partial class MainWindow : Window
             "dark" => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
-        var effective = RootGrid.RequestedTheme == ElementTheme.Default ? RootGrid.ActualTheme : RootGrid.RequestedTheme;
+        var dark = theme switch
+        {
+            "light" => false,
+            "dark" => true,
+            _ => Application.Current.RequestedTheme == ApplicationTheme.Dark,
+        };
+        ThemeManager.Apply(dark, colorId ?? App.Store.Settings.ThemeColor);
+        try { RootGrid.Background = Ui.Brush("M3BackgroundBrush"); } catch { }
+        var effective = dark ? ElementTheme.Dark : ElementTheme.Light;
         if (_titleBar is not null)
         {
             var foreground = effective == ElementTheme.Dark ? Colors.White : Color.FromArgb(255, 32, 32, 32);
@@ -123,6 +131,9 @@ public sealed partial class MainWindow : Window
             _titleBar.ButtonPressedBackgroundColor = Color.FromArgb(40, 128, 128, 128);
         }
     }
+
+    /// <summary>Re-evaluates a system-following theme (called when Windows switches light/dark mode).</summary>
+    public void RefreshThemeFromSettings() => ApplyTheme(App.Store.Settings.Theme, App.Store.Settings.ThemeColor);
 
     private void SetWindowIcon()
     {

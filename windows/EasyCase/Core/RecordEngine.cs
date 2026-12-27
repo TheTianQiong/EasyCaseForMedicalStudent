@@ -11,6 +11,8 @@ namespace EasyCase.Core;
 public static class RecordEngine
 {
     public const string GuideOnset = "_guide.onset";
+    public const string GuideOnsetNum = "_guide.onsetNum";
+    public const string GuideOnsetUnit = "_guide.onsetUnit";
     public const string GuideMain = "_guide.main";
     public const string GuideAssociated = "_guide.associated";
     public const string GuideTreatment = "_guide.treatment";
@@ -136,8 +138,17 @@ public static class RecordEngine
         string Clean(string key) => ValueOf(values, key).Trim();
         static string StripTail(string s) => s.TrimEnd('，', ',', '。', '.', '；', ';', '、', ' ');
 
-        var onset = StripTail(Clean(GuideOnset));
-        if (onset.StartsWith("患者", StringComparison.Ordinal)) onset = onset[2..];
+        var onsetNum = Clean(GuideOnsetNum).Replace("，", "").Replace(",", "");
+        var onsetUnit = Clean(GuideOnsetUnit);
+        var onsetRaw = StripTail(Clean(GuideOnset));
+        if (onsetRaw.StartsWith("患者", StringComparison.Ordinal)) onsetRaw = onsetRaw[2..];
+        var onset = "";
+        if (onsetNum.Length > 0) onset = onsetNum + (onsetUnit.Length > 0 ? onsetUnit : "天") + "前";
+        if (onsetRaw.Length > 0)
+        {
+            if (onset.Length > 0 && !onsetRaw.StartsWith("，") && !onsetRaw.StartsWith(",")) onset += "，";
+            onset += onsetRaw;
+        }
         var main = StripTail(Clean(GuideMain));
         var sb = new StringBuilder();
         if (onset.Length > 0) sb.Append("患者").Append(onset);
@@ -235,7 +246,7 @@ public static class RecordEngine
     }
 
     public static string EvidenceText(CaseRecord record) =>
-        string.Join("\n", record.Values.Where(kv => !kv.Key.StartsWith("_guide.", StringComparison.Ordinal)).Select(kv => kv.Value ?? ""));
+        string.Join("\n", record.Values.Where(kv => !kv.Key.StartsWith("_", StringComparison.Ordinal)).Select(kv => kv.Value ?? ""));
 
     public static List<string> MatchRedFlags(CaseRecord record, Template template)
     {

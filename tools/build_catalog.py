@@ -127,6 +127,24 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
     print(f"OK: wrote catalog ({len(text.encode('utf-8'))} bytes) to {len(targets)} locations")
+
+    # Shared legal terms (first-launch gate + in-app viewer on both clients).
+    terms_src = ROOT / "shared" / "legal" / "terms.json"
+    terms = json.loads(terms_src.read_text(encoding="utf-8"))
+    for key in ("version", "title", "intro", "notice", "sections", "footer"):
+        if not terms.get(key):
+            raise SystemExit(f"terms.json missing {key}")
+    if not all(s.get("heading") and s.get("paragraphs") for s in terms["sections"]):
+        raise SystemExit("terms.json has an empty section")
+    terms_targets = [
+        ROOT / "android" / "app" / "src" / "main" / "assets" / "terms.json",
+        ROOT / "windows" / "EasyCase" / "Assets" / "terms.json",
+    ]
+    terms_text = json.dumps(terms, ensure_ascii=False, indent=2) + "\n"
+    for target in terms_targets:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(terms_text, encoding="utf-8")
+    print(f"OK: wrote terms v{terms['version']} ({len(terms['sections'])} sections) to {len(terms_targets)} locations")
     print(f"{'template':<16}{'sections':>9}{'fields':>8}{'required':>9}{'checklist':>10}{'redFlags':>9}")
     for t in catalog["templates"]:
         fields = [f for s in t["sections"] for f in s["fields"]]

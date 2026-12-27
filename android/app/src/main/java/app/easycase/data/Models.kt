@@ -226,3 +226,120 @@ data class TemplateProgress(
     val checklistPercent: Int
         get() = if (highTotal == 0) 100 else (highDone * 100 / highTotal).coerceIn(0, 100)
 }
+
+// ---------------------------------------------------------------------------
+// Terms of use (shared/legal/terms.json)
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class TermsSection(val heading: String = "", val paragraphs: List<String> = emptyList())
+
+@Serializable
+data class TermsDoc(
+    val version: String = "",
+    val title: String = "",
+    val updatedAt: String = "",
+    val effectiveDate: String = "",
+    val intro: String = "",
+    val notice: String = "",
+    val sections: List<TermsSection> = emptyList(),
+    val footer: String = "",
+)
+
+// ---------------------------------------------------------------------------
+// Sync (WebDAV / S3-compatible)
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class SyncConfig(
+    val provider: String = "none", // none | webdav | s3
+    val webdavUrl: String = "",
+    val webdavUsername: String = "",
+    val remoteDir: String = "easycase-sync",
+    val s3Endpoint: String = "s3.bitiful.net",
+    val s3Region: String = "cn-east-1",
+    val s3Bucket: String = "",
+    val s3Prefix: String = "easycase-sync",
+    val s3PathStyle: Boolean = false,
+    val syncRecords: Boolean = true,
+    val syncSettings: Boolean = false,
+    val syncApiKeys: Boolean = false,
+    val autoSync: Boolean = false,
+)
+
+@Serializable
+data class SyncSecrets(
+    val webdavPassword: String = "",
+    val s3AccessKey: String = "",
+    val s3SecretKey: String = "",
+)
+
+/** Settings that may travel between devices. API keys are only carried when the user enables API Key sync. */
+@Serializable
+data class SyncableSettings(
+    val themeMode: String = "system",
+    val themeColor: String = "teal",
+    val aiPresetId: String = "deepseek",
+    val aiBaseUrl: String = "https://api.deepseek.com/v1",
+    val aiModel: String = "deepseek-chat",
+    val aiTemperature: Double = 0.2,
+    val updateChannel: String = "stable",
+    val autoCheckUpdate: Boolean = true,
+    val aiApiKey: String = "",
+    val ocrApiKey: String = "",
+    val voiceApiKey: String = "",
+    val apiKeysIncluded: Boolean = false,
+)
+
+@Serializable
+data class SyncSettingsDoc(
+    val kind: String = "easycase.sync.settings",
+    val schemaVersion: Int = 1,
+    val updatedAt: String = "",
+    val settings: SyncableSettings = SyncableSettings(),
+)
+
+data class SyncOutcome(
+    val ok: Boolean = true,
+    val message: String = "",
+    val pulledNew: Int = 0,
+    val pulledUpdated: Int = 0,
+    val pushedNew: Int = 0,
+    val pushedUpdated: Int = 0,
+    val settingsAction: String = "", // 上传 | 下载 | 一致 | 跳过
+)
+
+// ---------------------------------------------------------------------------
+// AI guided HPI consultation (智能问诊)
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class ConsultEntry(val question: String = "", val answer: String = "", val topic: String = "")
+
+@Serializable
+data class ConsultOption(
+    val label: String = "",
+    val hint: String = "",
+    val placeholder: String = "",
+    val inputType: String = "text", // text | number | decimal | textarea
+    val unit: String = "",
+)
+
+@Serializable
+data class ConsultStep(
+    val stage: String = "",
+    val question: String = "",
+    val options: List<ConsultOption> = emptyList(),
+    val finished: Boolean = false,
+    val summary: String = "",
+    val draft: String = "",
+    val plainText: String = "",
+)
+
+/** Configuration of an optional online helper (visual OCR or speech-to-text); credentials stay encrypted on device. */
+@Serializable
+data class ToolSettings(
+    val presetId: String = "",
+    val baseUrl: String = "",
+    val model: String = "",
+)

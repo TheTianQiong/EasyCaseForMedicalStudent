@@ -95,3 +95,108 @@
 - 输出：
   - Android PDF：`PdfDocument` 矢量文本；PNG：2× 位图（1191×1684 px/页）纵向拼接。
   - Windows PDF：每页 144 dpi 位图转 JPEG 92% 后封装为 PDF 1.4（MediaBox 595.28×841.89 pt，`/Filter /DCTDecode`）；PNG 同样为 144 dpi 纵向长图。
+
+## 5. 用户使用条款（`shared/legal/terms.json`）
+
+```json
+{
+  "version": "2026-12-27",
+  "title": "易病历 EasyCase 用户使用条款与隐私说明",
+  "updatedAt": "2026-12-27",
+  "effectiveDate": "2026-12-27",
+  "intro": "……",
+  "notice": "特别提示：……",
+  "sections": [{"heading": "一、条款的接受与适用范围", "paragraphs": ["1.1 ……"]}],
+  "footer": "……"
+}
+```
+
+- 共 19 节：条款接受与适用范围、服务说明、医疗与教学免责声明、用户责任与使用规范、患者信息与隐私保护、AI 功能与第三方模型服务、文字识别（OCR）功能、WebDAV / S3 同步与第三方存储、数据备份与丢失风险、更新/版本渠道与测试版、知识产权、第三方组件与外部服务、服务变更/中断与终止、免责声明、责任限制、未成年人使用、条款的修改、法律适用与争议解决、其他。
+- `tools/build_catalog.py` 同时将 `docs/TERMS.md` 对应内容复制为 `android/app/src/main/assets/terms.json` 与 `windows/EasyCase/Assets/terms.json`。
+- 两端记录用户已同意的 `version`：Android SharedPreferences `terms.acceptedVersion`；Windows `settings.json` 的 `termsAcceptedVersion`。版本号不一致时重新弹出条款门禁。
+
+## 6. 引导式现病史与智能问诊的本地键
+
+| 键 | 说明 |
+| --- | --- |
+| `_guide.onsetNum` | 病程数字（字符串，允许小数，最长 5 字符），合成时自动接单位与“前” |
+| `_guide.onsetUnit` | 病程单位：`分钟/小时/天/周/月/年`，空视为 `天` |
+| `_guide.onset` | 起病诱因与具体情况自由文本（兼容 0.1.0 旧数据，如“3天前受凉后”） |
+| `_consult.log` | 智能问诊问答记录的 JSON 数组字符串：`[{"question":"…","answer":"…","topic":"…"}]` |
+
+- `composeHpi` 规则：`onset = (onsetNum 非空 ? onsetNum + (onsetUnit 或 天) + "前" : "") + (onset 原文非空 ? "，" + onset原文 : "")`，整体前加“患者”。
+- 所有以 `_` 开头的键均不参与进度统计、红旗证据文本（`evidenceText` 过滤 `_` 前缀）、AI 病历上下文、文本导出与标准病历版式；仅随本地 `cases.json` 与备份/同步 `records.json` 一起保存。
+
+## 7. 同步文件（WebDAV / S3）
+
+远端目录（WebDAV `remoteDir` 或 S3 `prefix`，默认 `easycase-sync`）下两个文件：
+
+- `records.json`：`BackupEnvelope`（`{"kind":"easycase.backup","schemaVersion":1,"exportedAt":"…","records":[…全部病历…]}`）。合并规则：按 `id` 去重，`updatedAt` 字符串较新者保留；任一侧独有记录保留；不执行远端删除。
+- `settings.json`：`SyncSettingsDoc`：
+
+```json
+{
+  "kind": "easycase.sync.settings",
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-27T12:00:00.000Z",
+  "settings": {
+    "themeMode": "system", "themeColor": "teal",
+    "aiPresetId": "deepseek", "aiBaseUrl": "https://api.deepseek.com/v1", "aiModel": "deepseek-chat", "aiTemperature": 0.2,
+    "updateChannel": "stable", "autoCheckUpdate": true,
+    "aiApiKey": "", "ocrApiKey": "", "voiceApiKey": "", "apiKeysIncluded": false
+  }
+}
+```
+
+- `apiKeysIncluded=true` 时接收端才会用非空的 `aiApiKey/ocrApiKey/voiceApiKey` 更新本机加密保存的 Key；只有发送端同步配置开启 `syncApiKeys` 时才会上传 Key，否则三个字段为空且 `apiKeysIncluded=false`。OCR/语音服务的服务商/Base URL/模型保存在本机设置（`ocr.*` / `voice.*`），不随 `settings.json` 同步，但会包含在电脑扫码同步码中。
+- 测试连接：在远端目录写入 `.easycase-probe`，读回比对后删除（WebDAV 先 `MKCOL` 建目录）。
+
+## 8. 扫码同步码（`ECASE1:`）
+
+编码：`"ECASE1:" + Base64URL_NoPadding( gzip( UTF-8( JSON(QrPayload) ) ) )`；两端实现一致（Android `QrSync.kt` 与 Windows `QrSync.cs`，有交叉解码单元测试）。
+
+```json
+{
+  "v": 1, "k": "easycase.settings", "t": "2026-12-27T12:00:00.000Z",
+  "s": {
+    "tm": "light", "tc": "blue",
+    "ap": "deepseek", "au": "https://api.deepseek.com/v1", "am": "deepseek-chat", "at": 0.2,
+    "uc": "stable", "ac": true,
+    "op": "bailian-ocr", "ou": "https://dashscope.aliyuncs.com/compatible-mode/v1", "om": "qwen-vl-ocr-latest",
+    "vp": "system", "vu": "https://api.siliconflow.cn/v1", "vm": "FunAudioLLM/SenseVoiceSmall",
+    "sp": "webdav", "wu": "https://dav.example.com/dav", "wn": "user", "wd": "easycase-sync",
+    "se": "s3.bitiful.net", "sr": "cn-east-1", "sb": "bucket", "sx": "easycase-sync", "sl": false,
+    "rr": true, "rs": true, "ra": false, "sk": false,
+    "ak": "sk-ai…", "ok": "sk-ocr…", "vk": "sk-voice…",
+    "wp": "webdav-password", "ka": "S3 Access Key", "ks": "S3 Secret Key"
+  }
+}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `v` / `k` | 协议版本（1）与类型 `easycase.settings` |
+| `tm` / `tc` | 主题模式 `system/light/dark` / 主题色 id（`teal/blue/indigo/green/orange/rose/purple/system`） |
+| `ap/au/am/at` | AI 服务商预设、Base URL、模型、temperature |
+| `uc/ac` | 更新渠道 `stable/beta`、自动检查更新 |
+| `op/ou/om` | 在线 OCR 预设、Base URL、模型 |
+| `vp/vu/vm` | 语音输入预设（`system/siliconflow/custom`）、Base URL、模型 |
+| `sp/wu/wn/wd` | 同步方式（`none/webdav/s3`）、WebDAV 地址、用户名、远程目录 |
+| `se/sr/sb/sx/sl` | S3 端点、区域、Bucket、前缀、路径风格 |
+| `rr/rs/ra/sk` | 同步病历、同步设置、启动自动同步、同步设置时包含 API Key |
+| `ak/ok/vk` | AI / 在线 OCR / 语音 API Key（仅当电脑端勾选“包含 API Key 与同步密码/密钥”时写入；默认包含） |
+| `wp/ka/ks` | WebDAV 密码、S3 Access Key、S3 Secret Key（同上） |
+
+- 应用规则：空字符串/`null` 字段不改动本机对应设置；密钥存在时覆盖本机加密存储，不存在时保留本机已有值。
+- 安全：电脑端二维码默认隐藏，点击「显示二维码」才生成，离开页面自动隐藏；`ECASE1:` 同步码同样包含所勾选的密钥，请勿公开分享。实测带完整凭证的同步码约 560–650 字符，二维码版本约 680×680 px（8 px/模块）。
+
+## 9. 本机设置文件（Windows `%LOCALAPPDATA%\EasyCase`）
+
+| 文件 | 内容 |
+| --- | --- |
+| `cases.json` | 全部病历 |
+| `settings.json` | AI 非密钥设置、`theme`、`themeColor`、`updateChannel`、`autoCheckUpdate`、`syncSettingsUpdatedAt`、`termsAcceptedVersion`、`lastSyncAt`、`ocrPresetId/ocrBaseUrl/ocrModel`、`voicePresetId/voiceBaseUrl/voiceModel` |
+| `secrets.dat` / `ocr-secret.dat` / `voice-secret.dat` | DPAPI 加密的 AI / OCR / 语音 API Key |
+| `sync.json` / `sync-secrets.dat` | 同步配置（`provider`、WebDAV/S3 地址与开关、`syncApiKeys`）/ DPAPI 加密的 WebDAV 密码与 S3 AK/SK |
+
+Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）。

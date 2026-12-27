@@ -1,18 +1,42 @@
 package app.easycase.ui
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+/** Appearance presets shared by the settings UI and Theme. `system` follows the Android 12+ wallpaper colors. */
+data class ThemeColorPreset(val id: String, val label: String, val seedHex: String)
+
+val ThemeColorPresets = listOf(
+    ThemeColorPreset("teal", "青黛", "#0F766E"),
+    ThemeColorPreset("blue", "晴蓝", "#2563EB"),
+    ThemeColorPreset("indigo", "靛青", "#4F46E5"),
+    ThemeColorPreset("green", "松绿", "#15803D"),
+    ThemeColorPreset("orange", "琥珀", "#C2410C"),
+    ThemeColorPreset("rose", "绯红", "#BE123C"),
+    ThemeColorPreset("purple", "紫藤", "#6D28D9"),
+    ThemeColorPreset("system", "跟随系统", ""),
+)
+
+val LocalAppDarkTheme = staticCompositionLocalOf { false }
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF0F766E),
@@ -86,6 +110,49 @@ private val DarkColors = darkColorScheme(
     scrim = Color(0xFF000000),
 )
 
+private fun blend(a: Color, b: Color, t: Float): Color = Color(
+    red = a.red + (b.red - a.red) * t,
+    green = a.green + (b.green - a.green) * t,
+    blue = a.blue + (b.blue - a.blue) * t,
+    alpha = 1f,
+)
+
+/** Builds a Material 3-style tonal scheme from a single seed color, keeping neutral surfaces. */
+fun schemeFromSeed(seed: Color, dark: Boolean): ColorScheme {
+    val base = if (dark) DarkColors else LightColors
+    val white = Color.White
+    val black = Color.Black
+    return if (dark) {
+        base.copy(
+            primary = blend(seed, white, 0.55f),
+            onPrimary = blend(seed, black, 0.72f),
+            primaryContainer = blend(seed, black, 0.55f),
+            onPrimaryContainer = blend(seed, white, 0.82f),
+            secondary = blend(seed, white, 0.66f),
+            onSecondary = blend(seed, black, 0.66f),
+            secondaryContainer = blend(seed, black, 0.45f),
+            onSecondaryContainer = blend(seed, white, 0.84f),
+            inversePrimary = seed,
+        )
+    } else {
+        base.copy(
+            primary = blend(seed, black, 0.06f),
+            onPrimary = white,
+            primaryContainer = blend(seed, white, 0.84f),
+            onPrimaryContainer = blend(seed, black, 0.58f),
+            secondary = blend(seed, Color(0xFF4B5563), 0.35f),
+            onSecondary = white,
+            secondaryContainer = blend(seed, white, 0.80f),
+            onSecondaryContainer = blend(seed, black, 0.64f),
+            inversePrimary = blend(seed, white, 0.55f),
+        )
+    }
+}
+
+fun themeSeedFor(colorId: String): Color? =
+    ThemeColorPresets.firstOrNull { it.id == colorId && it.seedHex.isNotEmpty() }
+        ?.let { parseHexColor(it.seedHex) }
+
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
@@ -107,26 +174,56 @@ private val AppTypography = Typography(
     labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
 )
 
+/** Resolves whether the app should render dark given the user's theme mode (system | light | dark). */
 @Composable
-fun EasyCaseTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        shapes = AppShapes,
-        typography = AppTypography,
-        content = content,
-    )
+fun isAppDarkTheme(themeMode: String): Boolean {
+    val systemDark = isSystemInDarkTheme()
+    return when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> systemDark
+    }
 }
 
 @Composable
-fun CriticalColor(): Color = if (isSystemInDarkTheme()) Color(0xFFF87171) else Color(0xFFDC2626)
+fun EasyCaseTheme(
+    themeMode: String = "system",
+    colorId: String = "teal",
+    content: @Composable () -> Unit,
+) {
+    val dark = isAppDarkTheme(themeMode)
+    val context = LocalContext.current
+    val scheme = remember(dark, colorId) {
+        when {
+            colorId == "system" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            else -> schemeFromSeed(themeSeedFor(colorId) ?: Color(0xFF0F766E), dark)
+        }
+    }
+    CompositionLocalProvider(LocalAppDarkTheme provides dark) {
+        MaterialTheme(
+            colorScheme = scheme,
+            shapes = AppShapes,
+            typography = AppTypography,
+            content = content,
+        )
+    }
+}
+
 @Composable
-fun CriticalContainer(): Color = if (isSystemInDarkTheme()) Color(0xFF4A1515) else Color(0xFFFEE2E2)
+private fun appDark(): Boolean = LocalAppDarkTheme.current
+
 @Composable
-fun WarningColor(): Color = if (isSystemInDarkTheme()) Color(0xFFFBBF24) else Color(0xFFD97706)
+fun CriticalColor(): Color = if (appDark()) Color(0xFFF87171) else Color(0xFFDC2626)
 @Composable
-fun InfoColor(): Color = if (isSystemInDarkTheme()) Color(0xFF60A5FA) else Color(0xFF2563EB)
+fun CriticalContainer(): Color = if (appDark()) Color(0xFF4A1515) else Color(0xFFFEE2E2)
 @Composable
-fun SuccessColor(): Color = if (isSystemInDarkTheme()) Color(0xFF4ADE80) else Color(0xFF15803D)
+fun WarningColor(): Color = if (appDark()) Color(0xFFFBBF24) else Color(0xFFD97706)
+@Composable
+fun InfoColor(): Color = if (appDark()) Color(0xFF60A5FA) else Color(0xFF2563EB)
+@Composable
+fun SuccessColor(): Color = if (appDark()) Color(0xFF4ADE80) else Color(0xFF15803D)
 
 @Composable
 fun severityColor(severity: String): Color = when (severity) {

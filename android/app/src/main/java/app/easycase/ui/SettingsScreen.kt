@@ -1,38 +1,65 @@
 package app.easycase.ui
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,42 +68,52 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import app.easycase.core.AppVersion
+import app.easycase.core.OcrPresets
+import app.easycase.core.QrCodeReader
+import app.easycase.core.QrSync
 import app.easycase.core.RecordEngine
+import app.easycase.core.VoicePresets
+import app.easycase.data.SyncConfig
+import app.easycase.data.ToolSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
+
+private enum class SettingsCategory(val key: String, val title: String, val icon: ImageVector) {
+    APPEARANCE("appearance", "外观", Icons.Rounded.Palette),
+    AI("ai", "AI 助手", Icons.Rounded.AutoAwesome),
+    TOOLS("tools", "OCR 与语音输入", Icons.Rounded.Mic),
+    QR("qr", "扫码同步设置", Icons.Rounded.QrCodeScanner),
+    SYNC("sync", "同步与备份", Icons.Rounded.Cloud),
+    DATA("data", "数据管理", Icons.Rounded.Storage),
+    UPDATE("update", "版本与更新", Icons.Rounded.Update),
+    TERMS("terms", "使用条款", Icons.Rounded.Description),
+    ABOUT("about", "关于", Icons.Rounded.Info),
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(vm: AppViewModel, state: AppState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val presets = state.catalog.aiPresets
+    var categoryKey by rememberSaveable { mutableStateOf("") }
+    val category = SettingsCategory.entries.firstOrNull { it.key == categoryKey }
 
-    var presetId by rememberSaveable { mutableStateOf(state.aiSettings.presetId) }
-    var baseUrl by rememberSaveable { mutableStateOf(state.aiSettings.baseUrl) }
-    var model by rememberSaveable { mutableStateOf(state.aiSettings.model) }
-    var temperature by rememberSaveable { mutableStateOf(state.aiSettings.temperature.toFloat()) }
-    var apiKey by remember { mutableStateOf(state.apiKey) }
-    var showKey by rememberSaveable { mutableStateOf(false) }
-    var testing by remember { mutableStateOf(false) }
-    var testResult by remember { mutableStateOf("") }
-    var testOk by remember { mutableStateOf(false) }
     var pendingBackup by remember { mutableStateOf("") }
-
-    fun candidate() = state.aiSettings.copy(
-        presetId = presetId,
-        baseUrl = baseUrl.trim(),
-        model = model.trim(),
-        temperature = temperature.toDouble().coerceIn(0.0, 1.0),
-    )
-
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -96,269 +133,1055 @@ fun SettingsScreen(vm: AppViewModel, state: AppState) {
         }
     }
 
+    BackHandler(enabled = category != null) { categoryKey = "" }
+
+    Column(Modifier.fillMaxSize()) {
+        if (category == null) {
+            TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = {
+                    Column {
+                        Text("设置", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "外观 · AI · 同步 · 数据与关于",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(SettingsCategory.entries.size, key = { SettingsCategory.entries[it].key }) { index ->
+                    SettingsHubRow(
+                        category = SettingsCategory.entries[index],
+                        subtitle = hubSubtitle(SettingsCategory.entries[index], state),
+                        onClick = { categoryKey = SettingsCategory.entries[index].key },
+                    )
+                }
+                item {
+                    Text(
+                        "点击任意大项进入详细设置。修改会立即保存并在本机生效。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        } else {
+            SettingsDetailScaffold(category = category, onBack = { categoryKey = "" }) {
+                when (category) {
+                    SettingsCategory.APPEARANCE -> AppearanceDetail(vm, state)
+                    SettingsCategory.AI -> AiSettingsDetail(vm, state)
+                    SettingsCategory.TOOLS -> ToolsDetail(vm, state)
+                    SettingsCategory.QR -> QrSyncDetail(vm, state)
+                    SettingsCategory.SYNC -> SyncDetail(vm, state)
+                    SettingsCategory.DATA -> DataDetail(vm, state, onExportBackup = {
+                        pendingBackup = vm.exportBackupJson()
+                        backupLauncher.launch("easycase-backup-${RecordEngine.stampForFile()}.json")
+                    }, onImport = { importLauncher.launch(arrayOf("*/*")) })
+                    SettingsCategory.UPDATE -> UpdateDetail(vm, state)
+                    SettingsCategory.TERMS -> TermsDetail(state)
+                    SettingsCategory.ABOUT -> AboutDetail(state, onOpenTerms = { categoryKey = SettingsCategory.TERMS.key })
+                }
+            }
+        }
+    }
+}
+
+private fun hubSubtitle(category: SettingsCategory, state: AppState): String = when (category) {
+    SettingsCategory.APPEARANCE -> {
+        val mode = when (state.themeMode) {
+            "light" -> "白天"
+            "dark" -> "黑夜"
+            else -> "跟随系统"
+        }
+        val color = ThemeColorPresets.firstOrNull { it.id == state.themeColor }?.label ?: "青黛"
+        "主题模式：$mode · 主题色：$color"
+    }
+    SettingsCategory.AI -> if (state.apiKey.isBlank()) "未配置 API Key · 模型 ${state.aiSettings.model}" else "已配置 · ${state.aiSettings.model}"
+    SettingsCategory.TOOLS -> {
+        val ocr = OcrPresets.items.firstOrNull { it.id == state.ocrSettings.presetId }?.name ?: "在线 OCR 未配置"
+        val voice = when (state.voiceSettings.presetId) {
+            "system" -> "系统语音识别"
+            "siliconflow" -> "硅基流动 SenseVoice"
+            else -> "自定义语音转写"
+        }
+        "手写 OCR：$ocr · 语音输入：$voice"
+    }
+    SettingsCategory.QR -> "扫描电脑版「设置 → 扫码同步设置」生成的二维码，快速应用外观、AI、OCR/语音与同步配置"
+    SettingsCategory.SYNC -> when (state.syncConfig.provider) {
+        "webdav" -> "WebDAV" + (if (state.lastSyncAt.isNotBlank()) " · 上次同步 ${state.lastSyncAt.take(16).replace('T', ' ')}" else " · 尚未同步")
+        "s3" -> "S3 兼容存储" + (if (state.lastSyncAt.isNotBlank()) " · 上次同步 ${state.lastSyncAt.take(16).replace('T', ' ')}" else " · 尚未同步")
+        else -> "未配置 · 支持 WebDAV 与 S3 兼容存储同步病历和设置"
+    }
+    SettingsCategory.DATA -> "本机共保存 ${state.records.size} 份病历 · 导入 / 导出备份"
+    SettingsCategory.UPDATE -> "当前版本 ${AppVersion.display} · ${if (state.updateChannel == "beta") "测试版" else "正式版"}渠道"
+    SettingsCategory.TERMS -> "用户使用条款与隐私说明 · 版本 ${state.termsDoc.version}"
+    SettingsCategory.ABOUT -> "易病历 EasyCase · Android v${AppVersion.display}"
+}
+
+@Composable
+private fun SettingsHubRow(category: SettingsCategory, subtitle: String, onClick: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                modifier = Modifier.size(42.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        category.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(category.title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = "进入", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsDetailScaffold(category: SettingsCategory, onBack: () -> Unit, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+            windowInsets = WindowInsets(0, 0, 0, 0),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            title = {
-                Column {
-                    Text("设置", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "AI 助手 · 数据备份 · 关于",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回设置")
                 }
             },
+            title = {
+                Text(category.title, style = MaterialTheme.typography.titleLarge)
+            },
         )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
-                SettingsCard(title = "AI 助手", subtitle = "支持任意 OpenAI 兼容的 /chat/completions 接口") {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    ) {
-                        Text(
-                            "隐私提示：使用 AI 审核、补全、润色或问答时，会将去标识化后的病历文本发送给你选择的模型服务（不发送患者姓名、住址、科室病区、床号、记录者）。请遵守所在医院/学校的数据管理规定，勿记录不必要的敏感身份信息。",
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Text("选择服务商", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        presets.forEach { preset ->
-                            SelectChip(
-                                text = preset.name,
-                                selected = presetId == preset.id,
-                                onClick = {
-                                    presetId = preset.id
-                                    if (preset.baseUrl.isNotBlank()) {
-                                        baseUrl = preset.baseUrl
-                                        model = preset.model
-                                    }
-                                    testResult = ""
-                                },
-                            )
-                        }
-                    }
-                    val currentPreset = presets.firstOrNull { it.id == presetId }
-                    if (currentPreset != null && currentPreset.note.isNotBlank()) {
-                        Text(
-                            currentPreset.note,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    OutlinedTextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("接口地址 Base URL") },
-                        placeholder = { Text("https://api.deepseek.com/v1") },
-                        singleLine = true,
-                        supportingText = { Text("填写到 /v1 等版本路径即可，程序会自动拼接 /chat/completions") },
-                    )
-                    OutlinedTextField(
-                        value = model,
-                        onValueChange = { model = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("模型名称") },
-                        placeholder = { Text("deepseek-chat / qwen-plus / glm-4-flash") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("API Key") },
-                        placeholder = { Text("sk-…") },
-                        singleLine = true,
-                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "隐藏" else "显示") }
-                        },
-                        supportingText = { Text("使用 Android Keystore（AES-GCM）加密保存在本机，不会写入备份文件或发送到其他位置。") },
-                    )
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "创造性（temperature）",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                String.format(Locale.US, "%.1f", temperature),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                        Slider(
-                            value = temperature,
-                            onValueChange = { temperature = (kotlin.math.round(it * 10f) / 10f).coerceIn(0f, 1f) },
-                            valueRange = 0f..1f,
-                            steps = 9,
-                        )
-                        Text(
-                            "建议 0.1–0.3：输出更稳定；过高可能降低 JSON 结构化结果的可靠性。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                vm.saveAiSettings(candidate(), apiKey)
-                                testResult = ""
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text("保存设置") }
-                        OutlinedButton(
-                            onClick = {
-                                testing = true
-                                testResult = ""
-                                scope.launch {
-                                    val result = runCatching { vm.testConnection(candidate(), apiKey) }
-                                    result.onSuccess {
-                                        testOk = true
-                                        testResult = "连接成功，模型回复：${it.trim().take(60)}"
-                                    }.onFailure {
-                                        testOk = false
-                                        testResult = "连接失败：${it.message ?: "未知错误"}"
-                                    }
-                                    testing = false
-                                }
-                            },
-                            enabled = !testing,
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            if (testing) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text(if (testing) "测试中…" else "测试连接")
-                        }
-                    }
-                    if (testResult.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (testOk) SuccessColor().copy(alpha = 0.12f) else CriticalContainer(),
-                        ) {
-                            Text(
-                                testResult,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (testOk) SuccessColor() else CriticalColor(),
-                            )
-                        }
-                    }
-                }
-            }
+            content()
+        }
+    }
+}
 
-            item {
-                SettingsCard(title = "版本与更新", subtitle = "当前版本 ${AppVersion.display}") {
-                    Text("更新渠道", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SelectChip("正式版（stable）", state.updateChannel == "stable", onClick = { vm.setUpdateChannel("stable") })
-                        SelectChip("测试版（beta）", state.updateChannel == "beta", onClick = { vm.setUpdateChannel("beta") })
+// ---------------------------------------------------------------------------
+// Appearance
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearanceDetail(vm: AppViewModel, state: AppState) {
+    SettingsCard(title = "主题模式", subtitle = "白天 / 黑夜 / 跟随系统自动切换") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectChip("跟随系统", state.themeMode == "system", onClick = { vm.setThemeMode("system") })
+            SelectChip("白天（浅色）", state.themeMode == "light", onClick = { vm.setThemeMode("light") })
+            SelectChip("黑夜（深色）", state.themeMode == "dark", onClick = { vm.setThemeMode("dark") })
+        }
+        Text(
+            "跟随系统会随手机的深色模式自动切换；白天/黑夜模式只影响本应用，切换后立即生效并保存在本机。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    SettingsCard(title = "主题外观颜色", subtitle = "选择预设主题色，或跟随系统主题色（Android 12+ 壁纸取色）") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ThemeColorPresets.forEach { preset ->
+                ThemeSwatch(
+                    preset = preset,
+                    selected = state.themeColor == preset.id,
+                    onClick = { vm.setThemeColor(preset.id) },
+                )
+            }
+        }
+        val current = ThemeColorPresets.firstOrNull { it.id == state.themeColor }
+        Text(
+            when {
+                state.themeColor == "system" -> "当前：跟随系统主题色。Android 12 及以上会读取系统壁纸的取色方案（Material You）；较低版本自动使用「青黛」色。"
+                else -> "当前：${current?.label ?: "青黛"}（${current?.seedHex ?: "#0F766E"}）。主题色会应用到按钮、选中状态、进度条与强调文字。"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("预览", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = {}, shape = RoundedCornerShape(12.dp)) { Text("主要按钮") }
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                        Text(
+                            "标签容器",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
                     }
-                    Text(
-                        if (state.updateChannel == "beta") "测试版会优先获得新功能，但稳定性可能不如正式版；可随时切回正式版。"
-                        else "正式版经过完整测试，适合日常使用；切换到测试版可提前体验新功能。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) {
-                            Text("启动时自动检查更新", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "发现新版本时弹窗提示，下载后自动校验 SHA-256",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Text(
+                            "次要标签",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+                Text("这是一段正文示例，用于预览当前主题下的文字与背景对比度。", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSwatch(preset: ThemeColorPreset, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(64.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .then(
+                    if (preset.id == "system") {
+                        Modifier.background(
+                            Brush.sweepGradient(
+                                listOf(
+                                    Color(0xFF0F766E), Color(0xFF2563EB), Color(0xFF7C3AED),
+                                    Color(0xFFE11D48), Color(0xFFD97706), Color(0xFF16A34A), Color(0xFF0F766E),
+                                )
                             )
-                        }
-                        Switch(checked = state.autoCheckUpdate, onCheckedChange = { vm.setAutoCheckUpdate(it) })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { vm.checkForUpdate(manual = true) }, enabled = !state.updateChecking, shape = RoundedCornerShape(12.dp)) {
-                            if (state.updateChecking) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text(if (state.updateChecking) "检查中…" else "检查更新")
-                        }
-                        Text(
-                            "更新服务：release.878624.xyz",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    } else {
+                        Modifier.background(parseHexColor(preset.seedHex))
                     }
-                    Text(
-                        "版本号格式：主版本.次版本.修订（YYYYMMDD当日序号）。安装包来自发布页，APK 以 ZIP 分发；下载后校验 SHA-256 再调用系统安装器。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                )
+                .border(
+                    width = if (selected) 3.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = "已选择",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .background(Color.Black.copy(alpha = 0.25f), CircleShape)
+                        .padding(2.dp),
+                )
             }
+        }
+        Spacer(Modifier.size(4.dp))
+        Text(
+            preset.label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+    }
+}
 
-            item {
-                SettingsCard(title = "数据管理", subtitle = "本机共保存 ${state.records.size} 份病历") {
-                    Text(
-                        "备份文件包含全部病历及患者信息，请妥善保管。导出的「病历文件」可在 Android 与 Windows 端之间互相导入，同一病历按更新时间保留较新版本。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                pendingBackup = vm.exportBackupJson()
-                                backupLauncher.launch("easycase-backup-${RecordEngine.stampForFile()}.json")
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text("导出全部备份") }
-                        OutlinedButton(
-                            onClick = { importLauncher.launch(arrayOf("*/*")) },
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text("导入病历 / 备份") }
-                    }
-                    Text(
-                        "病历默认保存在应用私有目录，卸载应用或清除数据会删除本机病历，请定期备份。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+// ---------------------------------------------------------------------------
+// AI assistant
+// ---------------------------------------------------------------------------
 
-            item {
-                SettingsCard(title = "关于易病历", subtitle = "EasyCase · Android v${AppVersion.display}") {
-                    Text(
-                        "面向医学生与规培医师的病历采集与质控训练工具：按科室模板采集病史、问诊清单与体格检查，内置规则自动检查，并可通过自备 API Key 使用 AI 审核、补全、润色与问答。",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        "模板库版本：${state.catalog.updatedAt} · 共 ${state.catalog.templates.size} 个科室模板",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                    ) {
-                        Text(
-                            "免责声明：本工具用于医学教学与病历书写训练，不替代医院电子病历系统、上级医师诊疗决策及临床规范。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒。",
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiSettingsDetail(vm: AppViewModel, state: AppState) {
+    val scope = rememberCoroutineScope()
+    val presets = state.catalog.aiPresets
+    var presetId by rememberSaveable { mutableStateOf(state.aiSettings.presetId) }
+    var baseUrl by rememberSaveable { mutableStateOf(state.aiSettings.baseUrl) }
+    var model by rememberSaveable { mutableStateOf(state.aiSettings.model) }
+    var temperature by rememberSaveable { mutableStateOf(state.aiSettings.temperature.toFloat()) }
+    var apiKey by remember { mutableStateOf(state.apiKey) }
+    var showKey by rememberSaveable { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf("") }
+    var testOk by remember { mutableStateOf(false) }
+
+    fun candidate() = state.aiSettings.copy(
+        presetId = presetId,
+        baseUrl = baseUrl.trim(),
+        model = model.trim(),
+        temperature = temperature.toDouble().coerceIn(0.0, 1.0),
+    )
+
+    SettingsCard(title = "AI 助手", subtitle = "支持任意 OpenAI 兼容的 /chat/completions 接口") {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ) {
+            Text(
+                "隐私提示：使用 AI 审核、补全、润色、问答、拍照整理或智能问诊时，会将去标识化后的病历文本发送给你选择的模型服务（不发送患者姓名、住址、科室病区、床号、记录者）。请遵守所在医院/学校的数据管理规定，勿记录不必要的敏感身份信息。",
+                modifier = Modifier.padding(12.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Text("选择服务商", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            presets.forEach { preset ->
+                SelectChip(
+                    text = preset.name,
+                    selected = presetId == preset.id,
+                    onClick = {
+                        presetId = preset.id
+                        if (preset.baseUrl.isNotBlank()) {
+                            baseUrl = preset.baseUrl
+                            model = preset.model
+                        }
+                        testResult = ""
+                    },
+                )
+            }
+        }
+        val currentPreset = presets.firstOrNull { it.id == presetId }
+        if (currentPreset != null && currentPreset.note.isNotBlank()) {
+            Text(
+                currentPreset.note,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        OutlinedTextField(
+            value = baseUrl,
+            onValueChange = { baseUrl = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("接口地址 Base URL") },
+            placeholder = { Text("https://api.deepseek.com/v1") },
+            singleLine = true,
+            supportingText = { Text("填写到 /v1 等版本路径即可，程序会自动拼接 /chat/completions") },
+        )
+        OutlinedTextField(
+            value = model,
+            onValueChange = { model = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("模型名称") },
+            placeholder = { Text("deepseek-chat / qwen-plus / glm-4-flash") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { apiKey = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("API Key") },
+            placeholder = { Text("sk-…") },
+            singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "隐藏" else "显示") }
+            },
+            supportingText = { Text("使用 Android Keystore（AES-GCM）加密保存在本机，不会写入备份文件、不会随同步上传。") },
+        )
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "创造性（temperature）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    String.format(Locale.US, "%.1f", temperature),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            Slider(
+                value = temperature,
+                onValueChange = { temperature = (kotlin.math.round(it * 10f) / 10f).coerceIn(0f, 1f) },
+                valueRange = 0f..1f,
+                steps = 9,
+            )
+            Text(
+                "建议 0.1–0.3：输出更稳定；过高可能降低 JSON 结构化结果的可靠性。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    vm.saveAiSettings(candidate(), apiKey)
+                    testResult = ""
+                },
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("保存设置") }
+            OutlinedButton(
+                onClick = {
+                    testing = true
+                    testResult = ""
+                    scope.launch {
+                        val result = runCatching { vm.testConnection(candidate(), apiKey) }
+                        result.onSuccess {
+                            testOk = true
+                            testResult = "连接成功，模型回复：${it.trim().take(60)}"
+                        }.onFailure {
+                            testOk = false
+                            testResult = "连接失败：${it.message ?: "未知错误"}"
+                        }
+                        testing = false
                     }
+                },
+                enabled = !testing,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(if (testing) "测试中…" else "测试连接")
+            }
+        }
+        if (testResult.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (testOk) SuccessColor().copy(alpha = 0.12f) else CriticalContainer(),
+            ) {
+                Text(
+                    testResult,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (testOk) SuccessColor() else CriticalColor(),
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PC → phone settings sync via QR code
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QrSyncDetail(vm: AppViewModel, state: AppState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pasted by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var cameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun applyRaw(raw: String) {
+        error = ""
+        result = ""
+        runCatching { vm.applyQrSync(raw) }
+            .onSuccess { result = it }
+            .onFailure { error = it.message ?: "同步码解析失败，请确认二维码来自电脑版易病历" }
+    }
+
+    LaunchedEffect(pendingUri) {
+        val uri = pendingUri ?: return@LaunchedEffect
+        // Do not reset pendingUri before decoding: changing the key would cancel this coroutine
+        // mid-flight and leave the busy indicator stuck forever.
+        busy = true
+        error = ""
+        result = ""
+        val decoded = try {
+            withContext(Dispatchers.IO) { runCatching { QrCodeReader.decode(context, uri) } }
+        } finally {
+            busy = false
+        }
+        decoded.onSuccess { applyRaw(it) }.onFailure { error = it.message ?: "二维码识别失败，请重试" }
+        if (pendingUri == uri) pendingUri = null
+    }
+
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val file = cameraFile
+        if (ok && file != null && file.exists()) pendingUri = Uri.fromFile(file)
+    }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingUri = uri
+    }
+
+    fun openCamera() {
+        try {
+            val dir = File(context.cacheDir, "qr").apply { mkdirs() }
+            val file = File(dir, "qr_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            cameraFile = file
+            error = ""
+            takePicture.launch(uri)
+        } catch (e: Exception) {
+            error = "无法启动相机：${e.message ?: "未知错误"}。可改用「选择二维码图片」或粘贴同步码。"
+        }
+    }
+
+    SettingsCard(title = "从电脑快速同步设置", subtitle = "电脑版「设置 → 扫码同步设置」生成二维码，手机扫码即可应用") {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                "同步内容：主题模式与主题色、AI 服务商/接口地址/模型/temperature、OCR 与语音输入的服务商/地址/模型、更新渠道与自动检查、同步方式与配置（地址、用户名、Bucket、WebDAV/S3 密码与密钥），以及 AI / OCR / 语音 API Key（电脑端默认包含，可取消勾选）。同步码不包含病历数据；包含密钥时请勿让他人看到或截图分享。",
+                modifier = Modifier.padding(12.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { openCamera() }, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("拍摄二维码") }
+            OutlinedButton(onClick = { error = ""; pickImage.launch("image/*") }, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("选择二维码图片") }
+        }
+        if (busy) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("正在识别二维码并应用设置…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (result.isNotBlank()) {
+            Surface(shape = RoundedCornerShape(12.dp), color = SuccessColor().copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+                Text(result, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = SuccessColor())
+            }
+        }
+        if (error.isNotBlank()) {
+            Surface(shape = RoundedCornerShape(12.dp), color = CriticalContainer(), modifier = Modifier.fillMaxWidth()) {
+                Text(error, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = CriticalColor())
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        OutlinedTextField(
+            value = pasted,
+            onValueChange = { pasted = it.take(4000) },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("或粘贴同步码（ECASE1:…）") },
+            placeholder = { Text("在电脑端点击「复制同步码」后粘贴到这里") },
+            minLines = 2,
+            maxLines = 5,
+            shape = RoundedCornerShape(12.dp),
+        )
+        Button(
+            onClick = { applyRaw(pasted.trim()) },
+            enabled = !busy && pasted.isNotBlank(),
+            shape = RoundedCornerShape(12.dp),
+        ) { Text("解析并应用同步码") }
+        Text(
+            "应用后立即生效：外观主题、AI 接口、OCR/语音输入、更新渠道、同步配置会合并到本机；如同步码包含 API Key 与同步密码/密钥，也会一并更新，否则保留本机已保存的值。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Online OCR (handwriting) & voice input
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ToolsDetail(vm: AppViewModel, state: AppState) {
+    // ---- Online OCR ----
+    var ocrPreset by rememberSaveable { mutableStateOf(state.ocrSettings.presetId.ifBlank { "bailian-ocr" }) }
+    var ocrBase by rememberSaveable { mutableStateOf(state.ocrSettings.baseUrl) }
+    var ocrModel by rememberSaveable { mutableStateOf(state.ocrSettings.model) }
+    var ocrKey by remember { mutableStateOf(state.ocrApiKey) }
+    var showOcrKey by rememberSaveable { mutableStateOf(false) }
+
+    SettingsCard(title = "在线 OCR · 手写识别", subtitle = "本地离线 OCR 适合印刷体；手写、复杂版面可改用在线视觉 OCR 服务") {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ) {
+            Text(
+                "隐私提示：使用在线 OCR 时，识别图片（压缩后）会发送给你选择的视觉模型服务；离线 OCR 不上传图片。请确认图片不包含不必要的患者身份信息，并遵守所在医院/学校的数据管理规定。",
+                modifier = Modifier.padding(12.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Text("选择服务商", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OcrPresets.items.forEach { preset ->
+                SelectChip(preset.name, ocrPreset == preset.id, onClick = {
+                    ocrPreset = preset.id
+                    if (preset.baseUrl.isNotBlank()) {
+                        ocrBase = preset.baseUrl
+                        ocrModel = preset.model
+                    } else if (preset.id == "deepseek-ocr") {
+                        ocrBase = ""
+                        ocrModel = preset.model
+                    } else {
+                        ocrModel = ""
+                    }
+                })
+            }
+        }
+        val currentOcrPreset = OcrPresets.items.firstOrNull { it.id == ocrPreset }
+        if (currentOcrPreset != null && currentOcrPreset.note.isNotBlank()) {
+            Text(currentOcrPreset.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        OutlinedTextField(ocrBase, { ocrBase = it }, Modifier.fillMaxWidth(), label = { Text("接口地址 Base URL") }, placeholder = { Text("https://dashscope.aliyuncs.com/compatible-mode/v1") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+        OutlinedTextField(ocrModel, { ocrModel = it }, Modifier.fillMaxWidth(), label = { Text("视觉模型名称") }, placeholder = { Text("qwen-vl-ocr-latest / deepseek-ocr") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+        OutlinedTextField(
+            ocrKey,
+            { ocrKey = it },
+            Modifier.fillMaxWidth(),
+            label = { Text("API Key") },
+            placeholder = { Text("sk-…（百炼 DashScope Key 或所选服务 Key）") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            visualTransformation = if (showOcrKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = { TextButton(onClick = { showOcrKey = !showOcrKey }) { Text(if (showOcrKey) "隐藏" else "显示") } },
+            supportingText = { Text("使用 Android Keystore（AES-GCM）单独加密保存，不写入备份、不随同步上传。") },
+        )
+        Button(
+            onClick = { vm.saveOcrSettings(ToolSettings(ocrPreset, ocrBase, ocrModel), ocrKey) },
+            shape = RoundedCornerShape(12.dp),
+        ) { Text("保存在线 OCR 设置") }
+        Text(
+            "拍照识病历流程：拍摄/选择图片 → 在「拍照识病历」面板选择识别引擎「在线 AI OCR（手写）」→ 识别文字可校对 → 交给 AI 整理到病历字段或填入现病史。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    // ---- Voice input ----
+    var voicePreset by rememberSaveable { mutableStateOf(state.voiceSettings.presetId.ifBlank { "system" }) }
+    var voiceBase by rememberSaveable { mutableStateOf(state.voiceSettings.baseUrl) }
+    var voiceModel by rememberSaveable { mutableStateOf(state.voiceSettings.model) }
+    var voiceKey by remember { mutableStateOf(state.voiceApiKey) }
+    var showVoiceKey by rememberSaveable { mutableStateOf(false) }
+
+    SettingsCard(title = "语音输入", subtitle = "在病历文本字段和智能问诊回答处点击「语音输入」即可把语音转为文字") {
+        Text("选择语音识别方式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            VoicePresets.items.forEach { preset ->
+                SelectChip(preset.name, voicePreset == preset.id, onClick = {
+                    voicePreset = preset.id
+                    if (preset.id != "system") {
+                        voiceBase = preset.baseUrl
+                        voiceModel = preset.model
+                    }
+                })
+            }
+        }
+        val currentVoicePreset = VoicePresets.items.firstOrNull { it.id == voicePreset }
+        if (currentVoicePreset != null && currentVoicePreset.note.isNotBlank()) {
+            Text(currentVoicePreset.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (voicePreset != "system") {
+            OutlinedTextField(voiceBase, { voiceBase = it }, Modifier.fillMaxWidth(), label = { Text("转写接口 Base URL") }, placeholder = { Text("https://api.siliconflow.cn/v1") }, singleLine = true, shape = RoundedCornerShape(12.dp), supportingText = { Text("程序会自动拼接 /audio/transcriptions（OpenAI 兼容）") })
+            OutlinedTextField(voiceModel, { voiceModel = it }, Modifier.fillMaxWidth(), label = { Text("语音模型名称") }, placeholder = { Text("FunAudioLLM/SenseVoiceSmall / whisper-1") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+            OutlinedTextField(
+                voiceKey,
+                { voiceKey = it },
+                Modifier.fillMaxWidth(),
+                label = { Text("API Key") },
+                placeholder = { Text("sk-…") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                visualTransformation = if (showVoiceKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = { TextButton(onClick = { showVoiceKey = !showVoiceKey }) { Text(if (showVoiceKey) "隐藏" else "显示") } },
+                supportingText = { Text("使用 Android Keystore（AES-GCM）单独加密保存；录音会上传到所选语音服务进行转写。") },
+            )
+        } else {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "系统语音识别无需配置。点击字段旁的「语音输入」会打开系统听写界面，识别完成后自动追加到字段末尾；若设备没有系统语音服务，请改用在线语音转写。在线转写会录制一段音频并上传到你配置的服务。",
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        Button(
+            onClick = { vm.saveVoiceSettings(ToolSettings(voicePreset, voiceBase, voiceModel), if (voicePreset == "system") "" else voiceKey) },
+            shape = RoundedCornerShape(12.dp),
+        ) { Text("保存语音输入设置") }
+        Text(
+            "语音输入结果会自动追加到当前字段末尾（自动补中文逗号）；请核对后使用，尤其是药名、剂量、数值和阴阳性描述。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sync (WebDAV / S3)
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SyncDetail(vm: AppViewModel, state: AppState) {
+    val initial = state.syncConfig
+    var provider by rememberSaveable { mutableStateOf(initial.provider) }
+    var webdavUrl by rememberSaveable { mutableStateOf(initial.webdavUrl) }
+    var webdavUser by rememberSaveable { mutableStateOf(initial.webdavUsername) }
+    var remoteDir by rememberSaveable { mutableStateOf(initial.remoteDir) }
+    var s3Endpoint by rememberSaveable { mutableStateOf(initial.s3Endpoint) }
+    var s3Region by rememberSaveable { mutableStateOf(initial.s3Region) }
+    var s3Bucket by rememberSaveable { mutableStateOf(initial.s3Bucket) }
+    var s3Prefix by rememberSaveable { mutableStateOf(initial.s3Prefix) }
+    var s3PathStyle by rememberSaveable { mutableStateOf(initial.s3PathStyle) }
+    var syncRecords by rememberSaveable { mutableStateOf(initial.syncRecords) }
+    var syncSettings by rememberSaveable { mutableStateOf(initial.syncSettings) }
+    var syncApiKeys by rememberSaveable { mutableStateOf(initial.syncApiKeys) }
+    var autoSync by rememberSaveable { mutableStateOf(initial.autoSync) }
+    var webdavPassword by remember { mutableStateOf("") }
+    var s3AccessKey by remember { mutableStateOf("") }
+    var s3SecretKey by remember { mutableStateOf("") }
+    var showSecrets by rememberSaveable { mutableStateOf(false) }
+
+    fun currentConfig() = SyncConfig(
+        provider = provider,
+        webdavUrl = webdavUrl,
+        webdavUsername = webdavUser,
+        remoteDir = remoteDir,
+        s3Endpoint = s3Endpoint,
+        s3Region = s3Region,
+        s3Bucket = s3Bucket,
+        s3Prefix = s3Prefix,
+        s3PathStyle = s3PathStyle,
+        syncRecords = syncRecords,
+        syncSettings = syncSettings,
+        syncApiKeys = syncApiKeys,
+        autoSync = autoSync,
+    )
+
+    fun validate(): String? = when (provider) {
+        "webdav" -> when {
+            webdavUrl.isBlank() -> "请填写 WebDAV 服务器地址"
+            webdavUser.isBlank() -> "请填写 WebDAV 用户名"
+            webdavPassword.isBlank() && !state.webdavPasswordSaved -> "请填写 WebDAV 密码或应用专用密码"
+            else -> null
+        }
+        "s3" -> when {
+            s3Endpoint.isBlank() -> "请填写 S3 服务端点（Endpoint）"
+            s3Bucket.isBlank() -> "请填写 S3 存储桶（Bucket）"
+            s3AccessKey.isBlank() && !state.s3SecretSaved -> "请填写 S3 Access Key"
+            s3SecretKey.isBlank() && !state.s3SecretSaved -> "请填写 S3 Secret Key"
+            else -> null
+        }
+        else -> "请选择同步方式（WebDAV 或 S3 兼容存储）"
+    }
+
+    fun persist(): Boolean {
+        val error = validate()
+        if (error != null) {
+            vm.showMessage(error)
+            return false
+        }
+        if (!syncRecords && !syncSettings) {
+            vm.showMessage("请至少勾选「同步病历」或「同步设置」")
+            return false
+        }
+        vm.saveSyncSetup(
+            currentConfig(),
+            webdavPassword.takeIf { it.isNotEmpty() },
+            s3AccessKey.takeIf { it.isNotBlank() },
+            s3SecretKey.takeIf { it.isNotBlank() },
+        )
+        webdavPassword = ""
+        s3AccessKey = ""
+        s3SecretKey = ""
+        return true
+    }
+
+    SettingsCard(title = "同步方式", subtitle = "将病历与可同步设置备份到你自己的 WebDAV 或 S3 兼容存储") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectChip("不使用同步", provider == "none", onClick = { provider = "none" })
+            SelectChip("WebDAV", provider == "webdav", onClick = { provider = "webdav" })
+            SelectChip("S3 兼容存储", provider == "s3", onClick = { provider = "s3" })
+        }
+        Text(
+            "同步在远端保存 records.json（全部病历）与 settings.json（外观、AI 接口、OCR/语音、更新渠道、同步配置等）。同步采用「较新版本优先」合并：同一病历按更新时间保留较新版本，不会自动删除远端病历。同步密码/密钥只保存在本机；API Key 默认不同步，可在下方开启「同步 API Key」后随设置一起同步。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (provider == "webdav") {
+            OutlinedTextField(webdavUrl, { webdavUrl = it }, Modifier.fillMaxWidth(), label = { Text("WebDAV 服务器地址 *") }, placeholder = { Text("https://dav.example.com/dav") }, singleLine = true, shape = RoundedCornerShape(12.dp), supportingText = { Text("坚果云：https://dav.jianguoyun.com/dav/ ；Nextcloud：…/remote.php/dav/files/用户名") })
+            OutlinedTextField(webdavUser, { webdavUser = it }, Modifier.fillMaxWidth(), label = { Text("用户名 *") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+            OutlinedTextField(
+                webdavPassword,
+                { webdavPassword = it },
+                Modifier.fillMaxWidth(),
+                label = { Text("密码 / 应用专用密码") },
+                placeholder = { Text(if (state.webdavPasswordSaved) "已保存，留空保持不变" else "请输入密码") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                visualTransformation = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation(),
+                supportingText = { Text(if (state.webdavPasswordSaved) "密码已加密保存（Android Keystore）。如需修改请重新输入。" else "密码将使用 Android Keystore 加密保存在本机。") },
+            )
+            OutlinedTextField(remoteDir, { remoteDir = it }, Modifier.fillMaxWidth(), label = { Text("远程目录") }, placeholder = { Text("easycase-sync") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+        }
+        if (provider == "s3") {
+            OutlinedTextField(s3Endpoint, { s3Endpoint = it }, Modifier.fillMaxWidth(), label = { Text("服务端点 Endpoint *") }, placeholder = { Text("s3.bitiful.net") }, singleLine = true, shape = RoundedCornerShape(12.dp), supportingText = { Text("缤纷云填 s3.bitiful.net；也可填自建 MinIO 等 S3 兼容服务地址（支持 https:// 前缀）") })
+            OutlinedTextField(s3Region, { s3Region = it }, Modifier.fillMaxWidth(), label = { Text("区域 Region") }, placeholder = { Text("cn-east-1") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+            OutlinedTextField(s3Bucket, { s3Bucket = it }, Modifier.fillMaxWidth(), label = { Text("存储桶 Bucket *") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+            OutlinedTextField(s3Prefix, { s3Prefix = it }, Modifier.fillMaxWidth(), label = { Text("前缀 Prefix") }, placeholder = { Text("easycase-sync") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+            OutlinedTextField(
+                s3AccessKey,
+                { s3AccessKey = it },
+                Modifier.fillMaxWidth(),
+                label = { Text("Access Key") },
+                placeholder = { Text(if (state.s3SecretSaved) "已保存，留空保持不变" else "Access Key") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+            )
+            OutlinedTextField(
+                s3SecretKey,
+                { s3SecretKey = it },
+                Modifier.fillMaxWidth(),
+                label = { Text("Secret Key") },
+                placeholder = { Text(if (state.s3SecretSaved) "已保存，留空保持不变" else "Secret Key") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                visualTransformation = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation(),
+                supportingText = { Text("Access Key / Secret Key 使用 Android Keystore 加密保存在本机，不会上传到同步文件。") },
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("兼容路径风格（Path-style）", style = MaterialTheme.typography.bodyMedium)
+                    Text("适用于自建 MinIO 或未配置虚拟主机域名的 S3 兼容服务；缤纷云/AWS 保持关闭。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = s3PathStyle, onCheckedChange = { s3PathStyle = it })
+            }
+            if (s3AccessKey.isNotBlank() || s3SecretKey.isNotBlank()) {
+                TextButton(onClick = { showSecrets = !showSecrets }) { Text(if (showSecrets) "隐藏密钥" else "显示密钥") }
+            }
+        }
+        if (provider != "none") {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("同步病历", style = MaterialTheme.typography.bodyMedium)
+                    Text("上传并合并全部病历记录（records.json）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = syncRecords, onCheckedChange = { syncRecords = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("同步设置", style = MaterialTheme.typography.bodyMedium)
+                    Text("外观主题、AI 接口配置（不含 Key）、更新渠道等（settings.json）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = syncSettings, onCheckedChange = { syncSettings = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("同步设置时包含 API Key", style = MaterialTheme.typography.bodyMedium)
+                    Text("开启后 AI / 在线 OCR / 语音转写的 API Key 会以明文写入远端 settings.json，方便其他设备拉取后直接可用；请确保远端存储空间私密。关闭时仅同步非密钥设置。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = syncApiKeys, onCheckedChange = { syncApiKeys = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("启动时自动同步", style = MaterialTheme.typography.bodyMedium)
+                    Text("打开应用后自动执行一次双向同步（静默进行，不打断使用）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = autoSync, onCheckedChange = { autoSync = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { persist(); vm.showMessage("同步设置已保存") }, shape = RoundedCornerShape(12.dp)) { Text("保存设置") }
+                OutlinedButton(onClick = { if (persist()) vm.testSync() }, enabled = !state.syncBusy, shape = RoundedCornerShape(12.dp)) { Text("测试连接") }
+            }
+            Button(
+                onClick = { if (persist()) vm.syncNow(manual = true) },
+                enabled = !state.syncBusy,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                if (state.syncBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("正在同步…")
+                } else {
+                    Text("立即同步")
                 }
             }
+        }
+        if (state.syncMessage.isNotBlank()) {
+            Surface(shape = RoundedCornerShape(12.dp), color = SuccessColor().copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+                Text(state.syncMessage, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = SuccessColor())
+            }
+        }
+        if (state.syncError.isNotBlank()) {
+            Surface(shape = RoundedCornerShape(12.dp), color = CriticalContainer(), modifier = Modifier.fillMaxWidth()) {
+                Text(state.syncError, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = CriticalColor())
+            }
+        }
+        if (state.lastSyncAt.isNotBlank()) {
+            Text("上次同步：${state.lastSyncAt.take(19).replace('T', ' ')} UTC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                "隐私与安全提示：同步文件包含患者姓名、住址、医院、床号等病历信息，请使用你信任的存储空间并优先选择 HTTPS；建议开启服务端加密并定期导出本地备份。同步密码/密钥不会写入同步文件；若开启「同步设置时包含 API Key」，API Key 将以明文存入远端 settings.json。",
+                modifier = Modifier.padding(12.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Data management / Update / Terms / About
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DataDetail(vm: AppViewModel, state: AppState, onExportBackup: () -> Unit, onImport: () -> Unit) {
+    SettingsCard(title = "数据管理", subtitle = "本机共保存 ${state.records.size} 份病历") {
+        Text(
+            "备份文件包含全部病历及患者信息，请妥善保管。导出的「病历文件」可在 Android 与 Windows 端之间互相导入，同一病历按更新时间保留较新版本。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onExportBackup, shape = RoundedCornerShape(12.dp)) { Text("导出全部备份") }
+            OutlinedButton(onClick = onImport, shape = RoundedCornerShape(12.dp)) { Text("导入病历 / 备份") }
+        }
+        Text(
+            "病历默认保存在应用私有目录，卸载应用或清除数据会删除本机病历，请定期备份。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UpdateDetail(vm: AppViewModel, state: AppState) {
+    SettingsCard(title = "版本与更新", subtitle = "当前版本 ${AppVersion.display}") {
+        Text("更新渠道", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectChip("正式版（stable）", state.updateChannel == "stable", onClick = { vm.setUpdateChannel("stable") })
+            SelectChip("测试版（beta）", state.updateChannel == "beta", onClick = { vm.setUpdateChannel("beta") })
+        }
+        Text(
+            if (state.updateChannel == "beta") "测试版会优先获得新功能，但稳定性可能不如正式版；可随时切回正式版。"
+            else "正式版经过完整测试，适合日常使用；切换到测试版可提前体验新功能。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text("启动时自动检查更新", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "发现新版本时弹窗提示，下载后自动校验 SHA-256",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = state.autoCheckUpdate, onCheckedChange = { vm.setAutoCheckUpdate(it) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { vm.checkForUpdate(manual = true) }, enabled = !state.updateChecking, shape = RoundedCornerShape(12.dp)) {
+                if (state.updateChecking) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(if (state.updateChecking) "检查中…" else "检查更新")
+            }
+            Text(
+                "更新服务：release.878624.xyz",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            "版本号格式：主版本.次版本.修订（YYYYMMDD当日序号）。安装包来自发布页，APK 以 ZIP 分发；下载后校验 SHA-256 再调用系统安装器。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun TermsDetail(state: AppState) {
+    if (state.termsDoc.version.isBlank()) {
+        SettingsCard(title = "使用条款", subtitle = "未找到条款文件") {
+            Text("未找到内置的用户使用条款文件，请重新安装应用。", style = MaterialTheme.typography.bodySmall)
+        }
+        return
+    }
+    TermsBody(state.termsDoc)
+}
+
+@Composable
+private fun AboutDetail(state: AppState, onOpenTerms: () -> Unit) {
+    SettingsCard(title = "关于易病历", subtitle = "EasyCase · Android v${AppVersion.display}") {
+        Text(
+            "面向医学生与规培医师的病历采集与质控训练工具：按科室模板采集病史、问诊清单与体格检查，内置规则自动检查，并可通过自备 API Key 使用 AI 审核、补全、润色、问答、智能问诊与现病史草拟。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "模板库版本：${state.catalog.updatedAt} · 共 ${state.catalog.templates.size} 个科室模板",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(onClick = onOpenTerms, shape = RoundedCornerShape(12.dp)) { Text("查看用户使用条款（${state.termsDoc.version}）") }
+        Text(
+            "已同意条款版本：${state.termsDoc.version}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+        ) {
+            Text(
+                "免责声明：本工具用于医学教学与病历书写训练，不替代医院电子病历系统、上级医师诊疗决策及临床规范。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒。",
+                modifier = Modifier.padding(12.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

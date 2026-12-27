@@ -7,6 +7,10 @@ import android.util.Base64
 import app.easycase.data.AiSettings
 import app.easycase.data.AppJson
 import app.easycase.data.CaseRecord
+import app.easycase.data.SyncConfig
+import app.easycase.data.SyncSecrets
+import app.easycase.data.SyncableSettings
+import app.easycase.data.ToolSettings
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.security.KeyStore
@@ -15,9 +19,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Encrypts the AI API key with an Android Keystore AES-GCM key (never stored in plain text). */
-class SecretBox {
-    private val alias = "easycase_ai_key_v1"
+/** Encrypts secrets (AI API key, sync credentials) with Android Keystore AES-GCM keys. */
+class SecretBox(private val alias: String = "easycase_ai_key_v1") {
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -69,6 +72,9 @@ class LocalStore(context: Context) {
     private val casesFile = File(dir, "cases.json")
     private val prefs = context.getSharedPreferences("easycase_settings", Context.MODE_PRIVATE)
     private val secret = SecretBox()
+    private val syncSecretBox = SecretBox("easycase_sync_v1")
+    private val ocrSecretBox = SecretBox("easycase_ocr_key_v1")
+    private val voiceSecretBox = SecretBox("easycase_voice_key_v1")
 
     fun loadCases(): List<CaseRecord> {
         if (!casesFile.exists()) return emptyList()
@@ -102,13 +108,14 @@ class LocalStore(context: Context) {
         temperature = prefs.getFloat("ai.temperature", 0.2f).toDouble(),
     )
 
-    fun saveSettings(settings: AiSettings) {
-        prefs.edit()
+    fun saveSettings(settings: AiSettings, markChanged: Boolean = true) {
+        val editor = prefs.edit()
             .putString("ai.presetId", settings.presetId)
             .putString("ai.baseUrl", settings.baseUrl.trim())
             .putString("ai.model", settings.model.trim())
             .putFloat("ai.temperature", settings.temperature.toFloat())
-            .apply()
+        if (markChanged) editor.putString(KEY_SETTINGS_UPDATED_AT, RecordEngine.nowIso())
+        editor.apply()
     }
 
     fun loadApiKey(): String = secret.decrypt(prefs.getString("ai.apiKeyEnc", "") ?: "")
@@ -122,15 +129,159 @@ class LocalStore(context: Context) {
         }
     }
 
+    // ------------------------------------------- online OCR / voice input
+
+    fun loadOcrSettings(): ToolSettings = ToolSettings(
+        presetId = prefs.getString("ocr.presetId", "bailian-ocr") ?: "bailian-ocr",
+        baseUrl = prefs.getString("ocr.baseUrl", "https://dashscope.aliyuncs.com/compatible-mode/v1") ?: "",
+        model = prefs.getString("ocr.model", "qwen-vl-ocr-latest") ?: "",
+    )
+
+    fun saveOcrSettings(settings: ToolSettings, key: String?) {
+        val editor = prefs.edit()
+            .putString("ocr.presetId", settings.presetId)
+            .putString("ocr.baseUrl", settings.baseUrl.trim())
+            .putString("ocr.model", settings.model.trim())
+        if (key != null) {
+            val trimmed = key.trim()
+            if (trimmed.isEmpty()) editor.remove("ocr.apiKeyEnc") else editor.putString("ocr.apiKeyEnc", ocrSecretBox.encrypt(trimmed))
+        }
+        editor.apply()
+    }
+
+    fun loadOcrApiKey(): String = ocrSecretBox.decrypt(prefs.getString("ocr.apiKeyEnc", "") ?: "")
+
+    fun saveOcrApiKey(key: String) {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) prefs.edit().remove("ocr.apiKeyEnc").apply()
+        else prefs.edit().putString("ocr.apiKeyEnc", ocrSecretBox.encrypt(trimmed)).apply()
+    }
+
+    fun loadVoiceSettings(): ToolSettings = ToolSettings(
+        presetId = prefs.getString("voice.presetId", "system") ?: "system",
+        baseUrl = prefs.getString("voice.baseUrl", "https://api.siliconflow.cn/v1") ?: "",
+        model = prefs.getString("voice.model", "FunAudioLLM/SenseVoiceSmall") ?: "",
+    )
+
+    fun saveVoiceSettings(settings: ToolSettings, key: String?) {
+        val editor = prefs.edit()
+            .putString("voice.presetId", settings.presetId)
+            .putString("voice.baseUrl", settings.baseUrl.trim())
+            .putString("voice.model", settings.model.trim())
+        if (key != null) {
+            val trimmed = key.trim()
+            if (trimmed.isEmpty()) editor.remove("voice.apiKeyEnc") else editor.putString("voice.apiKeyEnc", voiceSecretBox.encrypt(trimmed))
+        }
+        editor.apply()
+    }
+
+    fun loadVoiceApiKey(): String = voiceSecretBox.decrypt(prefs.getString("voice.apiKeyEnc", "") ?: "")
+
+    fun saveVoiceApiKey(key: String) {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) prefs.edit().remove("voice.apiKeyEnc").apply()
+        else prefs.edit().putString("voice.apiKeyEnc", voiceSecretBox.encrypt(trimmed)).apply()
+    }
+
     fun loadUpdateChannel(): String = prefs.getString("update.channel", "stable") ?: "stable"
 
     fun saveUpdateChannel(channel: String) {
-        prefs.edit().putString("update.channel", if (channel == "beta") "beta" else "stable").apply()
+        prefs.edit()
+            .putString("update.channel", if (channel == "beta") "beta" else "stable")
+            .putString(KEY_SETTINGS_UPDATED_AT, RecordEngine.nowIso())
+            .apply()
     }
 
     fun loadAutoCheck(): Boolean = prefs.getBoolean("update.autoCheck", true)
 
     fun saveAutoCheck(enabled: Boolean) {
-        prefs.edit().putBoolean("update.autoCheck", enabled).apply()
+        prefs.edit()
+            .putBoolean("update.autoCheck", enabled)
+            .putString(KEY_SETTINGS_UPDATED_AT, RecordEngine.nowIso())
+            .apply()
+    }
+
+    // ----------------------------------------------------------- appearance
+
+    fun loadThemeMode(): String {
+        val value = prefs.getString("theme.mode", "system") ?: "system"
+        return if (value == "light" || value == "dark") value else "system"
+    }
+
+    fun saveThemeMode(mode: String) {
+        prefs.edit()
+            .putString("theme.mode", if (mode == "light" || mode == "dark") mode else "system")
+            .putString(KEY_SETTINGS_UPDATED_AT, RecordEngine.nowIso())
+            .apply()
+    }
+
+    fun loadThemeColor(): String = prefs.getString("theme.color", "teal") ?: "teal"
+
+    fun saveThemeColor(colorId: String) {
+        prefs.edit()
+            .putString("theme.color", colorId)
+            .putString(KEY_SETTINGS_UPDATED_AT, RecordEngine.nowIso())
+            .apply()
+    }
+
+    // ---------------------------------------------------------------- terms
+
+    /** Version string of the terms the user accepted, or "" if not yet accepted. */
+    fun loadAcceptedTermsVersion(): String = prefs.getString("terms.acceptedVersion", "") ?: ""
+
+    fun saveAcceptedTermsVersion(version: String) {
+        prefs.edit().putString("terms.acceptedVersion", version).apply()
+    }
+
+    // ----------------------------------------------------------------- sync
+
+    fun loadSyncConfig(): SyncConfig = try {
+        val raw = prefs.getString("sync.config", "") ?: ""
+        if (raw.isBlank()) SyncConfig() else AppJson.decodeFromString(SyncConfig.serializer(), raw)
+    } catch (_: Exception) {
+        SyncConfig()
+    }
+
+    fun saveSyncConfig(config: SyncConfig) {
+        prefs.edit().putString("sync.config", AppJson.encodeToString(SyncConfig.serializer(), config)).apply()
+    }
+
+    fun loadSyncSecrets(): SyncSecrets = try {
+        val plain = syncSecretBox.decrypt(prefs.getString("sync.secretsEnc", "") ?: "")
+        if (plain.isBlank()) SyncSecrets() else AppJson.decodeFromString(SyncSecrets.serializer(), plain)
+    } catch (_: Exception) {
+        SyncSecrets()
+    }
+
+    fun saveSyncSecrets(secrets: SyncSecrets) {
+        val raw = AppJson.encodeToString(SyncSecrets.serializer(), secrets)
+        prefs.edit().putString("sync.secretsEnc", syncSecretBox.encrypt(raw)).apply()
+    }
+
+    fun loadLastSyncAt(): String = prefs.getString("sync.lastSyncAt", "") ?: ""
+
+    fun saveLastSync(at: String) {
+        prefs.edit().putString("sync.lastSyncAt", at).apply()
+    }
+
+    fun loadSettingsUpdatedAt(): String = prefs.getString(KEY_SETTINGS_UPDATED_AT, "") ?: ""
+
+    /** Applies settings pulled from a remote device without bumping the local change timestamp. */
+    fun applySyncedSettings(s: SyncableSettings, remoteUpdatedAt: String) {
+        val editor = prefs.edit()
+            .putString("theme.mode", if (s.themeMode == "light" || s.themeMode == "dark") s.themeMode else "system")
+            .putString("theme.color", s.themeColor)
+            .putString("ai.presetId", s.aiPresetId)
+            .putString("ai.baseUrl", s.aiBaseUrl.trim())
+            .putString("ai.model", s.aiModel.trim())
+            .putFloat("ai.temperature", s.aiTemperature.toFloat())
+            .putString("update.channel", if (s.updateChannel == "beta") "beta" else "stable")
+            .putBoolean("update.autoCheck", s.autoCheckUpdate)
+            .putString(KEY_SETTINGS_UPDATED_AT, remoteUpdatedAt)
+        editor.apply()
+    }
+
+    companion object {
+        private const val KEY_SETTINGS_UPDATED_AT = "settings.updatedAt"
     }
 }

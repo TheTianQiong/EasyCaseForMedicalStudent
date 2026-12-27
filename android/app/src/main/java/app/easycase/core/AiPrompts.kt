@@ -24,6 +24,7 @@ object AiPrompts {
     const val MODE_COMPLETE = "complete"
     const val MODE_POLISH = "polish"
     const val MODE_OCR = "ocr"
+    const val MODE_CONSULT = "consult"
 
     private fun line(label: String, value: String): String = "- $label：$value"
 
@@ -200,6 +201,44 @@ object AiPrompts {
         return listOf(ChatTurn("system", system), ChatTurn("user", user))
     }
 
+    /**
+     * 智能问诊：given the chief complaint and the Q&A log so far, ask the model for the next
+     * consultation direction as clickable options; when enough has been covered it returns a draft.
+     */
+    fun consultMessages(
+        template: Template,
+        record: CaseRecord,
+        catalog: Catalog,
+        log: List<app.easycase.data.ConsultEntry>,
+    ): List<ChatTurn> {
+        val system = """
+你是“易病历”临床问诊带教助手，正在协助医学生围绕主诉，对患者进行系统、逐步的现病史问诊。
+必须遵守：
+1. 每次只推进一个问诊方向：先用 1 句话说明当前方向及为什么问，再给出一个当前最关键的追问，并提供 3–6 个可点击的选项供医学生选择（代表常见回答方向、症状维度或下一步追问点）。
+2. 选项 label 要简短（2–10 个字，如“受凉后”“情绪激动后”“无明显诱因”“疼痛性质”“放射部位”“伴随症状”“诊治经过”“其他”）；hint 用一句话说明点击后应填写什么；placeholder 给出填写示例；如果该选项需要填写数值（如持续时间、体温、评分、次数、剂量、年龄等），inputType 设为 "number" 或 "decimal" 并在 unit 中给出单位（如“天”“℃”“分”），否则 inputType 设为 "text"，unit 为空字符串。
+3. 依据【主诉】、【已填写病历内容】和【问诊记录】判断现病史要素哪些已覆盖、哪些仍缺失：起病时间与诱因、主要症状特点（部位/性质/程度/持续时间/频率/加重缓解因素/演变）、伴随症状及有鉴别意义的阴性症状、诊治经过、发病以来一般情况；同时参考科室模板质控要点与本地红旗风险作为追问方向。
+4. 已在问诊记录或现病史中出现过的内容不要重复追问；若回答为“无/否认”，应追问其他有鉴别意义的症状或转入下一要素。优先追问对诊断与鉴别诊断最关键、最能缩小范围的要素。
+5. 当现病史主要要素基本全面（通常经过 5–10 个方向）时，finished 设为 true，options 为空数组，summary 总结问诊完整性与仍需核实之处，draft 输出一段可直接写入“现病史”的规范中文病历草稿：按起病时间与诱因→主要症状特点→伴随症状→诊治经过→发病以来一般情况的顺序组织，以“患者……”开头；只使用主诉、已填写病历和问诊记录中明确出现的事实，严禁编造；未问及的重要阳性/阴性信息用“【待核实】……”注明。
+6. 绝不编造患者回答；不替代上级医师决策；涉及危急征象时在 question 或 summary 中提醒立即按临床规范处置。
+7. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+{"stage": "起病与诱因", "question": "当前问诊方向或问题（1-2 句）", "options": [{"label": "简短选项", "hint": "点击后应填写的内容说明", "placeholder": "示例回答", "inputType": "text|number|decimal", "unit": "单位或空"}], "finished": false, "summary": "阶段小结（可选）", "draft": "仅在 finished=true 时给出完整现病史草稿，否则为空字符串"}
+        """.trim()
+        val logText = if (log.isEmpty()) "（尚无问诊记录）" else log.mapIndexed { i, e ->
+            "${i + 1}. 方向：${e.question.replace("\n", " ")}\n   医学生填写：${e.answer.replace("\n", " ")}"
+        }.joinToString("\n")
+        val user = buildString {
+            append(buildContext(template, record, catalog))
+            appendLine()
+            appendLine()
+            appendLine("【主诉】${record.values["chief.complaint"]?.trim().orEmpty().ifEmpty { "（未填写）" }}")
+            appendLine("【问诊记录】")
+            appendLine(logText)
+            appendLine()
+            append("请按要求给出下一个问诊方向（或 finished=true 与现病史草稿），只输出 JSON。")
+        }
+        return listOf(ChatTurn("system", system), ChatTurn("user", user))
+    }
+
     fun chatMessages(template: Template, record: CaseRecord, catalog: Catalog, history: List<ChatTurn>): List<ChatTurn> {
         val system = """
 你是“易病历”AI 临床带教助手，正在协助医学生分析当前这份病历。
@@ -218,6 +257,29 @@ ${buildContext(template, record, catalog)}
         turns.addAll(recent)
         return turns
     }
+}
+
+/** Persists the guided consultation Q&A inside `record.values["_consult.log"]` (never exported or sent as a field). */
+object ConsultLog {
+    const val KEY = "_consult.log"
+
+    fun parse(raw: String?): List<app.easycase.data.ConsultEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            AppJson.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(app.easycase.data.ConsultEntry.serializer()),
+                raw,
+            )
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun encode(entries: List<app.easycase.data.ConsultEntry>): String =
+        AppJson.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(app.easycase.data.ConsultEntry.serializer()),
+            entries,
+        )
 }
 
 object AiParser {
@@ -278,6 +340,72 @@ object AiParser {
             s.contains("low") || s.contains("低") -> "low"
             else -> "medium"
         }
+    }
+
+    private fun normalizeInputType(raw: String): String {
+        val s = raw.lowercase()
+        return when {
+            s == "number" || s == "int" || s == "integer" || s.contains("整数") -> "number"
+            s == "decimal" || s == "float" || s == "double" || s.contains("小数") -> "decimal"
+            s == "textarea" || s == "multiline" -> "textarea"
+            else -> "text"
+        }
+    }
+
+    /** Parses the next consultation step. Returns a plain-text step when the model did not follow JSON. */
+    fun parseConsult(content: String): app.easycase.data.ConsultStep {
+        val root = extractObject(content)
+            ?: return app.easycase.data.ConsultStep(
+                stage = "AI 回复",
+                question = content.trim().take(4000).ifEmpty { "AI 未返回有效内容，请重试。" },
+                finished = false,
+                plainText = content.trim().take(4000),
+            )
+        val finished = str(root["finished"]).lowercase() == "true" || (root["finished"] as? JsonPrimitive)?.contentOrNull == "true"
+        val options = mutableListOf<app.easycase.data.ConsultOption>()
+        if (!finished) {
+            for (el in arr(root, "options")) {
+                val obj = el as? JsonObject
+                val label: String
+                val hint: String
+                val placeholder: String
+                val inputType: String
+                val unit: String
+                if (obj != null) {
+                    label = str(obj["label"]).ifEmpty { str(obj["text"]).ifEmpty { str(obj["title"]) } }
+                    hint = str(obj["hint"]).ifEmpty { str(obj["description"]) }
+                    placeholder = str(obj["placeholder"]).ifEmpty { str(obj["example"]) }
+                    inputType = normalizeInputType(str(obj["inputType"]).ifEmpty { str(obj["input"]) })
+                    unit = str(obj["unit"])
+                } else {
+                    label = elementText(el)
+                    hint = ""
+                    placeholder = ""
+                    inputType = "text"
+                    unit = ""
+                }
+                if (label.isEmpty() || options.any { it.label == label }) continue
+                options.add(
+                    app.easycase.data.ConsultOption(
+                        label = label.take(24),
+                        hint = hint.take(120),
+                        placeholder = placeholder.take(120),
+                        inputType = inputType,
+                        unit = unit.take(16),
+                    )
+                )
+                if (options.size >= 8) break
+            }
+        }
+        val draft = str(root["draft"])
+        return app.easycase.data.ConsultStep(
+            stage = str(root["stage"]).ifEmpty { if (finished) "问诊小结" else "问诊方向" },
+            question = str(root["question"]).ifEmpty { if (finished) "现病史问诊已较为全面。" else "下一步想了解哪个方向？" },
+            options = options,
+            finished = finished,
+            summary = str(root["summary"]),
+            draft = draft,
+        )
     }
 
     fun parse(content: String, mode: String, template: Template): AiReport {
