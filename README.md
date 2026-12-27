@@ -15,7 +15,7 @@
 | Android 8.0+ | [easycase-0.1.0-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.1.0-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.1.0/easycase-0.1.0-android.zip) | ZIP 内含 `easycase-0.1.0.apk`，解压后安装 |
 | Windows 10/11 x64 | [easycase-0.1.0-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.1.0-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.1.0/easycase-0.1.0-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
 
-校验值见 [`release/checksums.json`](release/checksums.json) 与发布说明 [`docs/release-notes-0.1.0.md`](docs/release-notes-0.1.0.md)。
+校验值见 [`release/checksums.json`](release/checksums.json) 与发布说明 [`docs/release-notes-0.1.0.md`](docs/release-notes-0.1.0.md)。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。
 
 > ⚠️ 本工具用于医学教学与病历书写训练，**不替代医院电子病历系统、上级医师诊疗决策及临床规范**。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒，危急情况请立即按临床规范处置。
 
