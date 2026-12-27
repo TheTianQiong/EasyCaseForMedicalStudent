@@ -99,18 +99,25 @@ git remote set-url origin ssh://git@ssh.github.com:443/TheTianQiong/EasyCaseForM
 git push origin main
 ```
 
-- 创建 Release 并上传两个 ZIP（`gh` 已登录 TheTianQiong）：
+- 推荐先创建**草稿** Release，再逐个上传 ZIP（`gh` 已登录 TheTianQiong）。95 MB 的 Windows 包直传 `uploads.github.com` 可能因网络中断报 `HTTP 408: Upload body timed out due to inactivity`；若直接用一条 `gh release create` 带两个资产，失败时 gh 会**连同已上传的资产一起删除草稿**，因此分步执行并重试：
 
 ```bash
-gh release create v0.1.0 \
-  release/easycase-0.1.0-android.zip release/easycase-0.1.0-windows-x64.zip \
+gh release create v0.1.0 --draft \
   --repo TheTianQiong/EasyCaseForMedicalStudent --target main \
   --title "易病历 EasyCase 0.1.0(20261227001)" \
   --notes-file docs/release-notes-0.1.0.md
+
+gh release upload v0.1.0 release/easycase-0.1.0-android.zip --repo TheTianQiong/EasyCaseForMedicalStudent --clobber
+# 失败（408/超时）就重试；可重复执行
+gh release upload v0.1.0 release/easycase-0.1.0-windows-x64.zip --repo TheTianQiong/EasyCaseForMedicalStudent --clobber
+
+# 两个资产都上传完成后再发布
+gh release edit v0.1.0 --draft=false --repo TheTianQiong/EasyCaseForMedicalStudent
+gh release view v0.1.0 --repo TheTianQiong/EasyCaseForMedicalStudent --json isDraft,assets
 ```
 
 - 资产地址：`https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.1.0/<文件名>`。
-- 大文件上传失败（408/超时）可单独补传：`gh release upload v0.1.0 <文件> --repo ... --clobber`。
+- 如 GitHub 直传反复失败，主源缤纷云 S3 不受影响；可稍后重试或通过代理上传，最后用 `gh release view` 核对 `size` 与 `digest`（`sha256:...`）。
 
 ## 5. Release-Pages 发布页配置
 
