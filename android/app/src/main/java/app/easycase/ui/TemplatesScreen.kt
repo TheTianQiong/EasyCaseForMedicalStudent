@@ -65,6 +65,7 @@ import app.easycase.data.Template
 fun TemplatesScreen(vm: AppViewModel, state: AppState) {
     var expandedId by rememberSaveable { mutableStateOf("") }
     var customDialogTemplateId by rememberSaveable { mutableStateOf("") }
+    var examDialogTemplateId by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
@@ -92,7 +93,7 @@ fun TemplatesScreen(vm: AppViewModel, state: AppState) {
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ) {
                     Text(
-                        "每个模板包含专属的问诊清单、专科问诊要点、体格检查与专科查体、辅助检查提示、红旗预警与鉴别诊断思路。模板也会同步到 Windows 端，两端导出格式完全一致。",
+                        "每个模板包含专属的问诊清单、专科问诊要点、体格检查与专科查体、辅助检查提示、红旗预警与鉴别诊断思路。点击「体格检查模板」可按本院格式修改查体条目、顺序、必填项与一键正常默认值（仅本机生效）；模板结构与导出格式两端一致。",
                         modifier = Modifier.padding(14.dp),
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -103,9 +104,11 @@ fun TemplatesScreen(vm: AppViewModel, state: AppState) {
                     template = tpl,
                     expanded = expandedId == tpl.id,
                     customCount = vm.customModulesFor(tpl.id).size,
+                    peCustomized = vm.peTemplateFor(tpl.id) != null,
                     onToggle = { expandedId = if (expandedId == tpl.id) "" else tpl.id },
                     onCreate = { vm.createRecord(tpl.id) },
                     onCustomModules = { customDialogTemplateId = tpl.id },
+                    onExamTemplate = { examDialogTemplateId = tpl.id },
                 )
             }
         }
@@ -119,6 +122,16 @@ fun TemplatesScreen(vm: AppViewModel, state: AppState) {
             onDismiss = { customDialogTemplateId = "" },
         )
     }
+    val examTemplate = state.catalog.templates.firstOrNull { it.id == examDialogTemplateId }
+    if (examTemplate != null) {
+        ExamTemplateDialog(
+            vm = vm,
+            template = examTemplate,
+            currentPe = examTemplate.sections.firstOrNull { it.id == "pe" },
+            hasOverride = vm.peTemplateFor(examTemplate.id) != null,
+            onDismiss = { examDialogTemplateId = "" },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -127,9 +140,11 @@ private fun TemplateCard(
     template: Template,
     expanded: Boolean,
     customCount: Int,
+    peCustomized: Boolean,
     onToggle: () -> Unit,
     onCreate: () -> Unit,
     onCustomModules: () -> Unit,
+    onExamTemplate: () -> Unit,
 ) {
     val fieldCount = remember(template) { template.sections.sumOf { it.fields.size } }
     val accent = parseHexColor(template.accent)
@@ -165,6 +180,7 @@ private fun TemplateCard(
                     MetaChip("${template.checklist.count { it.priority == "high" }} 项重点")
                 }
                 if (customCount > 0) MetaChip("$customCount 个自定义模块")
+                if (peCustomized) MetaChip("已自定义体格检查")
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onCreate, shape = RoundedCornerShape(12.dp)) {
@@ -173,9 +189,6 @@ private fun TemplateCard(
                     Text("用此模板新建")
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onCustomModules, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text("自定义模块")
-                }
                 TextButton(onClick = onToggle, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Text(if (expanded) "收起" else "详情")
                     Icon(
@@ -183,6 +196,14 @@ private fun TemplateCard(
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onExamTemplate, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text("体格检查模板")
+                }
+                TextButton(onClick = onCustomModules, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text("自定义模块")
                 }
             }
             if (expanded) {
@@ -229,14 +250,17 @@ private fun TemplateCard(
                         }
                     }
                     Text(
-                        "点击「自定义模块」可为该模板添加案例摘要、学习收获、带教点评或任意字段模块；自定义模块会出现在病历填写页并与病历一起导出。",
+                        "点击「体格检查模板」可按不同医院格式修改查体字段、顺序、必填项、正常描述与快捷短语（仅本机生效，可随时恢复默认）；点击「自定义模块」可添加案例摘要、学习收获、带教点评或任意字段模块。两者都会出现在病历填写页并与病历一起导出。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedButton(onClick = onCustomModules, shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("管理自定义模块")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onExamTemplate, shape = RoundedCornerShape(12.dp)) { Text("定制体格检查模板") }
+                        OutlinedButton(onClick = onCustomModules, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("管理自定义模块")
+                        }
                     }
                 }
                 if (template.checklist.isNotEmpty()) {

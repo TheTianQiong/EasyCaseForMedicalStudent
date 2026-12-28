@@ -11,6 +11,11 @@ public sealed partial class TemplatesPage : Page
 {
     private string _expandedId = "";
     private string _customTemplateId = "";
+    private string _examTemplateId = "";
+    private string _examTitle = "体格检查";
+    private string _examSubtitle = "";
+    private string _examError = "";
+    private List<DraftField> _examFields = new() { new() };
     private string _editorModuleId = "";
     private string _editorTitle = "";
     private string _editorSubtitle = "";
@@ -28,6 +33,8 @@ public sealed partial class TemplatesPage : Page
         public string Placeholder = "";
         public string Options = "";
         public string Unit = "";
+        public string Normal = "";
+        public string Suggestions = "";
     }
 
     private sealed record ModulePreset(string Name, string Title, string Subtitle, string Label, string Hint, string Placeholder);
@@ -61,6 +68,16 @@ public sealed partial class TemplatesPage : Page
     private void Build()
     {
         Root.Children.Clear();
+        if (_examTemplateId.Length > 0)
+        {
+            var examTpl = Store.Catalog.Templates.FirstOrDefault(t => t.Id == _examTemplateId);
+            if (examTpl is not null)
+            {
+                BuildExamManager(examTpl);
+                return;
+            }
+            _examTemplateId = "";
+        }
         if (_customTemplateId.Length > 0)
         {
             var customTpl = Store.Catalog.Templates.FirstOrDefault(t => t.Id == _customTemplateId);
@@ -77,7 +94,7 @@ public sealed partial class TemplatesPage : Page
         Root.Children.Add(header);
 
         Root.Children.Add(Ui.SoftPanel(
-            Ui.Body("每个模板包含专属的问诊清单、专科问诊要点、体格检查与专科查体、辅助检查提示、红旗预警与鉴别诊断思路。点击模板卡片上的「自定义模块」可添加案例摘要、学习收获、带教点评等扩展模块，并同步出现在病历填写与标准病历导出中。"),
+            Ui.Body("每个模板包含专属的问诊清单、专科问诊要点、体格检查与专科查体、辅助检查提示、红旗预警与鉴别诊断思路。点击「定制体格检查」可按本院格式修改查体字段、顺序、必填项、一键正常默认值与快捷短语（仅本机生效）；点击「自定义模块」可添加案例摘要、学习收获、带教点评等扩展模块。"),
             Ui.Brush("M3PrimaryContainerBrush"), 14, 16));
 
         foreach (var tpl in Store.Catalog.Templates) Root.Children.Add(BuildTemplateCard(tpl));
@@ -128,6 +145,7 @@ public sealed partial class TemplatesPage : Page
         if (tpl.RedFlags.Count > 0) AddMeta($"{tpl.RedFlags.Count} 条红旗预警");
         var customCount = Store.CustomModulesFor(tpl.Id).Count;
         if (customCount > 0) AddMeta($"{customCount} 个自定义模块");
+        if (Store.PeTemplateFor(tpl.Id) is not null) AddMeta("已自定义体格检查");
         content.Children.Add(meta);
 
         var buttons = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
@@ -136,6 +154,7 @@ public sealed partial class TemplatesPage : Page
             Store.CreateRecord(tpl.Id);
             App.MainWindow?.OpenEditor();
         }, Ico.Add)));
+        buttons.Children.Add(WithGap(Ui.SecondaryButton("定制体格检查", (_, _) => OpenExamManager(tpl.Id), Ico.Edit)));
         buttons.Children.Add(WithGap(Ui.SecondaryButton("自定义模块", (_, _) => OpenCustomManager(tpl.Id), Ico.Add)));
         buttons.Children.Add(WithGap(Ui.SecondaryButton(expanded ? "收起详情" : "模板详情", (_, _) => Toggle(tpl.Id))));
         content.Children.Add(buttons);
@@ -155,9 +174,14 @@ public sealed partial class TemplatesPage : Page
             }
             structure.Add(("自定义模块会出现在病历填写页，并在导出的标准病历中位于「诊疗计划」之后、签名之前；某模块留空时不会输出。", true));
             content.Children.Add(DetailBlock("病历结构", accent, structure));
+            var detailActions = new WrapPanel();
+            var examBtn = Ui.SecondaryButton("定制体格检查模板", (_, _) => OpenExamManager(tpl.Id), Ico.Edit);
+            examBtn.Margin = new Thickness(0, 0, 8, 6);
+            detailActions.Children.Add(examBtn);
             var manageBtn = Ui.SecondaryButton("管理自定义模块（案例摘要 / 学习收获 / 带教点评）", (_, _) => OpenCustomManager(tpl.Id), Ico.Add);
-            manageBtn.HorizontalAlignment = HorizontalAlignment.Left;
-            content.Children.Add(manageBtn);
+            manageBtn.Margin = new Thickness(0, 0, 8, 6);
+            detailActions.Children.Add(manageBtn);
+            content.Children.Add(detailActions);
             if (tpl.Checklist.Count > 0)
             {
                 var items = tpl.Checklist.Where(i => i.Priority == "high").Select(i => ("[" + i.Group + "] " + i.Text, false)).ToList();

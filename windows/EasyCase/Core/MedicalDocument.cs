@@ -42,7 +42,7 @@ public sealed class DocRight : DocBlock
     public string Text { get; init; } = "";
 }
 
-/// <summary>体格检查数值分栏表格；每个单元格 (标签, 数值)，每行 4 栏。</summary>
+/// <summary>体格检查生命体征 4 栏无框分栏；每个单元格 (标签, 数值)，行内以加粗「标签：」+ 数值输出。</summary>
 public sealed class DocVitals : DocBlock
 {
     public List<List<(string Label, string Value)>> Rows { get; init; } = new();
@@ -115,9 +115,9 @@ public static class MedicalDocumentBuilder
             return value + unit;
         }
         var cells = new List<(string Label, string Value)>();
-        if (fields.ContainsKey("vitals.temp")) cells.Add(("体温(T)", ValUnit("vitals.temp")));
-        if (fields.ContainsKey("vitals.pulse")) cells.Add(("脉搏(P)", ValUnit("vitals.pulse")));
-        if (fields.ContainsKey("vitals.resp")) cells.Add(("呼吸(R)", ValUnit("vitals.resp")));
+        if (fields.TryGetValue("vitals.temp", out var tempField)) cells.Add((tempField.Label is { Length: > 0 } ? tempField.Label : "体温（T）", ValUnit("vitals.temp")));
+        if (fields.TryGetValue("vitals.pulse", out var pulseField)) cells.Add((pulseField.Label is { Length: > 0 } ? pulseField.Label : "脉搏（P）", ValUnit("vitals.pulse")));
+        if (fields.TryGetValue("vitals.resp", out var respField)) cells.Add((respField.Label is { Length: > 0 } ? respField.Label : "呼吸（R）", ValUnit("vitals.resp")));
         if (fields.ContainsKey("vitals.sbp") || fields.ContainsKey("vitals.dbp"))
         {
             var unit = fields.TryGetValue("vitals.sbp", out var sbpField) && sbpField.Unit.Length > 0
@@ -125,9 +125,9 @@ public static class MedicalDocumentBuilder
                 : fields.TryGetValue("vitals.dbp", out var dbpField) && dbpField.Unit.Length > 0 ? dbpField.Unit : "mmHg";
             var sbp = Raw("vitals.sbp");
             var dbp = Raw("vitals.dbp");
-            cells.Add(("血压(BP)", $"{(sbp.Length > 0 ? sbp : "—")}/{(dbp.Length > 0 ? dbp : "—")}{unit}"));
+            cells.Add(("血压（BP）", $"{(sbp.Length > 0 ? sbp : "—")}/{(dbp.Length > 0 ? dbp : "—")}{unit}"));
         }
-        if (fields.ContainsKey("vitals.spo2")) cells.Add(("血氧(SpO₂)", ValUnit("vitals.spo2")));
+        if (fields.TryGetValue("vitals.spo2", out var spo2Field)) cells.Add((spo2Field.Label is { Length: > 0 } ? spo2Field.Label : "血氧（SpO₂）", ValUnit("vitals.spo2")));
         var coreIds = new HashSet<string> { "vitals.temp", "vitals.pulse", "vitals.resp", "vitals.sbp", "vitals.dbp", "vitals.spo2" };
         foreach (var field in section.Fields)
         {
@@ -169,7 +169,7 @@ public static class MedicalDocumentBuilder
         for (var i = 0; i < cells.Count; i += VitalsColumns)
         {
             var row = cells.Skip(i).Take(VitalsColumns)
-                .Where(c => c.Label.Length > 0).Select(c => $"{c.Label} {c.Value}");
+                .Where(c => c.Label.Length > 0).Select(c => $"{c.Label}：{c.Value}");
             lines.Add(string.Join("  ", row));
         }
         return lines;
@@ -308,7 +308,8 @@ public static class MedicalDocumentBuilder
                 .Where(x => x.Value.Length > 0 || x.Field.Required).ToList();
         if (vitalsSection is not null || peRows.Count > 0)
         {
-            blocks.Add(new DocSection { Title = "体格检查" });
+            var peTitle = peSection is not null && !string.IsNullOrWhiteSpace(peSection.Title) ? peSection.Title.Trim() : "体格检查";
+            blocks.Add(new DocSection { Title = peTitle });
             if (vitalsSection is not null)
             {
                 var rows = VitalsRows(vitalsSection, record);

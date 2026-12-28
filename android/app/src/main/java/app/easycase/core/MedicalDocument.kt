@@ -32,7 +32,7 @@ sealed class DocBlock {
     data class Para(val prefix: String, val text: String) : DocBlock()
     /** 整体位于页面右侧的块（初步诊断等），块内左对齐。 */
     data class Right(val prefix: String, val text: String) : DocBlock()
-    /** 体格检查数值分栏表格；每个单元格 (标签, 数值)，每行 4 栏。 */
+    /** 体格检查生命体征 4 栏无框分栏；每个单元格 (标签, 数值)，行内以加粗「标签：」+ 数值输出。 */
     data class Vitals(val rows: List<List<Pair<String, String>>>) : DocBlock()
     data class Spacer(val height: Float) : DocBlock()
     data class Sign(val text: String) : DocBlock()
@@ -88,17 +88,17 @@ object MedicalDocumentBuilder {
             return value + unit
         }
         val cells = mutableListOf<Pair<String, String>>()
-        fields["vitals.temp"]?.let { cells.add("体温(T)" to valUnit("vitals.temp")) }
-        fields["vitals.pulse"]?.let { cells.add("脉搏(P)" to valUnit("vitals.pulse")) }
-        fields["vitals.resp"]?.let { cells.add("呼吸(R)" to valUnit("vitals.resp")) }
+        fields["vitals.temp"]?.let { cells.add(it.label.ifBlank { "体温（T）" } to valUnit("vitals.temp")) }
+        fields["vitals.pulse"]?.let { cells.add(it.label.ifBlank { "脉搏（P）" } to valUnit("vitals.pulse")) }
+        fields["vitals.resp"]?.let { cells.add(it.label.ifBlank { "呼吸（R）" } to valUnit("vitals.resp")) }
         if (fields.containsKey("vitals.sbp") || fields.containsKey("vitals.dbp")) {
             val unit = fields["vitals.sbp"]?.unit?.takeIf { it.isNotBlank() }
                 ?: fields["vitals.dbp"]?.unit?.takeIf { it.isNotBlank() } ?: "mmHg"
             val sbp = raw("vitals.sbp").ifEmpty { "—" }
             val dbp = raw("vitals.dbp").ifEmpty { "—" }
-            cells.add("血压(BP)" to "$sbp/$dbp$unit")
+            cells.add("血压（BP）" to "$sbp/$dbp$unit")
         }
-        fields["vitals.spo2"]?.let { cells.add("血氧(SpO₂)" to valUnit("vitals.spo2")) }
+        fields["vitals.spo2"]?.let { cells.add(it.label.ifBlank { "血氧（SpO₂）" } to valUnit("vitals.spo2")) }
         val coreIds = setOf("vitals.temp", "vitals.pulse", "vitals.resp", "vitals.sbp", "vitals.dbp", "vitals.spo2")
         for (field in section.fields) {
             if (field.id in coreIds) continue
@@ -132,7 +132,7 @@ object MedicalDocumentBuilder {
         val cells = vitalsCells(section, record)
         if (cells.isEmpty()) return listOf("（未填写）")
         return cells.chunked(VITALS_COLUMNS).map { row ->
-            row.joinToString("  ") { (label, value) -> if (label.isEmpty()) label else "$label $value" }.trim()
+            row.joinToString("  ") { (label, value) -> if (label.isEmpty()) label else "$label：$value" }.trim()
         }
     }
 
@@ -256,7 +256,8 @@ object MedicalDocumentBuilder {
                 .filter { (f, v) -> v.isNotEmpty() || f.required }
         } else emptyList()
         if (vitalsSection != null || peRows.isNotEmpty()) {
-            blocks.add(DocBlock.Section("体格检查"))
+            val peTitle = peSection?.title?.trim().orEmpty().ifEmpty { "体格检查" }
+            blocks.add(DocBlock.Section(peTitle))
             if (vitalsSection != null) {
                 val rows = vitalsRows(vitalsSection, record)
                 if (rows.isNotEmpty()) blocks.add(DocBlock.Vitals(rows))
@@ -388,7 +389,7 @@ object MedicalDocumentRenderer {
     private const val INFO_GAP = 16f
     private const val RIGHT_X = 300f
     private const val RIGHT_W = PAGE_W - RIGHT - RIGHT_X
-    private const val VITALS_ROW_H = 31f
+    private const val VITALS_ROW_H = 23f
     private const val PNG_DPI = 300f
     private const val PNG_GAP = 36
 
@@ -403,7 +404,7 @@ object MedicalDocumentRenderer {
         val thickness: Float, val color: Int,
     ) : Op()
 
-    private enum class Style { TITLE, SUBTITLE, INFO, SECTION, BODY, BOLD, SMALL, HEADER, CELL_LABEL, CELL_VALUE }
+    private enum class Style { TITLE, SUBTITLE, INFO, SECTION, BODY, BOLD, SMALL, HEADER, CELL_LABEL, CELL_VALUE, CELL_INLINE_LABEL, CELL_INLINE_VALUE }
 
     private class Styles {
         val text: Int = Color.rgb(17, 17, 17)
@@ -425,6 +426,8 @@ object MedicalDocumentRenderer {
                     Style.HEADER -> Triple(9f, false, muted)
                     Style.CELL_LABEL -> Triple(8.8f, false, muted)
                     Style.CELL_VALUE -> Triple(10.4f, true, text)
+                    Style.CELL_INLINE_LABEL -> Triple(9.2f, true, text)
+                    Style.CELL_INLINE_VALUE -> Triple(9.2f, false, text)
                 }
                 textSize = size
                 this.color = color
@@ -601,10 +604,12 @@ object MedicalDocumentRenderer {
                 var x = LEFT
                 for (i in 0 until MedicalDocumentBuilder.VITALS_COLUMNS) {
                     val cell = row.getOrNull(i) ?: ("" to "")
-                    // 无框样式：不绘制内外表格线，仅按 4 栏对齐显示标签与数值
+                    // 无框 4 栏：每格按「加粗标签：数值」行内排版（如 体温（T）：36.5℃）
                     if (cell.first.isNotEmpty()) {
-                        addText(x + 2f, top + 2.2f, 11.2f, cell.first, Style.CELL_LABEL)
-                        addText(x + 2f, top + 14.6f, 13.2f, cell.second, Style.CELL_VALUE)
+                        val label = cell.first + "："
+                        val value = cell.second
+                        addText(x + 2f, top, VITALS_ROW_H, label, Style.CELL_INLINE_LABEL)
+                        addText(x + 2f + measure(label, Style.CELL_INLINE_LABEL), top, VITALS_ROW_H, value, Style.CELL_INLINE_VALUE)
                     }
                     x += colW
                 }

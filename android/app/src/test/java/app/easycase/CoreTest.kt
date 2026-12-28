@@ -391,11 +391,11 @@ class CoreTest {
         val vitals = doc.blocks.filterIsInstance<DocBlock.Vitals>().single()
         assertTrue(vitals.rows.size >= 2)
         val cells = vitals.rows.flatten()
-        assertTrue(cells.any { it.first == "体温(T)" && it.second == "36.5℃" })
-        assertTrue(cells.any { it.first == "脉搏(P)" && it.second == "82次/分" })
-        assertTrue(cells.any { it.first == "呼吸(R)" && it.second == "18次/分" })
-        assertTrue(cells.any { it.first == "血压(BP)" && it.second == "128/78mmHg" })
-        assertTrue(cells.any { it.first == "血氧(SpO₂)" && it.second == "98%" })
+        assertTrue(cells.any { it.first == "体温（T）" && it.second == "36.5℃" })
+        assertTrue(cells.any { it.first == "脉搏（P）" && it.second == "82次/分" })
+        assertTrue(cells.any { it.first == "呼吸（R）" && it.second == "18次/分" })
+        assertTrue(cells.any { it.first == "血压（BP）" && it.second == "128/78mmHg" })
+        assertTrue(cells.any { it.first == "血氧饱和度（SpO₂）" && it.second == "98%" })
         assertTrue(cells.any { it.first == "BMI" && it.second == "22.0kg/m²" })
         assertTrue(inlines.any { it.title == "现病史" })
         assertTrue(inlines.any { it.title == "既往史" })
@@ -725,6 +725,69 @@ class CoreTest {
         val blank = baseRecord("cardiology", "female")
         val blankDoc = MedicalDocumentBuilder.build(blank, mergedCardio, merged)
         assertTrue(blankDoc.blocks.filterIsInstance<DocBlock.Inline>().any { it.title == "案例摘要" && it.text == "（未填写）" })
+    }
+
+    @Test
+    fun comprehensivePhysicalExamAndUserOverride() {
+        val cardio = template("general_internal")
+        val pe = cardio.sections.first { it.id == "pe" }
+        val ids = pe.fields.map { it.id }
+        listOf(
+            "pe.general", "pe.skin", "pe.nodes", "pe.head", "pe.neck", "pe.chest", "pe.lungs", "pe.heart",
+            "pe.abdomen", "pe.abdomen.organs", "pe.anus", "pe.genital", "pe.spine", "pe.neuro",
+        ).forEach { assertTrue("missing $it", it in ids) }
+        assertTrue(pe.fields.first { it.id == "pe.head" }.label.contains("头颅"))
+        assertTrue(pe.fields.first { it.id == "pe.head" }.label.contains("口腔"))
+        assertTrue(pe.fields.first { it.id == "pe.chest" }.label == "胸廓")
+        assertTrue(pe.fields.first { it.id == "pe.abdomen.organs" }.label == "腹部器官")
+        assertTrue(pe.fields.first { it.id == "pe.anus" }.label == "肛门、直肠")
+        assertTrue(pe.fields.first { it.id == "pe.genital" }.label == "外生殖器")
+
+        val override = SectionDef(
+            id = CustomModules.PE_OVERRIDE_ID,
+            title = "体格检查（本院）",
+            subtitle = "本院格式",
+            fields = listOf(
+                FieldDef(
+                    id = "pe.general", label = "一般情况（本院）", type = "textarea", required = true,
+                    normal = "神志清，精神可。", suggestions = listOf("神志清", "精神差"),
+                ),
+                FieldDef(id = "", label = "腹围", type = "number", required = false, normal = "80", unit = "cm"),
+            ),
+        )
+        val merged = CustomModules.merge(catalog, mapOf("general_internal" to listOf(override)))
+        val mergedCardio = merged.templates.first { it.id == "general_internal" }
+        val cpe = mergedCardio.sections.first { it.id == "pe" }
+        assertEquals("体格检查（本院）", cpe.title)
+        assertEquals(2, cpe.fields.size)
+        assertEquals("pe.general", cpe.fields[0].id)
+        assertEquals("一般情况（本院）", cpe.fields[0].label)
+        assertEquals("神志清，精神可。", cpe.fields[0].normal)
+        assertEquals(listOf("神志清", "精神差"), cpe.fields[0].suggestions)
+        assertTrue(cpe.fields[1].id.startsWith("pe.custom."))
+        assertEquals("80", cpe.fields[1].normal)
+        assertEquals("cm", cpe.fields[1].unit)
+        assertEquals(
+            catalog.templates.first { it.id == "endocrinology" }.sections.first { it.id == "pe" }.fields.size,
+            merged.templates.first { it.id == "endocrinology" }.sections.first { it.id == "pe" }.fields.size,
+        )
+        val withCustom = CustomModules.merge(catalog, mapOf("general_internal" to listOf(
+            override,
+            SectionDef(id = "custom.case", title = "案例摘要", fields = listOf(FieldDef(label = "摘要", type = "textarea"))),
+        )))
+        assertTrue(withCustom.templates.first { it.id == "general_internal" }.sections.any { it.id == "custom.case" })
+
+        val rec = baseRecord("general_internal").copy(values = mapOf(
+            "pe.general" to "神志清，精神可。",
+            cpe.fields[1].id to "82",
+        ))
+        val doc = MedicalDocumentBuilder.build(rec, mergedCardio, merged)
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Section>().any { it.title == "体格检查（本院）" })
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "一般情况（本院）：" && it.text == "神志清，精神可。" })
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "腹围：" && it.text == "82" })
+        val restored = CustomModules.merge(catalog, emptyMap()).templates.first { it.id == "general_internal" }.sections.first { it.id == "pe" }
+        assertEquals("体格检查", restored.title)
+        assertEquals(pe.fields.size, restored.fields.size)
     }
 
     @Test

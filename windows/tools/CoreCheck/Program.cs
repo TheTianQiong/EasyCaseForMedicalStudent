@@ -41,6 +41,7 @@ internal static class Program
         Run("qrSyncEncodeDecodeAndScannable", QrSyncTests);
         Run("onlineToolsPresetsAndDictation", OnlineToolsTests);
         Run("customModulesMergeAndExport", CustomModulesTests);
+        Run("comprehensivePhysicalExamAndUserOverride", PhysicalExamOverrideTests);
         Run("logRedactorMasksSensitiveValues", LogRedactorTests);
 
         Console.WriteLine();
@@ -452,11 +453,11 @@ internal static class Program
         Eq("体格检查,专科情况,辅助检查", string.Join(",", doc.Blocks.OfType<DocSection>().Select(s => s.Title)), "centered headings");
         Assert(doc.Blocks.OfType<DocVitals>().Single().Rows.Count >= 2, "vitals table rows");
         var vitalCells = doc.Blocks.OfType<DocVitals>().Single().Rows.SelectMany(r => r).ToList();
-        Assert(vitalCells.Any(c => c.Label == "体温(T)" && c.Value == "36.5℃"), "vitals temp cell");
-        Assert(vitalCells.Any(c => c.Label == "脉搏(P)" && c.Value == "82次/分"), "vitals pulse cell");
-        Assert(vitalCells.Any(c => c.Label == "呼吸(R)" && c.Value == "18次/分"), "vitals resp cell");
-        Assert(vitalCells.Any(c => c.Label == "血压(BP)" && c.Value == "128/78mmHg"), "vitals BP cell");
-        Assert(vitalCells.Any(c => c.Label == "血氧(SpO₂)" && c.Value == "98%"), "vitals SpO2 cell");
+        Assert(vitalCells.Any(c => c.Label == "体温（T）" && c.Value == "36.5℃"), "vitals temp cell");
+        Assert(vitalCells.Any(c => c.Label == "脉搏（P）" && c.Value == "82次/分"), "vitals pulse cell");
+        Assert(vitalCells.Any(c => c.Label == "呼吸（R）" && c.Value == "18次/分"), "vitals resp cell");
+        Assert(vitalCells.Any(c => c.Label == "血压（BP）" && c.Value == "128/78mmHg"), "vitals BP cell");
+        Assert(vitalCells.Any(c => c.Label == "血氧饱和度（SpO₂）" && c.Value == "98%"), "vitals SpO2 cell");
         Assert(vitalCells.Any(c => c.Label == "BMI" && c.Value == "22.0kg/m²"), "vitals BMI cell");
         Assert(doc.Blocks.OfType<DocInline>().Any(i => i.Title == "现病史"), "HPI inline");
         Assert(doc.Blocks.OfType<DocInline>().Any(i => i.Title == "既往史" && i.Text.Contains("否认食物及药物过敏史")), "past history inline");
@@ -844,6 +845,71 @@ internal static class Program
         Assert(OcrPresets.All.Any(p => p.Id == "bailian-ocr" && p.BaseUrl.Contains("dashscope")), "bailian ocr preset");
         Assert(OcrPresets.All.Any(p => p.Id == "deepseek-ocr" && p.Model == "deepseek-ocr"), "deepseek-ocr preset");
         Assert(VoicePresets.All.Any(p => p.Id == "system") && VoicePresets.All.Any(p => p.Id == "siliconflow"), "voice presets");
+    }
+
+    private static void PhysicalExamOverrideTests()
+    {
+        var cardio = T("general_internal");
+        var pe = cardio.Sections.First(s => s.Id == "pe");
+        var ids = pe.Fields.Select(f => f.Id).ToList();
+        foreach (var id in new[]
+        {
+            "pe.general", "pe.skin", "pe.nodes", "pe.head", "pe.neck", "pe.chest", "pe.lungs", "pe.heart",
+            "pe.abdomen", "pe.abdomen.organs", "pe.anus", "pe.genital", "pe.spine", "pe.neuro",
+        })
+            Assert(ids.Contains(id), "missing PE field " + id);
+        Assert(pe.Fields.First(f => f.Id == "pe.head").Label.Contains("头颅") && pe.Fields.First(f => f.Id == "pe.head").Label.Contains("口腔"), "head field covers 头颅/眼/耳/鼻/口腔");
+        Eq("胸廓", pe.Fields.First(f => f.Id == "pe.chest").Label);
+        Eq("腹部器官", pe.Fields.First(f => f.Id == "pe.abdomen.organs").Label);
+        Eq("肛门、直肠", pe.Fields.First(f => f.Id == "pe.anus").Label);
+        Eq("外生殖器", pe.Fields.First(f => f.Id == "pe.genital").Label);
+
+        var over = new SectionDef
+        {
+            Id = CustomModules.PeOverrideId,
+            Title = "体格检查（本院）",
+            Subtitle = "本院格式",
+            Fields = new List<FieldDef>
+            {
+                new() { Id = "pe.general", Label = "一般情况（本院）", Type = "textarea", Required = true, Normal = "神志清，精神可。", Suggestions = new List<string> { "神志清", "精神差" } },
+                new() { Id = "", Label = "腹围", Type = "number", Required = false, Normal = "80", Unit = "cm" },
+            },
+        };
+        var map = new Dictionary<string, List<SectionDef>> { ["general_internal"] = new() { over } };
+        var merged = CustomModules.Merge(_catalog, map);
+        var mergedCardio = merged.Templates.First(t => t.Id == "general_internal");
+        var cpe = mergedCardio.Sections.First(s => s.Id == "pe");
+        Eq("体格检查（本院）", cpe.Title);
+        Eq(2, cpe.Fields.Count);
+        Eq("pe.general", cpe.Fields[0].Id);
+        Eq("一般情况（本院）", cpe.Fields[0].Label);
+        Eq("神志清，精神可。", cpe.Fields[0].Normal);
+        Eq("神志清,精神差", string.Join(",", cpe.Fields[0].Suggestions));
+        Assert(cpe.Fields[1].Id.StartsWith("pe.custom."), "new PE field gets pe.custom id");
+        Eq("80", cpe.Fields[1].Normal);
+        Eq("cm", cpe.Fields[1].Unit);
+        Eq(_catalog.Templates.First(t => t.Id == "endocrinology").Sections.First(s => s.Id == "pe").Fields.Count,
+           merged.Templates.First(t => t.Id == "endocrinology").Sections.First(s => s.Id == "pe").Fields.Count);
+        var withCustom = CustomModules.Merge(_catalog, new Dictionary<string, List<SectionDef>>
+        {
+            ["general_internal"] = new()
+            {
+                over,
+                new SectionDef { Id = "custom.case", Title = "案例摘要", Fields = new List<FieldDef> { new() { Label = "摘要", Type = "textarea" } } },
+            },
+        });
+        Assert(withCustom.Templates.First(t => t.Id == "general_internal").Sections.Any(s => s.Id == "custom.case"), "custom modules still merge alongside PE override");
+
+        var rec = BaseRecord("general_internal");
+        rec.Values["pe.general"] = "神志清，精神可。";
+        rec.Values[cpe.Fields[1].Id] = "82";
+        var doc = MedicalDocument.Build(rec, mergedCardio, merged);
+        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "体格检查（本院）"), "custom PE section title used in export");
+        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Prefix == "一般情况（本院）：" && p.Text == "神志清，精神可。"), "overridden PE field label exported");
+        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Prefix == "腹围：" && p.Text == "82"), "new custom PE field exported");
+        var restored = CustomModules.Merge(_catalog, new Dictionary<string, List<SectionDef>>()).Templates.First(t => t.Id == "general_internal").Sections.First(s => s.Id == "pe");
+        Eq("体格检查", restored.Title);
+        Eq(pe.Fields.Count, restored.Fields.Count);
     }
 
     private static void LogRedactorTests()

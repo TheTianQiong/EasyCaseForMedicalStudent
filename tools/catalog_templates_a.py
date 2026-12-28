@@ -431,7 +431,7 @@ def gastroenterology():
         reproductive_section(),
         family_section(suggestions=["否认家族性遗传病及传染病史", "家族中有胃癌/结直肠癌病史", "母亲患乙型病毒性肝炎", "家族中有炎症性肠病史"]),
         vitals_section(),
-        pe_section(omit=["pe.abdomen"]),
+        pe_section(omit=["pe.abdomen", "pe.abdomen.organs"]),
         exam,
         aux_section(["血常规：WBC  ×10⁹/L，N  %，Hb  g/L，PLT  ×10⁹/L",
                      "肝肾功能、电解质：ALT  U/L，AST  U/L，TBil  μmol/L，ALB  g/L",

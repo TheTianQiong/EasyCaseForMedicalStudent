@@ -183,7 +183,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ custom modules
 
-    fun customModulesFor(templateId: String): List<SectionDef> = customModules[templateId].orEmpty()
+    private fun rawSections(templateId: String): List<SectionDef> = customModules[templateId].orEmpty()
+
+    fun customModulesFor(templateId: String): List<SectionDef> =
+        rawSections(templateId).filter { it.id.startsWith(CustomModules.PREFIX) }
+
+    /** Local override of the built-in 体格检查 template for one department template (null = use built-in default). */
+    fun peTemplateFor(templateId: String): SectionDef? =
+        rawSections(templateId).firstOrNull { it.id == CustomModules.PE_OVERRIDE_ID }
+            ?.let { CustomModules.normalizeExamOverride(it) }
+
+    fun savePeTemplate(templateId: String, section: SectionDef): Boolean {
+        val norm = CustomModules.normalizeExamOverride(section) ?: return false
+        val raw = rawSections(templateId).filter { it.id != CustomModules.PE_OVERRIDE_ID } + norm
+        customModules = customModules + (templateId to raw)
+        store.saveCustomModules(customModules)
+        rebuildCatalog()
+        AppLog.action("pe_template_save", "template=$templateId fields=${norm.fields.size}")
+        showMessage("已保存体格检查模板（仅本机生效）")
+        return true
+    }
+
+    fun resetPeTemplate(templateId: String) {
+        val raw = rawSections(templateId).filter { it.id != CustomModules.PE_OVERRIDE_ID }
+        customModules = if (raw.isEmpty()) customModules - templateId else customModules + (templateId to raw)
+        store.saveCustomModules(customModules)
+        rebuildCatalog()
+        AppLog.action("pe_template_reset", "template=$templateId")
+        showMessage("已恢复默认体格检查模板")
+    }
 
     fun saveCustomModule(templateId: String, section: SectionDef) {
         val fallback = "m" + System.currentTimeMillis().toString(36)
@@ -192,7 +220,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             id = CustomModules.PREFIX + nextModuleKey(existingIds),
         )
         val norm = CustomModules.normalize(draft, fallback) ?: return
-        val list = customModulesFor(templateId).filter { it.id != norm.id } + norm
+        val overrides = rawSections(templateId).filter { it.id == CustomModules.PE_OVERRIDE_ID }
+        val list = overrides + (customModulesFor(templateId).filter { it.id != norm.id } + norm)
         customModules = customModules + (templateId to list)
         store.saveCustomModules(customModules)
         rebuildCatalog()
@@ -201,7 +230,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteCustomModule(templateId: String, sectionId: String) {
-        val list = customModulesFor(templateId).filter { it.id != sectionId }
+        val overrides = rawSections(templateId).filter { it.id == CustomModules.PE_OVERRIDE_ID }
+        val list = overrides + customModulesFor(templateId).filter { it.id != sectionId }
         customModules = if (list.isEmpty()) customModules - templateId else customModules + (templateId to list)
         store.saveCustomModules(customModules)
         rebuildCatalog()

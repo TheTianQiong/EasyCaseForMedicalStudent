@@ -33,7 +33,47 @@ public sealed class AppStore
     private readonly DispatcherQueueTimer? _saveTimer;
 
     public IReadOnlyList<SectionDef> CustomModulesFor(string templateId) =>
-        _customTemplateModules.TryGetValue(templateId, out var list) ? list : Array.Empty<SectionDef>();
+        _customTemplateModules.TryGetValue(templateId, out var list) && list is not null
+            ? list.Where(s => s is not null && s.Id.StartsWith(CustomModules.Prefix, StringComparison.Ordinal)).ToList()
+            : Array.Empty<SectionDef>();
+
+    /// <summary>Local override of the built-in 体格检查 template for one department template (null = built-in default).</summary>
+    public SectionDef? PeTemplateFor(string templateId)
+    {
+        if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null) return null;
+        var raw = list.FirstOrDefault(s => s is not null && s.Id == CustomModules.PeOverrideId);
+        return raw is null ? null : CustomModules.NormalizeExamOverride(raw);
+    }
+
+    public bool SavePeTemplate(string templateId, SectionDef section)
+    {
+        if (string.IsNullOrWhiteSpace(templateId)) return false;
+        var norm = CustomModules.NormalizeExamOverride(section);
+        if (norm is null) return false;
+        if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null)
+        {
+            list = new List<SectionDef>();
+            _customTemplateModules[templateId] = list;
+        }
+        list.RemoveAll(s => s is not null && s.Id == CustomModules.PeOverrideId);
+        list.Add(norm);
+        SaveCustomModulesFile();
+        RebuildCatalog();
+        AppLog.Action("pe_template_save", $"template={templateId} fields={norm.Fields.Count}");
+        return true;
+    }
+
+    public void ResetPeTemplate(string templateId)
+    {
+        if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null) return;
+        if (list.RemoveAll(s => s is not null && s.Id == CustomModules.PeOverrideId) > 0)
+        {
+            if (list.Count == 0) _customTemplateModules.Remove(templateId);
+            SaveCustomModulesFile();
+            RebuildCatalog();
+            AppLog.Action("pe_template_reset", $"template={templateId}");
+        }
+    }
 
     public AppStore()
     {
@@ -133,7 +173,7 @@ public sealed class AppStore
             list = new List<SectionDef>();
             _customTemplateModules[templateId] = list;
         }
-        list.RemoveAll(s => s.Id == norm.Id);
+        list.RemoveAll(s => s is not null && s.Id == norm.Id);
         list.Add(norm);
         SaveCustomModulesFile();
         RebuildCatalog();
@@ -143,7 +183,7 @@ public sealed class AppStore
     public void DeleteCustomModule(string templateId, string sectionId)
     {
         if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null) return;
-        if (list.RemoveAll(s => s.Id == sectionId) > 0)
+        if (sectionId.StartsWith(CustomModules.Prefix, StringComparison.Ordinal) && list.RemoveAll(s => s is not null && s.Id == sectionId) > 0)
         {
             if (list.Count == 0) _customTemplateModules.Remove(templateId);
             SaveCustomModulesFile();

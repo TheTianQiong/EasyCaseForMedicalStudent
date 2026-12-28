@@ -28,7 +28,7 @@ public static class MedicalDocumentRenderer
     private const float InfoGap = 16f;
     private const float RightX = 300f;
     private const float RightWidth = PageWidth - Right - RightX;
-    private const float VitalsRowH = 32f;
+    private const float VitalsRowH = 23f;
     private const int RenderDpi = 300;
 
     private sealed class TextOp
@@ -63,7 +63,7 @@ public static class MedicalDocumentRenderer
     {
         public readonly MedicalDocument Doc;
         public readonly List<PageLayout> Pages = new();
-        public readonly Font TitleFont, SubtitleFont, InfoFont, SectionFont, BodyFont, BoldFont, SmallFont, CellLabelFont, CellValueFont;
+        public readonly Font TitleFont, SubtitleFont, InfoFont, SectionFont, BodyFont, BoldFont, SmallFont, CellLabelFont, CellValueFont, CellInlineLabelFont, CellInlineValueFont;
         public readonly SolidBrush TextBrush, MutedBrush;
         public readonly Color RuleColor, LightRuleColor;
 
@@ -88,6 +88,8 @@ public static class MedicalDocumentRenderer
             SmallFont = new Font(family, 9f, FontStyle.Regular, GraphicsUnit.Point);
             CellLabelFont = new Font(family, 9.2f, FontStyle.Regular, GraphicsUnit.Point);
             CellValueFont = new Font(family, 10.8f, FontStyle.Bold, GraphicsUnit.Point);
+            CellInlineLabelFont = new Font(family, 9.2f, FontStyle.Bold, GraphicsUnit.Point);
+            CellInlineValueFont = new Font(family, 9.2f, FontStyle.Regular, GraphicsUnit.Point);
             TextBrush = new SolidBrush(Color.FromArgb(17, 17, 17));
             MutedBrush = new SolidBrush(Color.FromArgb(70, 70, 70));
 
@@ -308,11 +310,12 @@ public static class MedicalDocumentRenderer
                 for (var i = 0; i < MedicalDocumentBuilder.VitalsColumns; i++)
                 {
                     var cell = i < row.Count ? row[i] : ("", "");
-                    // 无框样式：不绘制内外表格线，仅按 4 栏对齐显示标签与数值
+                    // 无框 4 栏：每格按「加粗标签：数值」行内排版（如 体温（T）：36.5℃）
                     if (cell.Item1.Length > 0)
                     {
-                        AddText(x + 2f, top + 2.5f, cell.Item1, CellLabelFont, MutedBrush);
-                        AddText(x + 2f, top + 14.5f, cell.Item2, CellValueFont, TextBrush);
+                        var label = cell.Item1 + "：";
+                        AddText(x + 2f, top + 3.5f, label, CellInlineLabelFont, TextBrush);
+                        AddText(x + 2f + Measure(label, CellInlineLabelFont), top + 3.5f, cell.Item2, CellInlineValueFont, TextBrush);
                     }
                     x += colW;
                 }
