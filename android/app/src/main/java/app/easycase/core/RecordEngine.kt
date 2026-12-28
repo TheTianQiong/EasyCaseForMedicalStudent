@@ -122,6 +122,52 @@ object RecordEngine {
         return cur + sep + suggestion
     }
 
+    // ------------------------------------------------- {{num}} numeric tokens
+
+    const val NUM_TOKEN = "{{num}}"
+
+    private val NUM_UNIT_REGEX = Regex("^\\s*(小时|分钟|mmol/L|mmHg|ml|kg|cm|天|日|周|月|年|岁|次|分|时|层|支|两|片|℃|%)")
+
+    fun hasNumToken(text: String?): Boolean = text?.contains(NUM_TOKEN) == true
+
+    fun countNumTokens(text: String?): Int {
+        if (text == null) return 0
+        var count = 0
+        var from = 0
+        while (true) {
+            val idx = text.indexOf(NUM_TOKEN, from)
+            if (idx < 0) return count
+            count++
+            from = idx + NUM_TOKEN.length
+        }
+    }
+
+    /** Text shown in placeholders / suggestion chips where {{num}} will prompt for a number. */
+    fun displayTemplate(text: String?): String = (text ?: "").replace(NUM_TOKEN, "（数字）")
+
+    /** Unit-like text right after the token (e.g. "天" in "{{num}}天前") for the numeric keyboard dialog label. */
+    fun numTokenUnitHint(text: String?, tokenIndex: Int): String {
+        val s = text ?: return ""
+        var from = 0
+        repeat(tokenIndex + 1) {
+            val idx = s.indexOf(NUM_TOKEN, from)
+            if (idx < 0) return ""
+            from = idx + NUM_TOKEN.length
+        }
+        return NUM_UNIT_REGEX.find(s.substring(from))?.groupValues?.get(1).orEmpty()
+    }
+
+    /** Replaces each {{num}} occurrence in order with the supplied numeric strings. */
+    fun fillNumTokens(text: String?, nums: List<String>): String {
+        var out = text ?: ""
+        for (n in nums) {
+            val idx = out.indexOf(NUM_TOKEN)
+            if (idx < 0) break
+            out = out.substring(0, idx) + n.trim() + out.substring(idx + NUM_TOKEN.length)
+        }
+        return out
+    }
+
     /** Multi-select fields are stored as labels joined by "；". */
     fun parseMulti(value: String): List<String> = value.split('；').map { it.trim() }.filter { it.isNotEmpty() }
 

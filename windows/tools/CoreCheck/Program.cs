@@ -40,6 +40,7 @@ internal static class Program
         Run("syncMergeAndSettingsResolution", SyncLogicTests);
         Run("qrSyncEncodeDecodeAndScannable", QrSyncTests);
         Run("onlineToolsPresetsAndDictation", OnlineToolsTests);
+        Run("customModulesMergeAndExport", CustomModulesTests);
 
         Console.WriteLine();
         Console.WriteLine($"RESULT: {_passed} passed, {_failed} failed");
@@ -285,7 +286,7 @@ internal static class Program
         Assert(text.Contains("入 院 记 录"));
         Assert(text.Contains("主诉：胸痛2小时"));
         Assert(text.Contains("BP 120/80mmHg"));
-        Assert(text.Contains("BMI 22.5 kg/m²"));
+        Assert(text.Contains("BMI 22.5kg/m²"));
         Assert(text.Contains("（未填写）"));
         Assert(!text.Contains("月经史"));
         Assert(text.Contains("婚育史"));
@@ -434,12 +435,25 @@ internal static class Program
 
         var doc = MedicalDocument.Build(record, cardio, _catalog);
         Eq("张三", doc.PatientName);
-        Assert(doc.Blocks.OfType<DocTitle>().Count() == 1, "one title block");
+        var title = doc.Blocks.OfType<DocTitle>().Single();
+        Eq("入 院 记 录", title.Title);
+        Eq("", title.Subtitle);
+        Assert(doc.Blocks.OfType<DocInfo>().Any(i => i.Text.Contains("姓　　名：张三") && i.Text.Contains("民　　族：")), "standard patient header");
+        Assert(doc.Blocks.OfType<DocInfo>().Any(i => i.Text.Contains("入院日期：") && i.Text.Contains("记录日期：")), "admission and record date");
         Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "主诉"), "chief section block");
-        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "心脏专科检查"), "specialty exam block");
+        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "体格检查"), "physical exam section block");
+        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "专科情况"), "specialty exam block merged under 专科情况");
+        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "初步诊断"), "primary diagnosis heading");
+        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "诊断依据"), "diagnosis basis heading");
+        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "诊疗计划"), "plan heading");
+        Assert(!doc.Blocks.OfType<DocSection>().Any(s => s.Title == "生命体征" || s.Title == "心脏专科检查"), "no legacy headings");
         Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Text.Contains("BP 128/78mmHg") && p.Text.Contains("SpO₂ 98%")), "vitals core paragraph");
-        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Text.Contains("BMI 22.0 kg/m²") && p.Text.Contains("身高 165 cm")), "vitals measurement paragraph");
-        Assert(doc.Blocks.OfType<DocSign>().Count() == 2, "signature blocks");
+        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Text.Contains("BMI 22.0kg/m²") && p.Text.Contains("身高 165cm")), "vitals measurement paragraph");
+        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Prefix == "心脏听诊：" && p.Text.Length > 0), "specialty exam labeled paragraph");
+        var signs = doc.Blocks.OfType<DocSign>().ToList();
+        Eq(2, signs.Count, "signature blocks");
+        Assert(signs[0].Text.StartsWith("医师签名："), "physician signature label");
+        Assert(signs[1].Text.StartsWith("日期：") && signs[1].Text.Contains("年"), "date line formatted");
 
         var pdf = MedicalDocumentRenderer.RenderPdf(doc);
         Assert(pdf.Length > 40_000, $"pdf too small ({pdf.Length})");
@@ -451,10 +465,15 @@ internal static class Program
         var pages = MedicalDocumentRenderer.CountPages(doc);
         Assert(pages >= 1, "at least one page");
         Assert(pdfText.Contains($"/Count {pages}"), "pdf page count matches layout");
+        Assert(pdfText.Contains("/Width 2480") && pdfText.Contains("/Height 3508"), "pdf pages embed 300-dpi A4 images");
 
         var png = MedicalDocumentRenderer.RenderPng(doc);
-        Assert(png.Length > 40_000, $"png too small ({png.Length})");
+        Assert(png.Length > 100_000, $"png too small ({png.Length})");
         Assert(png[0] == 0x89 && png[1] == 0x50 && png[2] == 0x4E && png[3] == 0x47, "png signature");
+        var pngW = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+        var pngH = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+        Eq(2480, pngW, "png 300 dpi width");
+        Eq(pages * 3508 + (pages - 1) * 36, pngH, "png 300 dpi stacked height");
 
         // A very long record must paginate into multiple pages and still produce a valid PDF.
         var longRecord = CompleteRecord(cardio);
@@ -500,6 +519,16 @@ internal static class Program
         var evidence = RecordEngine.EvidenceText(rec);
         Assert(evidence.Contains("否认药物过敏"), "normal fields included");
         Assert(!evidence.Contains("压榨样") && !evidence.Contains("_consult"), "internal consult log must not feed red flags");
+
+        const string tpl = "患者于{{num}}天前无诱因出现，持续{{num}}小时后加重";
+        Assert(RecordEngine.HasNumToken(tpl), "has num token");
+        Assert(!RecordEngine.HasNumToken("无占位"), "no num token");
+        Eq(2, RecordEngine.CountNumTokens(tpl), "count tokens");
+        Eq("患者于（数字）天前无诱因出现，持续（数字）小时后加重", RecordEngine.DisplayTemplate(tpl), "display placeholder");
+        Eq("天", RecordEngine.NumTokenUnitHint(tpl, 0), "unit hint first");
+        Eq("小时", RecordEngine.NumTokenUnitHint(tpl, 1), "unit hint second");
+        Eq("", RecordEngine.NumTokenUnitHint("无占位", 0), "unit hint missing");
+        Eq("患者于3天前无诱因出现，持续6小时后加重", RecordEngine.FillNumTokens(tpl, new[] { "3", "6" }), "fill tokens");
     }
 
     private static void ConsultPromptAndParser()
@@ -521,13 +550,16 @@ internal static class Program
         Assert(!string.Join(" | ", messages.Select(m => m.Content)).Contains("测试患者"), "patient name must not be sent");
         Assert(messages[0].Content.Contains("finished"), "system prompt explains protocol");
 
-        var step = AiParser.ParseConsult("{\"stage\":\"伴随症状\",\"question\":\"胸痛时是否伴有大汗、恶心或放射痛？\",\"options\":[{\"label\":\"伴大汗\",\"hint\":\"请描述出汗程度\",\"placeholder\":\"大汗淋漓\",\"inputType\":\"text\",\"unit\":\"\"},{\"label\":\"持续时间\",\"hint\":\"填写持续了多少分钟\",\"placeholder\":\"30\",\"inputType\":\"number\",\"unit\":\"分钟\"}],\"finished\":false,\"summary\":\"\",\"draft\":\"\"}");
+        var step = AiParser.ParseConsult("{\"stage\":\"伴随症状\",\"question\":\"胸痛时是否伴有大汗、恶心或放射痛？\",\"options\":[{\"label\":\"伴大汗\",\"hint\":\"请描述出汗程度\",\"placeholder\":\"大汗淋漓\",\"inputType\":\"text\",\"unit\":\"\"},{\"label\":\"持续时间\",\"hint\":\"填写持续了多少分钟\",\"placeholder\":\"30\",\"inputType\":\"number\",\"unit\":\"分钟\"},{\"label\":\"无明显诱因\",\"hint\":\"无明确诱因\",\"placeholder\":\"\",\"inputType\":\"choice\",\"unit\":\"\"},{\"label\":\"否认\",\"hint\":\"\",\"placeholder\":\"\",\"inputType\":\"text\",\"unit\":\"\"}],\"finished\":false,\"summary\":\"\",\"draft\":\"\"}");
         Assert(!step.Finished, "not finished");
         Eq("伴随症状", step.Stage);
-        Eq(2, step.Options.Count);
+        Eq(4, step.Options.Count);
         Eq("number", step.Options[1].InputType);
         Eq("分钟", step.Options[1].Unit);
         Eq("text", step.Options[0].InputType);
+        Eq("choice", step.Options[2].InputType, "explicit choice option");
+        Eq("choice", step.Options[3].InputType, "bare text option without hint/placeholder becomes choice");
+        Assert(messages[0].Content.Contains("choice") && messages[0].Content.Contains("直接提交"), "system prompt explains choice options");
 
         var done = AiParser.ParseConsult("```json\n{\"stage\":\"小结\",\"question\":\"问诊已较全面。\",\"options\":[],\"finished\":true,\"summary\":\"已覆盖起病、性质、伴随症状，仍需核实既往史。\",\"draft\":\"患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。\"}\n```");
         Assert(done.Finished && done.Options.Count == 0, "finished step");
@@ -541,6 +573,71 @@ internal static class Program
         Eq(2, round.Count);
         Eq("30分钟", round[1].Answer);
         Eq(0, ConsultLog.Parse("bad json").Count);
+    }
+
+    private static void CustomModulesTests()
+    {
+        var cardio = T("cardiology");
+        // Normalize: title/fields trimmed, ids prefixed, select without options downgraded to text.
+        var draft = new SectionDef
+        {
+            Id = "custom.MyCase",
+            Title = "  案例摘要  ",
+            Subtitle = " 教学摘要 ",
+            Fields = new List<FieldDef>
+            {
+                new() { Id = "", Label = " 案例摘要 ", Type = "textarea", Required = true, Hint = "概括病例" },
+                new() { Id = "", Label = "难度", Type = "select", Options = new List<string>() },
+                new() { Id = "", Label = "  " , Type = "text" },
+            },
+        };
+        var norm = CustomModules.Normalize(draft, "fallback");
+        Assert(norm is not null, "normalized module");
+        Eq("custom.mycase", norm!.Id);
+        Eq("案例摘要", norm.Title);
+        Eq("教学摘要", norm.Subtitle);
+        Eq(2, norm.Fields.Count, "blank-label field dropped");
+        Eq("custom.mycase.f1", norm.Fields[0].Id);
+        Eq("custom.mycase.f2", norm.Fields[1].Id);
+        Eq("text", norm.Fields[1].Type, "select without options becomes text");
+
+        Assert(CustomModules.Normalize(new SectionDef { Title = "   ", Fields = draft.Fields }, "x") is null, "empty title rejected");
+        Assert(CustomModules.Normalize(new SectionDef { Title = "空", Fields = new List<FieldDef>() }, "x") is null, "empty fields rejected");
+
+        var map = new Dictionary<string, List<SectionDef>>
+        {
+            ["cardiology"] = new() { draft, draft }, // duplicate id should be deduped
+            ["unknown_template"] = new() { draft },
+        };
+        var merged = CustomModules.Merge(_catalog, map);
+        var mergedCardio = merged.Templates.First(t => t.Id == "cardiology");
+        Eq(cardio.Sections.Count + 1, mergedCardio.Sections.Count, "one custom module appended");
+        var custom = mergedCardio.Sections.Last();
+        Assert(custom.Id.StartsWith(CustomModules.Prefix), "custom id prefix");
+        Assert(merged.Templates.Count == _catalog.Templates.Count, "no extra templates created");
+        Assert(merged.Templates.First(t => t.Id == "general_internal").Sections.Count == T("general_internal").Sections.Count, "other templates untouched");
+
+        // Custom module renders after 诊疗计划 and before signatures; blank custom module is omitted.
+        var rec = CompleteRecord(mergedCardio);
+        rec.Values["custom.mycase.f1"] = "患者老年男性，因胸痛2小时入院，心电图提示 STEMI。";
+        rec.Values["custom.mycase.f2"] = "中等";
+        var doc = MedicalDocument.Build(rec, mergedCardio, merged);
+        var titles = doc.Blocks.OfType<DocSection>().Select(s => s.Title).ToList();
+        Assert(titles.Contains("案例摘要"), "custom module section exported");
+        var planIdx = titles.IndexOf("诊疗计划");
+        var customIdx = titles.IndexOf("案例摘要");
+        var signIdx = doc.Blocks.FindIndex(b => b is DocSign);
+        Assert(planIdx >= 0 && customIdx > planIdx && signIdx > customIdx, "custom module placed after plan before signature");
+        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Prefix == "案例摘要：" && p.Text.Contains("STEMI")), "custom field prefixed paragraph");
+        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Prefix == "难度：" && p.Text == "中等"), "custom second field exported");
+
+        var blank = CompleteRecord(mergedCardio);
+        blank.Values.Remove("custom.mycase.f1");
+        blank.Values.Remove("custom.mycase.f2");
+        blank.Values["custom.mycase.f1"] = "";
+        blank.Values["custom.mycase.f2"] = "";
+        var blankDoc = MedicalDocument.Build(blank, mergedCardio, merged);
+        Assert(blankDoc.Blocks.OfType<DocSection>().Any(s => s.Title == "案例摘要"), "required blank custom field still shown");
     }
 
     private static void SyncLogicTests()

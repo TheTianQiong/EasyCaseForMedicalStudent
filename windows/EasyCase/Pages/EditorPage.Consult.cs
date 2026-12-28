@@ -167,7 +167,7 @@ public sealed partial class EditorPage
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titles = new StackPanel { Spacing = 1 };
         titles.Children.Add(new TextBlock { Text = "AI 智能问诊", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnPrimaryContainerBrush") });
-        titles.Children.Add(Ui.Caption(log.Count == 0 ? "从主诉出发逐步给出问诊方向；点击选项并填写内容，直到问诊较为全面" : $"已记录 {log.Count} 个问诊方向"));
+        titles.Children.Add(Ui.Caption(log.Count == 0 ? "从主诉出发逐步给出问诊方向；点击「直接下一步」选项或填写内容后提交" : $"已记录 {log.Count} 个问诊方向"));
         header.Children.Add(titles);
         var restartBtn = Ui.GhostButton("重新开始", async (_, _) => await ConsultRestartAsync());
         restartBtn.IsEnabled = !_consultBusy && !string.IsNullOrWhiteSpace(Store.ApiKey) && chief.Length > 0;
@@ -265,10 +265,15 @@ public sealed partial class EditorPage
                     foreach (var option in step.Options)
                     {
                         var captured = option;
+                        var isChoice = option.InputType == "choice";
                         var isSel = _consultSelectedLabel == option.Label;
                         var content = new StackPanel { Spacing = 2 };
                         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
                         row.Children.Add(new TextBlock { Text = option.Label, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = isSel ? Ui.Brush("M3OnPrimaryContainerBrush") : Ui.Brush("M3OnSurfaceBrush") });
+                        if (isChoice)
+                        {
+                            row.Children.Add(Ui.Chip("直接下一步 →", Ui.Brush("M3PrimaryContainerBrush"), Ui.Brush("M3OnPrimaryContainerBrush")));
+                        }
                         if (option.InputType is "number" or "decimal")
                         {
                             row.Children.Add(Ui.Chip("数字" + (option.Unit.Length > 0 ? " · " + option.Unit : ""), Ui.Brush("M3SecondaryContainerBrush"), Ui.Brush("M3OnSecondaryContainerBrush")));
@@ -287,15 +292,23 @@ public sealed partial class EditorPage
                             CornerRadius = new CornerRadius(12),
                             Padding = new Thickness(12, 9, 12, 9),
                         };
-                        optBtn.Click += (_, _) =>
+                        optBtn.Click += async (_, _) =>
                         {
+                            if (captured.InputType == "choice")
+                            {
+                                _consultSelectedLabel = captured.Label;
+                                _consultAnswer = "";
+                                _consultAnswerBox = null;
+                                await ConsultSubmitAsync(step.Question, captured.Label);
+                                return;
+                            }
                             _consultSelectedLabel = captured.Label;
                             _consultAnswer = "";
                             _consultAnswerBox = null;
                             RebuildFormPreservingScroll();
                         };
                         stack.Children.Add(optBtn);
-                        if (isSel) selected = option;
+                        if (isSel && !isChoice) selected = option;
                     }
 
                     if (selected is not null)
@@ -304,7 +317,7 @@ public sealed partial class EditorPage
                     }
                     else
                     {
-                        stack.Children.Add(Ui.Caption("点击一个方向查看填写提示，然后填写患者的实际回答。"));
+                        stack.Children.Add(Ui.Caption("带「直接下一步」标记的选项点击后直接作为回答提交；其余选项点击后填写内容再提交。"));
                     }
                 }
             }

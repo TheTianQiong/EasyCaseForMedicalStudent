@@ -17,6 +17,7 @@
     <Compile Include="../../EasyCase/Core/Models.cs" Link="Core/Models.cs" />
     <Compile Include="../../EasyCase/Core/JsonSupport.cs" Link="Core/JsonSupport.cs" />
     <Compile Include="../../EasyCase/Core/RecordEngine.cs" Link="Core/RecordEngine.cs" />
+    <Compile Include="../../EasyCase/Core/CustomModules.cs" Link="Core/CustomModules.cs" />
     <Compile Include="../../EasyCase/Core/AiPrompts.cs" Link="Core/AiPrompts.cs" />
     <Compile Include="../../EasyCase/Core/AiClient.cs" Link="Core/AiClient.cs" />
     <Compile Include="../../EasyCase/Core/AiTools.cs" Link="Core/AiTools.cs" />

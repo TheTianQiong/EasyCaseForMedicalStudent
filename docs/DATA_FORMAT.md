@@ -19,7 +19,7 @@
 | --- | --- |
 | `id/name/shortName/department/accent/icon` | 标识与展示；`defaultGender` 仅妇产模板为 `female` |
 | `description/suitableFor/aiFocus` | 说明、适用场景、注入 AI 的科室质控要点 |
-| `chiefSuggestions/hpiSuggestions` | 主诉与现病史快捷短语示例 |
+| `chiefSuggestions/hpiSuggestions` | 主诉与现病史快捷短语示例；`hpiSuggestions` 中的数字占位使用 `{{num}}`（如 `患者于{{num}}天前无明显诱因出现`），两端显示为 `（数字）`，点击后依次弹出数字键盘收集数字并填入 |
 | `checklist[]` | `{id, group, text, priority(high/normal), appliesTo?}` 问诊清单 |
 | `redFlags[]` | `{id, keywords[], requires[]?, message}` 红旗规则：任一 keyword 被肯定提及且所有 requires 被肯定提及即命中 |
 | `differentials[]` | 离线审核中展示的鉴别诊断思路；AI 模式会生成病例特异的鉴别 |
@@ -48,7 +48,7 @@
   "templateName": "心血管内科",
   "patient": {
     "name": "张三", "gender": "female", "age": "58", "ageUnit": "year",
-    "occupation": "退休", "maritalStatus": "已婚", "birthPlace": "江苏南京", "address": "…",
+    "occupation": "退休", "ethnicity": "汉族", "maritalStatus": "已婚", "birthPlace": "江苏南京", "address": "…",
     "admissionDate": "2026-12-27", "recordDate": "2026-12-27",
     "source": "患者本人", "reliability": "可靠",
     "institution": "…", "ward": "…", "bedNo": "…", "recorder": "…"
@@ -64,7 +64,7 @@
 - `patient.gender`: `male|female|other|""`；`ageUnit`: `year|month|day`。
 - 时间戳为 UTC ISO-8601 毫秒字符串，按字符串排序即时间排序。
 - `values` 中 `_guide.*` 仅本机保留，不计入进度/导出/AI 上下文；`computed` 字段不入库。
-- 患者基本信息中姓名/性别/年龄计入必填完成度与本地检查；其余身份字段仅用于本地导出。
+- 患者基本信息中姓名/性别/年龄计入必填完成度与本地检查；民族（`ethnicity`）、出生地、现住址、机构/病区/床号与记录者等身份字段仅用于本地导出，不发送给 AI。
 
 ## 3. 导入/导出文件
 
@@ -78,23 +78,33 @@
 
 ## 4. 标准病历版式（PDF / PNG）
 
-`MedicalDocumentBuilder.build(record, template, catalog)` 输出块列表，两端各自排版：
+`MedicalDocumentBuilder.build(record, template, catalog)` 输出块列表，两端各自排版，**按国内《病历书写基本规范》入院记录版式**输出：
 
-- `DocTitle`：「入 院 记 录」+ 模板名，居中，主题色（模板 accent，默认 `#0F766E`）+ 双细线；
-- `DocInfo`：姓名/性别/年龄/婚姻；职业/出生地；现住址；入院日期/记录日期/病史陈述者（可靠程度）；科室病区床号/记录者；信息块后细分隔线；
-- 按模板顺序输出章节：
-  - `vitals` → 「生命体征」+ T/P/R/BP/SpO₂ 一行 + 身高/体重/BMI/头围等一行；
-  - 单字段章节（主诉、现病史、家族史、辅助检查）→ 章节标题 + 段落（首行缩进 2 字符）；
-  - 多字段章节（专科问诊、既往史、个人史、体格检查、专科查体等）→ 每个显示字段一行「字段名：值」，必填为空显示「（未填写）」，选填为空省略；整节为空则省略；
-  - 男性不输出月经史，婚育史章节标题自动变为「婚育史」；
-- 空 18 pt 后输出「记录者签名：…」「日期：…」右对齐（两端均保证签名与日期不分页拆开）；
-- 页眉/页脚：
-  - 第 1 页顶部为完整标题；第 2 页起顶部运行页眉：「入 院 记 录 · 模板名」+「姓名：…」+ 细线；
-  - 每页底部细线 + 「易病历 EasyCase 导出 · 仅供教学与病历书写训练」+「第 X 页 / 共 Y 页」。
-- 版式参数：A4（595.28×841.89 pt），左右边距 54 pt，正文 10.5 pt、行高 16.9 pt，章节标题 12.5 pt 加粗主题色下划线，患者信息 10.2 pt；同时限制分页时正文区域底部 786 pt。
+- `DocTitle`：「入 院 记 录」居中（宋体加粗、黑色），不再显示模板名，标题下方为黑色双横线（1.1 pt + 0.4 pt）。
+- `DocInfo` 患者信息栏（每行可自动换行，信息块后不加分隔线）：
+  1. `姓　　名` / `性　　别` / `年　　龄` / `民　　族`
+  2. `婚　　姻` / `出 生 地` / `职　　业`
+  3. `入院日期` / `记录日期`（`YYYY-MM-DD` 自动转为 `YYYY年MM月D日`；未填显示 `____年__月__日`）
+  4. `病史陈述者`（含可靠程度）
+  5. `现 住 址`
+  6. 可选：`科室/病区/床号` 与 `记录者`（任一非空时输出）
+- 标准章节映射（黑色加粗小标题，正文宋体黑色）：
+  - `chief` → 「主诉」；
+  - `hpi` → 「现病史」，各科室 `*_focus` 专科问诊非空字段以「字段名：值」段落并入现病史；
+  - `past` → 「既往史」；`personal` → 「个人史」；`repro` → 「婚育史」（女性另起「月经史」；男性不输出月经史）；`family`/`peds_family` → 「家族史」；`peds_birth`/`peds_feed`/`peds_growth` → 「出生史 / 喂养史 / 生长发育及预防接种史」；其他非特殊章节沿用其标题；
+  - `vitals` + `pe` 合并为单个「体格检查」章节：先输出 T/P/R/BP/SpO₂ 一行、身高/体重/BMI 等一行，再输出「一般情况：…」等系统查体字段；
+  - 所有 `*_exam` 专科查体章节合并为单个「专科情况」章节，逐字段「字段名：值」；
+  - `aux` → 「辅助检查」；
+  - `diagnosis` → 「初步诊断」「诊断依据」「鉴别诊断」三节（各自段落；必填为空显示「（未填写）」，选填为空省略）；
+  - `plan` → 「诊疗计划」，逐字段「字段名：值」；
+  - `custom.*` 自定义模块按模板中的顺序追加在「诊疗计划」之后、签名之前，章节标题使用模块名称；单个字段直接输出内容，多字段输出「字段名：值」；模块留空且无必填字段时不输出；必填为空的模块仍输出「（未填写）」。
+- 段落排版：正文首行缩进 2 字符、折行顶格；多行内容（如多条诊断）每一行都按段落首行缩进；行首避头点（`，。、；：？！）】》」』”’` 不出现在新行行首）；空行保留；每个字段内容为空且必填时显示「（未填写）」，选填为空省略。
+- 签名栏：空 18 pt 后输出「医师签名：{记录者或下划线}」「日期：{记录日期或 ____年__月__日}」右对齐，两端保证两行不拆页、且章节标题不与正文分离（避免标题孤行）。
+- 续页与页脚：第 1 页顶部为完整标题；第 2 页起顶部运行页眉「入 院 记 录」（左）+「姓名：…」（右）+ 细线；页脚仅居中「第 X 页 / 共 Y 页」，不再输出品牌/免责文字或页脚横线。
+- 版式参数：A4（595.28×841.89 pt），左右边距 56 pt；Windows 宋体（SimSun/宋体，回退 Noto Serif CJK / 微软雅黑）正文 12 pt、行高 18.6 pt、章节标题 12 pt 加粗、标题 20 pt；Android `serif`（Noto Serif CJK）正文 10.8 pt、行高 18.4 pt、章节标题 11.6 pt 加粗、标题 20 pt；正文区域底部 786 pt。
 - 输出：
-  - Android PDF：`PdfDocument` 矢量文本；PNG：2× 位图（1191×1684 px/页）纵向拼接。
-  - Windows PDF：每页 144 dpi 位图转 JPEG 92% 后封装为 PDF 1.4（MediaBox 595.28×841.89 pt，`/Filter /DCTDecode`）；PNG 同样为 144 dpi 纵向长图。
+  - Android PDF：`PdfDocument` 矢量文本；PNG：**300 DPI**（2480×3508 px/页，页间距 36 px 浅灰）纵向长图；内存不足时自动回退 200 DPI。
+  - Windows PDF：每页 **300 DPI** 位图转 JPEG 95% 后封装为 PDF 1.4（MediaBox 595.28×841.89 pt，`/Filter /DCTDecode`，每页嵌入 `/Width 2480 /Height 3508` 图像）；PNG 同样为 300 DPI 纵向长图（逐页渲染以降低峰值内存）。
 
 ## 5. 用户使用条款（`shared/legal/terms.json`）
 
@@ -198,5 +208,16 @@
 | `settings.json` | AI 非密钥设置、`theme`、`themeColor`、`updateChannel`、`autoCheckUpdate`、`syncSettingsUpdatedAt`、`termsAcceptedVersion`、`lastSyncAt`、`ocrPresetId/ocrBaseUrl/ocrModel`、`voicePresetId/voiceBaseUrl/voiceModel` |
 | `secrets.dat` / `ocr-secret.dat` / `voice-secret.dat` | DPAPI 加密的 AI / OCR / 语音 API Key |
 | `sync.json` / `sync-secrets.dat` | 同步配置（`provider`、WebDAV/S3 地址与开关、`syncApiKeys`）/ DPAPI 加密的 WebDAV 密码与 S3 AK/SK |
+| `custom-modules.json` | 每模板自定义模块：`{"<templateId>": [SectionDef, …]}`，与内置 catalog 合并后作为有效模板使用 |
 
-Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）。
+Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）；自定义模块保存在 `catalog.customModules`（JSON：`{"<templateId>": [SectionDef, …]}`，与 Windows `custom-modules.json` 结构一致）。
+
+## 10. 自定义模块（模板扩展）
+
+两端在模板页提供「自定义模块」管理：按模板添加、编辑、删除扩展模块，保存后立即合并到有效 catalog（不修改内置 `catalog.json` 文件），新建或打开该模板的病历即可填写，并进入进度统计、本地检查、AI 上下文与标准病历导出。
+
+- 存储位置：Android `SharedPreferences("easycase_settings")` 的 `catalog.customModules`；Windows `%LOCALAPPDATA%\EasyCase\custom-modules.json`。均为设备本机数据，不随 `settings.json` 或扫码同步码同步。
+- 模块 ID 统一为 `custom.<moduleKey>`（`moduleKey` 由时间戳生成，小写字母/数字/`_`/`-`，最长 24 字符）；字段 ID 为 `custom.<moduleKey>.f1`、`f2`……，保证与内置字段及跨病历数据不冲突。
+- `SectionDef` 结构同内置章节（`id/title/subtitle/normalPreset=false/fields[]`）；字段类型支持 `text` `textarea` `number` `decimal` `select` `multi`，`select/multi` 必须提供至少一个选项，否则规范化为 `text`；空名称字段与空模块在保存时会被忽略。
+- 内置快捷预设：案例摘要、学习收获、带教点评、空白模块；任一模块可自行增减字段、设置必填、填写提示、示例内容、单位与选项。
+- 导出与 AI：字段值以普通 `values["custom.…"]` 保存，参与 `progress`、`localReview`、`evidenceText` 与 AI 上下文；导出的标准病历中，非空的自定义模块按保存顺序位于「诊疗计划」之后、医师签名之前。删除模块后，既往病历中遗留的 `custom.*` 键保留在 JSON 中，但不再显示或导出。

@@ -15,13 +15,16 @@ public static class MedicalDocumentRenderer
 {
     public const float PageWidth = 595.28f;   // A4 in PostScript points
     public const float PageHeight = 841.89f;
-    private const float Left = 54f;
-    private const float Right = 54f;
+    private const float Left = 56f;
+    private const float Right = 56f;
     private const float ContentWidth = PageWidth - Left - Right;
     private const float TopFirst = 54f;
-    private const float TopNext = 56f;
+    private const float TopNext = 58f;
     private const float Bottom = 786f;
-    private const int RenderDpi = 144;
+    private const float BodySize = 12f;
+    private const float FirstIndent = BodySize * 2f;
+    private const float LineH = 18.6f;
+    private const int RenderDpi = 300;
 
     private sealed class TextOp
     {
@@ -49,9 +52,8 @@ public static class MedicalDocumentRenderer
         public readonly MedicalDocument Doc;
         public readonly List<PageLayout> Pages = new();
         public readonly Font TitleFont, SubtitleFont, InfoFont, SectionFont, BodyFont, BoldFont, SmallFont;
-        public readonly Color Accent;
-        public readonly SolidBrush TextBrush, MutedBrush, AccentBrush, AccentSoftBrush;
-        public readonly Color AccentColor, RuleColor, AccentSoftColor;
+        public readonly SolidBrush TextBrush, MutedBrush;
+        public readonly Color RuleColor;
 
         private readonly Bitmap _measureBitmap;
         private readonly Graphics _measure;
@@ -61,22 +63,18 @@ public static class MedicalDocumentRenderer
         public DocumentLayout(MedicalDocument doc)
         {
             Doc = doc;
-            Accent = Ui_SafeColor(doc.AccentHex, 15, 118, 110);
-            AccentColor = Accent;
-            RuleColor = Color.FromArgb(209, 213, 219);
-            AccentSoftColor = Color.FromArgb(110, Accent.R, Accent.G, Accent.B);
-            var family = PickFamily("Microsoft YaHei UI", "Microsoft YaHei", "DengXian", "SimSun", "Segoe UI");
-            TitleFont = new Font(family, 21f, FontStyle.Bold, GraphicsUnit.Point);
+            RuleColor = Color.FromArgb(30, 30, 30);
+            // 标准病历采用宋体正文；缺省时回退到系统中文衬线/黑体
+            var family = PickFamily("SimSun", "NSimSun", "宋体", "Songti SC", "Noto Serif CJK SC", "STSong", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI");
+            TitleFont = new Font(family, 20f, FontStyle.Bold, GraphicsUnit.Point);
             SubtitleFont = new Font(family, 10.5f, FontStyle.Regular, GraphicsUnit.Point);
-            InfoFont = new Font(family, 10.2f, FontStyle.Regular, GraphicsUnit.Point);
-            SectionFont = new Font(family, 12.5f, FontStyle.Bold, GraphicsUnit.Point);
-            BodyFont = new Font(family, 10.5f, FontStyle.Regular, GraphicsUnit.Point);
-            BoldFont = new Font(family, 10.5f, FontStyle.Bold, GraphicsUnit.Point);
-            SmallFont = new Font(family, 8f, FontStyle.Regular, GraphicsUnit.Point);
-            TextBrush = new SolidBrush(Color.FromArgb(17, 24, 39));
-            MutedBrush = new SolidBrush(Color.FromArgb(107, 114, 128));
-            AccentBrush = new SolidBrush(Accent);
-            AccentSoftBrush = new SolidBrush(AccentSoftColor);
+            InfoFont = new Font(family, 10.8f, FontStyle.Regular, GraphicsUnit.Point);
+            SectionFont = new Font(family, 12f, FontStyle.Bold, GraphicsUnit.Point);
+            BodyFont = new Font(family, BodySize, FontStyle.Regular, GraphicsUnit.Point);
+            BoldFont = new Font(family, BodySize, FontStyle.Bold, GraphicsUnit.Point);
+            SmallFont = new Font(family, 9f, FontStyle.Regular, GraphicsUnit.Point);
+            TextBrush = new SolidBrush(Color.FromArgb(17, 17, 17));
+            MutedBrush = new SolidBrush(Color.FromArgb(70, 70, 70));
 
             _measureBitmap = new Bitmap(8, 8);
             _measureBitmap.SetResolution(96, 96);
@@ -84,18 +82,6 @@ public static class MedicalDocumentRenderer
             _measure.PageUnit = GraphicsUnit.Point;
             _measure.TextRenderingHint = TextRenderingHint.AntiAlias;
             Build();
-        }
-
-        private static Color Ui_SafeColor(string? hex, byte r, byte g, byte b)
-        {
-            try
-            {
-                var v = (hex ?? "").TrimStart('#');
-                if (v.Length == 6)
-                    return Color.FromArgb(255, Convert.ToByte(v[..2], 16), Convert.ToByte(v.Substring(2, 2), 16), Convert.ToByte(v.Substring(4, 2), 16));
-            }
-            catch { }
-            return Color.FromArgb(255, r, g, b);
         }
 
         private static FontFamily PickFamily(params string[] names)
@@ -147,7 +133,7 @@ public static class MedicalDocumentRenderer
             return tokens;
         }
 
-        private List<string> Wrap(string? text, Font font, float width)
+        private List<string> Wrap(string? text, Font font, float firstWidth, float restWidth)
         {
             var result = new List<string>();
             var paragraphs = (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
@@ -155,35 +141,37 @@ public static class MedicalDocumentRenderer
             {
                 var cur = new StringBuilder();
                 float curW = 0;
+                var firstLine = true;
+                float Limit() => firstLine ? firstWidth : restWidth;
+                void Flush()
+                {
+                    result.Add(cur.ToString().TrimEnd());
+                    cur.Clear();
+                    curW = 0;
+                    firstLine = false;
+                }
+                static bool IsClosingPunct(string tok) => tok.Length == 1 && "，。、；：？！）】》」』”’".Contains(tok[0]);
                 foreach (var tok in Tokenize(paragraph))
                 {
-                    if (tok == "\n") { result.Add(cur.ToString().TrimEnd()); cur.Clear(); curW = 0; continue; }
+                    if (tok == "\n") { Flush(); continue; }
                     var tw = Measure(tok, font);
                     if (tok == " ")
                     {
                         if (cur.Length == 0) continue;
-                        if (curW + tw > width) { result.Add(cur.ToString().TrimEnd()); cur.Clear(); curW = 0; continue; }
+                        if (curW + tw > Limit()) { Flush(); continue; }
                         cur.Append(' ');
                         curW += tw;
                         continue;
                     }
-                    if (curW + tw > width && cur.Length > 0)
-                    {
-                        result.Add(cur.ToString().TrimEnd());
-                        cur.Clear();
-                        curW = 0;
-                    }
-                    if (tw > width)
+                    // 行首避头点：句读等收尾标点不另起一行
+                    if (curW + tw > Limit() && cur.Length > 0 && !IsClosingPunct(tok)) Flush();
+                    var lim = Limit();
+                    if (tw > lim)
                     {
                         foreach (var ch in tok)
                         {
                             var cw = Measure(ch.ToString(), font);
-                            if (curW + cw > width && cur.Length > 0)
-                            {
-                                result.Add(cur.ToString());
-                                cur.Clear();
-                                curW = 0;
-                            }
+                            if (curW + cw > Limit() && cur.Length > 0) Flush();
                             cur.Append(ch);
                             curW += cw;
                         }
@@ -235,76 +223,87 @@ public static class MedicalDocumentRenderer
                     case DocTitle title:
                         {
                             var tw = Measure(title.Title, TitleFont);
-                            AddText((PageWidth - tw) / 2f, _y, title.Title, TitleFont, AccentBrush);
-                            _y += 31f;
-                            var sw = Measure(title.Subtitle, SubtitleFont);
-                            AddText((PageWidth - sw) / 2f, _y, title.Subtitle, SubtitleFont, MutedBrush);
-                            _y += 16f;
-                            AddRule(Left, _y + 1, PageWidth - Right, 1.25f, Accent);
-                            AddRule(Left, _y + 4.2f, PageWidth - Right, 0.45f, AccentSoftColor);
+                            AddText((PageWidth - tw) / 2f, _y, title.Title, TitleFont, TextBrush);
+                            _y += 30f;
+                            if (title.Subtitle.Length > 0)
+                            {
+                                var sw = Measure(title.Subtitle, SubtitleFont);
+                                AddText((PageWidth - sw) / 2f, _y, title.Subtitle, SubtitleFont, MutedBrush);
+                                _y += 16f;
+                            }
+                            // 标准病历标题下方双横线（黑色）
+                            AddRule(Left, _y + 1, PageWidth - Right, 1.1f, RuleColor);
+                            AddRule(Left, _y + 4.2f, PageWidth - Right, 0.4f, RuleColor);
                             _y += 16f;
                             break;
                         }
                     case DocInfo info:
                         {
-                            foreach (var line in Wrap(info.Text, InfoFont, ContentWidth))
+                            foreach (var line in Wrap(info.Text, InfoFont, ContentWidth, ContentWidth))
                             {
-                                Ensure(15.8f);
+                                Ensure(16.6f);
                                 AddText(Left, _y, line, InfoFont, TextBrush);
-                                _y += 16.4f;
+                                _y += 16.8f;
                             }
                             var nextIsInfo = i + 1 < blocks.Count && blocks[i + 1] is DocInfo;
-                            if (!nextIsInfo)
-                            {
-                                _y += 3f;
-                                AddRule(Left, _y, PageWidth - Right, 0.6f, RuleColor);
-                                _y += 13f;
-                            }
+                            if (!nextIsInfo) _y += 8f;
                             break;
                         }
                     case DocSection section:
                         {
-                            if (_y + 62f > Bottom) NewPage();
-                            else _y += 8f;
-                            AddText(Left, _y, section.Title, SectionFont, AccentBrush);
+                            if (_y + 48f > Bottom) NewPage();
+                            else _y += 5f;
+                            AddText(Left, _y, section.Title, SectionFont, TextBrush);
                             _y += 21f;
-                            AddRule(Left, _y, PageWidth - Right, 0.7f, AccentSoftColor);
-                            _y += 9f;
                             break;
                         }
                     case DocPara para:
                         {
-                            const float lineH = 16.9f;
-                            var indent = para.Prefix.Length == 0 ? 21f : 0f;
-                            var prefixW = para.Prefix.Length > 0 ? Measure(para.Prefix, BoldFont) : 0f;
-                            var wrapWidth = Math.Max(40f, ContentWidth - indent - prefixW);
-                            var lines = Wrap(para.Text, BodyFont, wrapWidth);
-                            if (para.Prefix.Length == 0 && lines.Count == 1 && lines[0].Length == 0) break;
-                            if (_y + lineH > Bottom) NewPage();
-                            for (var li = 0; li < lines.Count; li++)
+                            var sourceParas = (para.Text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+                            for (var pi = 0; pi < sourceParas.Length; pi++)
                             {
-                                if (_y + lineH > Bottom) NewPage();
-                                var hasPrefix = li == 0 && para.Prefix.Length > 0;
-                                if (hasPrefix) AddText(Left + indent, _y, para.Prefix, BoldFont, TextBrush);
-                                var x = Left + indent + (hasPrefix ? prefixW : 0f);
-                                AddText(x, _y, lines[li], BodyFont, TextBrush);
-                                _y += lineH;
+                                var prefix = pi == 0 ? para.Prefix : "";
+                                var prefixW = prefix.Length > 0 ? Measure(prefix, BoldFont) : 0f;
+                                var firstWidth = Math.Max(60f, ContentWidth - FirstIndent - prefixW);
+                                var lines = Wrap(sourceParas[pi], BodyFont, firstWidth, ContentWidth);
+                                if (prefix.Length == 0 && lines.Count == 1 && lines[0].Length == 0)
+                                {
+                                    // 保留多行内容中的空行，单个空段落则跳过
+                                    if (sourceParas.Length > 1 && pi != sourceParas.Length - 1)
+                                    {
+                                        if (_y + LineH > Bottom) NewPage();
+                                        _y += LineH;
+                                    }
+                                    continue;
+                                }
+                                if (_y + LineH > Bottom) NewPage();
+                                for (var li = 0; li < lines.Count; li++)
+                                {
+                                    if (_y + LineH > Bottom) NewPage();
+                                    if (li == 0)
+                                    {
+                                        if (prefix.Length > 0) AddText(Left + FirstIndent, _y, prefix, BoldFont, TextBrush);
+                                        AddText(Left + FirstIndent + prefixW, _y, lines[li], BodyFont, TextBrush);
+                                    }
+                                    else AddText(Left, _y, lines[li], BodyFont, TextBrush);
+                                    _y += LineH;
+                                }
                             }
-                            _y += 3f;
+                            _y += 2.5f;
                             break;
                         }
                     case DocSpacer spacer:
                         {
-                            _y += spacer.Height;
-                            if (_y + 22f > Bottom) NewPage();
+                            if (_y + spacer.Height + 46f > Bottom) NewPage();
+                            else _y += spacer.Height;
                             break;
                         }
                     case DocSign sign:
                         {
-                            Ensure(19f);
+                            Ensure(46f);
                             var w = Measure(sign.Text, BodyFont);
                             AddText(PageWidth - Right - w, _y, sign.Text, BodyFont, TextBrush);
-                            _y += 17.5f;
+                            _y += 20f;
                             break;
                         }
                 }
@@ -323,21 +322,18 @@ public static class MedicalDocumentRenderer
             // Running header on continuation pages
             if (pageIndex > 0)
             {
-                g.DrawString($"入 院 记 录 · {Doc.TemplateName}", SmallFont, MutedBrush, new PointF(Left, 28f), StringFormat.GenericTypographic);
+                g.DrawString("入 院 记 录", SmallFont, MutedBrush, new PointF(Left, 28f), StringFormat.GenericTypographic);
                 var right = $"姓名：{Doc.PatientName}";
                 var rw = Measure(right, SmallFont);
                 g.DrawString(right, SmallFont, MutedBrush, new PointF(PageWidth - Right - rw, 28f), StringFormat.GenericTypographic);
-                using var pen = new Pen(RuleColor, 0.6f);
-                g.DrawLine(pen, Left, 43f, PageWidth - Right, 43f);
+                using var pen = new Pen(Color.FromArgb(70, 70, 70), 0.5f);
+                g.DrawLine(pen, Left, 42f, PageWidth - Right, 42f);
             }
 
-            // Footer
-            using (var pen = new Pen(RuleColor, 0.6f))
-                g.DrawLine(pen, Left, PageHeight - 50f, PageWidth - Right, PageHeight - 50f);
-            g.DrawString("易病历 EasyCase 导出 · 仅供教学与病历书写训练", SmallFont, MutedBrush, new PointF(Left, PageHeight - 38f), StringFormat.GenericTypographic);
+            // Footer: centered page number only (standard record layout, no branding)
             var pageText = $"第 {pageIndex + 1} 页 / 共 {totalPages} 页";
             var pw = Measure(pageText, SmallFont);
-            g.DrawString(pageText, SmallFont, MutedBrush, new PointF(PageWidth - Right - pw, PageHeight - 38f), StringFormat.GenericTypographic);
+            g.DrawString(pageText, SmallFont, MutedBrush, new PointF((PageWidth - pw) / 2f, PageHeight - 46f), StringFormat.GenericTypographic);
         }
 
         private static void DrawRule(Graphics g, RuleOp rule)
@@ -353,8 +349,6 @@ public static class MedicalDocumentRenderer
             foreach (var f in new[] { TitleFont, SubtitleFont, InfoFont, SectionFont, BodyFont, BoldFont, SmallFont }) f.Dispose();
             TextBrush.Dispose();
             MutedBrush.Dispose();
-            AccentBrush.Dispose();
-            AccentSoftBrush.Dispose();
         }
     }
 
@@ -366,7 +360,7 @@ public static class MedicalDocumentRenderer
         return layout.Pages.Count;
     }
 
-    /// <summary>Renders a multi-page A4 PDF (each page is a 144-dpi JPEG embedded at 595.28 × 841.89 pt).</summary>
+    /// <summary>Renders a multi-page A4 PDF (each page is a 300-dpi JPEG embedded at 595.28 × 841.89 pt).</summary>
     public static byte[] RenderPdf(MedicalDocument doc)
     {
         using var layout = new DocumentLayout(doc);
@@ -378,39 +372,34 @@ public static class MedicalDocumentRenderer
             using var bmp = RenderPageBitmap(layout, i);
             wPx = bmp.Width;
             hPx = bmp.Height;
-            pagesJpeg.Add(EncodeJpeg(bmp, 92L));
+            pagesJpeg.Add(EncodeJpeg(bmp, 95L));
         }
         return PdfWriter.Write(pagesJpeg, wPx, hPx, PageWidth, PageHeight);
     }
 
-    /// <summary>Renders every page at 144 dpi and stacks them vertically into one PNG long image.</summary>
+    /// <summary>Renders every page at 300 dpi and stacks them vertically into one PNG long image.</summary>
     public static byte[] RenderPng(MedicalDocument doc)
     {
         using var layout = new DocumentLayout(doc);
-        var bitmaps = new List<Bitmap>();
-        try
+        const int gap = 36;
+        var w = (int)Math.Round(PageWidth / 72.0 * RenderDpi);
+        var h = (int)Math.Round(PageHeight / 72.0 * RenderDpi);
+        var totalH = layout.Pages.Count * h + (layout.Pages.Count - 1) * gap;
+        using var canvas = new Bitmap(w, totalH, PixelFormat.Format24bppRgb);
+        canvas.SetResolution(RenderDpi, RenderDpi);
+        using (var g = Graphics.FromImage(canvas))
         {
-            foreach (var _ in layout.Pages) bitmaps.Add(RenderPageBitmap(layout, bitmaps.Count));
-            const int gap = 24;
-            var w = bitmaps[0].Width;
-            var h = bitmaps[0].Height;
-            var totalH = bitmaps.Count * h + (bitmaps.Count - 1) * gap;
-            using var canvas = new Bitmap(w, totalH, PixelFormat.Format24bppRgb);
-            canvas.SetResolution(RenderDpi, RenderDpi);
-            using (var g = Graphics.FromImage(canvas))
+            g.Clear(Color.FromArgb(229, 231, 235));
+            for (var i = 0; i < layout.Pages.Count; i++)
             {
-                g.Clear(Color.FromArgb(229, 231, 235));
-                for (var i = 0; i < bitmaps.Count; i++)
-                    g.DrawImageUnscaled(bitmaps[i], 0, i * (h + gap));
+                // Render one page at a time to keep peak memory low for multi-page long images.
+                using var bmp = RenderPageBitmap(layout, i);
+                g.DrawImageUnscaled(bmp, 0, i * (h + gap));
             }
-            using var ms = new MemoryStream();
-            canvas.Save(ms, ImageFormat.Png);
-            return ms.ToArray();
         }
-        finally
-        {
-            foreach (var b in bitmaps) b.Dispose();
-        }
+        using var ms = new MemoryStream();
+        canvas.Save(ms, ImageFormat.Png);
+        return ms.ToArray();
     }
 
     private static Bitmap RenderPageBitmap(DocumentLayout layout, int pageIndex)

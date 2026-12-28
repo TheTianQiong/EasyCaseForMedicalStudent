@@ -122,6 +122,7 @@ public sealed class PatientInfo
     public string Age { get; set; } = "";
     public string AgeUnit { get; set; } = "year";
     public string Occupation { get; set; } = "";
+    public string Ethnicity { get; set; } = "";
     public string MaritalStatus { get; set; } = "";
     public string BirthPlace { get; set; } = "";
     public string Address { get; set; } = "";

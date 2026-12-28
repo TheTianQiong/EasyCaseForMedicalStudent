@@ -121,6 +121,58 @@ public static class RecordEngine
         return cur + sep + suggestion;
     }
 
+    // ------------------------------------------------- {{num}} numeric tokens
+
+    public const string NumToken = "{{num}}";
+    private static readonly Regex NumUnitRegex = new(@"^\s*(小时|分钟|mmol/L|mmHg|ml|kg|cm|天|日|周|月|年|岁|次|分|时|层|支|两|片|℃|%)", RegexOptions.Compiled);
+
+    public static bool HasNumToken(string? text) => text is not null && text.Contains(NumToken, StringComparison.Ordinal);
+
+    public static int CountNumTokens(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        var count = 0;
+        var from = 0;
+        while (true)
+        {
+            var idx = text.IndexOf(NumToken, from, StringComparison.Ordinal);
+            if (idx < 0) return count;
+            count++;
+            from = idx + NumToken.Length;
+        }
+    }
+
+    /// <summary>Text shown in placeholders / suggestion chips where {{num}} will prompt for a number.</summary>
+    public static string DisplayTemplate(string? text) => (text ?? "").Replace(NumToken, "（数字）", StringComparison.Ordinal);
+
+    /// <summary>Unit-like text right after the token (e.g. "天" in "{{num}}天前") for the numeric keyboard dialog label.</summary>
+    public static string NumTokenUnitHint(string? text, int tokenIndex)
+    {
+        var s = text ?? "";
+        var from = 0;
+        for (var i = 0; i <= tokenIndex; i++)
+        {
+            var idx = s.IndexOf(NumToken, from, StringComparison.Ordinal);
+            if (idx < 0) return "";
+            from = idx + NumToken.Length;
+        }
+        var m = NumUnitRegex.Match(s[from..]);
+        return m.Success ? m.Groups[1].Value : "";
+    }
+
+    /// <summary>Replaces each {{num}} occurrence in order with the supplied numeric strings.</summary>
+    public static string FillNumTokens(string? text, IReadOnlyList<string> nums)
+    {
+        var output = text ?? "";
+        foreach (var n in nums)
+        {
+            var idx = output.IndexOf(NumToken, StringComparison.Ordinal);
+            if (idx < 0) break;
+            output = output[..idx] + (n ?? "").Trim() + output[(idx + NumToken.Length)..];
+        }
+        return output;
+    }
+
     public static List<string> ParseMulti(string? value) =>
         (value ?? "").Split('；', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 
@@ -506,7 +558,7 @@ public static class RecordEngine
             var value = ComputedValue(field, v);
             if (value.Length == 0) continue;
             var label = field.Label.EndsWith("（自动计算）", StringComparison.Ordinal) ? field.Label[..^"（自动计算）".Length] : field.Label;
-            others.Add($"{label} {value}{(field.Unit.Length > 0 ? " " + field.Unit : "")}");
+            others.Add($"{label} {value}{field.Unit}");
         }
         var lines = new List<string>();
         if (core.Count == 0 && others.Count == 0)

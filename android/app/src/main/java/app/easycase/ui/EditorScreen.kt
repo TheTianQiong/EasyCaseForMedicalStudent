@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -206,7 +207,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         val rec = record
         val tpl = template
         val catalog = state.catalog
-        vm.showMessage(if (pdf) "正在生成标准病历 PDF…" else "正在生成标准病历图片…")
+        vm.showMessage(if (pdf) "正在生成标准病历 PDF…" else "正在生成 300 DPI 高清病历图片…")
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -222,7 +223,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 }
             }
             result.onSuccess { (path, pages, size) ->
-                vm.showMessage("已保存到 $path（$pages 页，${"%.1f".format(size / 1024.0 / 1024.0)} MB）")
+                vm.showMessage("已保存到 $path（$pages 页，${if (pdf) "PDF" else "300 DPI"}，${"%.1f".format(size / 1024.0 / 1024.0)} MB）")
             }.onFailure { vm.showMessage("导出失败：${it.message ?: "未知错误"}") }
         }
     }
@@ -650,14 +651,25 @@ private fun PatientCard(
                             }
                         }
                     }
-                    OutlinedTextField(
-                        value = p.birthPlace,
-                        onValueChange = { v -> vm.updatePatient { it.copy(birthPlace = v) } },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("出生地") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = p.ethnicity,
+                            onValueChange = { v -> vm.updatePatient { it.copy(ethnicity = v) } },
+                            modifier = Modifier.weight(0.7f),
+                            label = { Text("民族") },
+                            placeholder = { Text("如：汉族") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        OutlinedTextField(
+                            value = p.birthPlace,
+                            onValueChange = { v -> vm.updatePatient { it.copy(birthPlace = v) } },
+                            modifier = Modifier.weight(1.3f),
+                            label = { Text("出生地") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
                     OutlinedTextField(
                         value = p.address,
                         onValueChange = { v -> vm.updatePatient { it.copy(address = v) } },
@@ -748,7 +760,7 @@ private fun PatientCard(
                         )
                     }
                     Text(
-                        "出生地、现住址、医院、床号与记录者仅用于本地导出，不会发送给 AI。",
+                        "民族、出生地、现住址、医院、床号与记录者仅用于本地导出，不会发送给 AI。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1030,7 +1042,7 @@ private fun HpiGuidePanel(vm: AppViewModel, catalog: Catalog, record: CaseRecord
                         onValueChange = { vm.updateValue(step.key, it) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(step.label) },
-                        placeholder = { Text(step.placeholder) },
+                        placeholder = { Text(RecordEngine.displayTemplate(step.placeholder)) },
                         minLines = 1,
                         maxLines = 3,
                         shape = RoundedCornerShape(12.dp),
@@ -1063,7 +1075,7 @@ private fun HpiConsultPanel(vm: AppViewModel, state: AppState, record: CaseRecor
     var confirmDraft by remember(step) { mutableStateOf(false) }
     var draftApplied by remember(step) { mutableStateOf(false) }
     val chief = record.values["chief.complaint"].orEmpty()
-    val selected = step?.options?.firstOrNull { it.label == selectedLabel }
+    val selected = step?.options?.firstOrNull { it.label == selectedLabel && it.inputType != "choice" }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1083,7 +1095,7 @@ private fun HpiConsultPanel(vm: AppViewModel, state: AppState, record: CaseRecor
                 Column(Modifier.weight(1f)) {
                     Text("AI 智能问诊", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        if (log.isEmpty()) "从主诉出发逐步给出问诊方向；点击选项并填写内容，直到问诊较为全面"
+                        if (log.isEmpty()) "从主诉出发逐步给出问诊方向；点击「直接下一步」选项或填写内容后提交"
                         else "已记录 ${log.size} 个问诊方向",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1295,12 +1307,17 @@ private fun HpiConsultPanel(vm: AppViewModel, state: AppState, record: CaseRecor
                             Button(onClick = { vm.consultRetry() }, shape = RoundedCornerShape(12.dp)) { Text("重试") }
                         }
                         step.options.forEach { option ->
+                            val isChoice = option.inputType == "choice"
                             val isSel = selectedLabel == option.label
                             Surface(
                                 onClick = {
                                     selectedLabel = option.label
                                     answer = ""
+                                    if (isChoice) {
+                                        if (!state.consultBusy) vm.consultSubmit(step.question, option.label)
+                                    }
                                 },
+                                enabled = !state.consultBusy,
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
                                 contentColor = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -1317,6 +1334,13 @@ private fun HpiConsultPanel(vm: AppViewModel, state: AppState, record: CaseRecor
                                             style = MaterialTheme.typography.titleSmall,
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
+                                        if (isChoice) {
+                                            StatusBadge(
+                                                "直接下一步",
+                                                MaterialTheme.colorScheme.primaryContainer,
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
                                         if (option.inputType == "number" || option.inputType == "decimal") {
                                             StatusBadge(
                                                 "数字" + if (option.unit.isNotBlank()) " · ${option.unit}" else "",
@@ -1326,8 +1350,8 @@ private fun HpiConsultPanel(vm: AppViewModel, state: AppState, record: CaseRecor
                                         }
                                         if (isSel) {
                                             Icon(
-                                                Icons.Rounded.Check,
-                                                contentDescription = "已选择",
+                                                if (isChoice) Icons.Rounded.ArrowForward else Icons.Rounded.Check,
+                                                contentDescription = if (isChoice) "直接提交" else "已选择",
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp),
                                             )
@@ -1435,7 +1459,7 @@ private fun HpiConsultPanel(vm: AppViewModel, state: AppState, record: CaseRecor
                             }
                         } else if (step.options.isNotEmpty()) {
                             Text(
-                                "点击一个方向查看填写提示，然后填写患者的实际回答。",
+                                "带「直接下一步」标记的选项点击后直接作为回答提交；其余选项点击后填写内容再提交。",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1469,12 +1493,70 @@ private fun HpiConsultPanel(vm: AppViewModel, state: AppState, record: CaseRecor
 }
 
 @Composable
-private fun SuggestionRow(suggestions: List<String>, onClick: (String) -> Unit) {
+private fun SuggestionRow(vm: AppViewModel, field: FieldDef, currentValue: String, suggestions: List<String>) {
     if (suggestions.isEmpty()) return
+    var pending by remember { mutableStateOf<String?>(null) }
+    var nums by remember { mutableStateOf(listOf<String>()) }
+    var current by remember { mutableStateOf("") }
+    val total = remember(pending) { RecordEngine.countNumTokens(pending) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        suggestions.forEach { s ->
-            ActionChip(text = s, onClick = { onClick(s) })
+        suggestions.forEach { raw ->
+            ActionChip(text = RecordEngine.displayTemplate(raw), onClick = {
+                if (RecordEngine.hasNumToken(raw)) {
+                    pending = raw
+                    nums = emptyList()
+                    current = ""
+                } else {
+                    vm.updateValue(field.id, RecordEngine.applySuggestion(field, currentValue, raw))
+                }
+            })
         }
+    }
+    val tpl = pending
+    if (tpl != null) {
+        val hint = RecordEngine.numTokenUnitHint(tpl, nums.size)
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(if (total > 1) "输入数字（${nums.size + 1}/$total）" else "输入数字") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "「${RecordEngine.displayTemplate(tpl)}」",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = current,
+                        onValueChange = { v -> current = v.filter { it.isDigit() || it == '.' }.take(6) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (hint.isNotEmpty()) "数字（单位：$hint）" else "数字") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val v = current.trim()
+                        if (v.isEmpty()) return@TextButton
+                        val nextNums = nums + v
+                        if (nextNums.size >= total) {
+                            val filled = RecordEngine.fillNumTokens(tpl, nextNums)
+                            val latest = vm.state.value.current?.values?.get(field.id) ?: currentValue
+                            vm.updateValue(field.id, RecordEngine.applySuggestion(field, latest, filled))
+                            pending = null
+                        } else {
+                            nums = nextNums
+                            current = ""
+                        }
+                    },
+                    enabled = current.trim().isNotEmpty(),
+                ) { Text(if (nums.size + 1 >= total) "填入" else "下一步") }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } },
+        )
     }
 }
 
@@ -1563,7 +1645,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                     } else null,
                 )
             }
-            field.type == "number" -> {
+            field.type == "number" || field.type == "decimal" -> {
                 OutlinedTextField(
                     value = value,
                     onValueChange = { vm.updateValue(field.id, it) },
@@ -1587,7 +1669,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                     onValueChange = { vm.updateValue(field.id, it) },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(label) },
-                    placeholder = if (field.placeholder.isNotBlank()) ({ Text(field.placeholder) }) else null,
+                    placeholder = if (field.placeholder.isNotBlank()) ({ Text(RecordEngine.displayTemplate(field.placeholder)) }) else null,
                     minLines = field.rows ?: 2,
                     maxLines = 24,
                     shape = RoundedCornerShape(12.dp),
@@ -1598,9 +1680,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                 VoiceInputChip(vm, onText = { text ->
                     vm.updateValue(field.id, appendDictation(record.values[field.id].orEmpty(), text))
                 })
-                SuggestionRow(field.suggestions) { s ->
-                    vm.updateValue(field.id, RecordEngine.applySuggestion(field, value, s))
-                }
+                SuggestionRow(vm, field, value, field.suggestions)
             }
             else -> {
                 OutlinedTextField(
@@ -1608,7 +1688,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                     onValueChange = { vm.updateValue(field.id, it) },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(label) },
-                    placeholder = if (field.placeholder.isNotBlank()) ({ Text(field.placeholder) }) else null,
+                    placeholder = if (field.placeholder.isNotBlank()) ({ Text(RecordEngine.displayTemplate(field.placeholder)) }) else null,
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     supportingText = if (field.hint.isNotBlank()) {
@@ -1618,9 +1698,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                 VoiceInputChip(vm, onText = { text ->
                     vm.updateValue(field.id, appendDictation(record.values[field.id].orEmpty(), text))
                 })
-                SuggestionRow(field.suggestions) { s ->
-                    vm.updateValue(field.id, RecordEngine.applySuggestion(field, value, s))
-                }
+                SuggestionRow(vm, field, value, field.suggestions)
             }
         }
     }
@@ -1754,10 +1832,10 @@ private fun ExportSheetContent(
             Text("导出标准病历 PDF（A4 多页，推荐）")
         }
         OutlinedButton(onClick = onExportPng, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-            Text("导出标准病历图片（PNG 长图）")
+            Text("导出标准病历图片（PNG 长图，300 DPI 高清）")
         }
         Text(
-            "标准病历版式：A4 纸、标题「入院记录」、患者信息栏、主诉/现病史/各章节/签名栏及页码，自动保存到手机「下载/EasyCase」文件夹，可直接打印或提交。",
+            "标准病历版式：A4 纸、宋体「入院记录」与双横线标题、患者信息栏、主诉/现病史/既往史/体格检查/专科情况/初步诊断/诊断依据/鉴别诊断/诊疗计划、医师签名与页码；PDF 为矢量文档、图片按 300 DPI 输出，自动保存到手机「下载/EasyCase」文件夹，可直接打印或提交。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

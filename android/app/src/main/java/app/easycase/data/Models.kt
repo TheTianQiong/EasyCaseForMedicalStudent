@@ -125,6 +125,7 @@ data class PatientInfo(
     val age: String = "",
     val ageUnit: String = "year",
     val occupation: String = "",
+    val ethnicity: String = "",
     val maritalStatus: String = "",
     val birthPlace: String = "",
     val address: String = "",

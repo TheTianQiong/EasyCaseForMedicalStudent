@@ -27,7 +27,13 @@ public sealed class AppStore
     private readonly string _syncSecretFile;
     private readonly string _ocrSecretFile;
     private readonly string _voiceSecretFile;
+    private readonly string _customModulesFile;
+    private Catalog _baseCatalog = new();
+    private Dictionary<string, List<SectionDef>> _customTemplateModules = new();
     private readonly DispatcherQueueTimer? _saveTimer;
+
+    public IReadOnlyList<SectionDef> CustomModulesFor(string templateId) =>
+        _customTemplateModules.TryGetValue(templateId, out var list) ? list : Array.Empty<SectionDef>();
 
     public AppStore()
     {
@@ -40,6 +46,7 @@ public sealed class AppStore
         _syncSecretFile = Path.Combine(DataDir, "sync-secrets.dat");
         _ocrSecretFile = Path.Combine(DataDir, "ocr-secret.dat");
         _voiceSecretFile = Path.Combine(DataDir, "voice-secret.dat");
+        _customModulesFile = Path.Combine(DataDir, "custom-modules.json");
 
         try
         {
@@ -75,8 +82,64 @@ public sealed class AppStore
         };
         var path = candidates.FirstOrDefault(File.Exists)
                    ?? throw new FileNotFoundException("未找到模板库 Assets/catalog.json，请重新安装或重新构建应用。");
-        Catalog = AppJson.Deserialize<Catalog>(File.ReadAllText(path))
+        _baseCatalog = AppJson.Deserialize<Catalog>(File.ReadAllText(path))
                   ?? throw new InvalidDataException("模板库 catalog.json 解析失败。");
+        LoadCustomModules();
+        RebuildCatalog();
+    }
+
+    private void LoadCustomModules()
+    {
+        _customTemplateModules = new Dictionary<string, List<SectionDef>>();
+        if (!File.Exists(_customModulesFile)) return;
+        try
+        {
+            _customTemplateModules = AppJson.Deserialize<Dictionary<string, List<SectionDef>>>(File.ReadAllText(_customModulesFile))
+                                    ?? new Dictionary<string, List<SectionDef>>();
+        }
+        catch
+        {
+            _customTemplateModules = new Dictionary<string, List<SectionDef>>();
+        }
+    }
+
+    private void SaveCustomModulesFile()
+    {
+        try { File.WriteAllText(_customModulesFile, AppJson.Serialize(_customTemplateModules)); }
+        catch { }
+    }
+
+    private void RebuildCatalog()
+    {
+        Catalog = CustomModules.Merge(_baseCatalog, _customTemplateModules);
+    }
+
+    public void SaveCustomModule(string templateId, SectionDef section)
+    {
+        if (string.IsNullOrWhiteSpace(templateId)) return;
+        var fallback = "m" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString("x");
+        var norm = CustomModules.Normalize(section, fallback);
+        if (norm is null) return;
+        if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null)
+        {
+            list = new List<SectionDef>();
+            _customTemplateModules[templateId] = list;
+        }
+        list.RemoveAll(s => s.Id == norm.Id);
+        list.Add(norm);
+        SaveCustomModulesFile();
+        RebuildCatalog();
+    }
+
+    public void DeleteCustomModule(string templateId, string sectionId)
+    {
+        if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null) return;
+        if (list.RemoveAll(s => s.Id == sectionId) > 0)
+        {
+            if (list.Count == 0) _customTemplateModules.Remove(templateId);
+            SaveCustomModulesFile();
+            RebuildCatalog();
+        }
     }
 
     private void LoadTerms()

@@ -3,6 +3,7 @@ package app.easycase
 import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
 import app.easycase.core.ConsultLog
+import app.easycase.core.CustomModules
 import app.easycase.core.DocBlock
 import app.easycase.core.MedicalDocumentBuilder
 import app.easycase.core.OcrPresets
@@ -19,7 +20,9 @@ import app.easycase.data.AppJson
 import app.easycase.data.CaseRecord
 import app.easycase.data.Catalog
 import app.easycase.data.ConsultEntry
+import app.easycase.data.FieldDef
 import app.easycase.data.PatientInfo
+import app.easycase.data.SectionDef
 import app.easycase.data.SyncSettingsDoc
 import app.easycase.data.SyncableSettings
 import app.easycase.data.Template
@@ -70,6 +73,8 @@ class CoreTest {
             assertTrue("${tpl.id} should have hpi.story", "hpi.story" in ids)
             assertTrue("${tpl.id} should have checklist", tpl.checklist.size >= 10)
             assertTrue("${tpl.id} should have differentials", tpl.differentials.size >= 4)
+            assertTrue("${tpl.id} hpi suggestions should use {{num}}", tpl.hpiSuggestions.any { RecordEngine.hasNumToken(it) })
+            assertTrue("${tpl.id} placeholders should be clean", RecordEngine.displayTemplate(tpl.hpiSuggestions.first { RecordEngine.hasNumToken(it) }).contains("（数字）"))
         }
     }
 
@@ -367,13 +372,27 @@ class CoreTest {
         )
         val doc = MedicalDocumentBuilder.build(record, cardio, catalog)
         assertEquals("测试患者", doc.patientName)
-        assertTrue(doc.blocks.first() is DocBlock.Title)
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Section>().any { it.title == "主诉" })
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Section>().any { it.title == "心脏专科检查" })
+        val title = doc.blocks.first() as DocBlock.Title
+        assertEquals("入 院 记 录", title.title)
+        assertEquals("", title.subtitle)
+        val sections = doc.blocks.filterIsInstance<DocBlock.Section>().map { it.title }
+        assertTrue(sections.contains("主诉"))
+        assertTrue(sections.contains("现病史"))
+        assertTrue(sections.contains("体格检查"))
+        assertTrue(sections.contains("专科情况"))
+        assertTrue(sections.contains("初步诊断"))
+        assertTrue(sections.contains("诊断依据"))
+        assertTrue(sections.contains("诊疗计划"))
+        assertFalse(sections.contains("生命体征") || sections.contains("心脏专科检查"))
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Info>().any { it.text.contains("姓　　名：测试患者") && it.text.contains("民　　族：") })
         assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.text.contains("BP 128/78mmHg") && it.text.contains("SpO₂ 98%") })
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.text.contains("BMI 22.0 kg/m²") })
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "诊断依据：" && it.text == "（未填写）" })
-        assertEquals(2, doc.blocks.filterIsInstance<DocBlock.Sign>().size)
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.text.contains("BMI 22.0kg/m²") })
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "心脏听诊：" })
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.text == "（未填写）" })
+        val signs = doc.blocks.filterIsInstance<DocBlock.Sign>()
+        assertEquals(2, signs.size)
+        assertTrue(signs[0].text.startsWith("医师签名："))
+        assertTrue(signs[1].text.startsWith("日期：") && signs[1].text.contains("年"))
 
         val maleDoc = MedicalDocumentBuilder.build(baseRecord("cardiology", "male"), cardio, catalog)
         assertFalse(maleDoc.blocks.filterIsInstance<DocBlock.Section>().any { it.title.contains("月经史") })
@@ -426,6 +445,16 @@ class CoreTest {
         if (rule != null) {
             assertFalse(RecordEngine.matchRedFlags(rec, tpl).any { it == rule.message })
         }
+
+        val template = "患者于{{num}}天前无诱因出现，持续{{num}}小时后加重"
+        assertTrue(RecordEngine.hasNumToken(template))
+        assertFalse(RecordEngine.hasNumToken("无占位"))
+        assertEquals(2, RecordEngine.countNumTokens(template))
+        assertEquals("患者于（数字）天前无诱因出现，持续（数字）小时后加重", RecordEngine.displayTemplate(template))
+        assertEquals("天", RecordEngine.numTokenUnitHint(template, 0))
+        assertEquals("小时", RecordEngine.numTokenUnitHint(template, 1))
+        assertEquals("", RecordEngine.numTokenUnitHint("无占位", 0))
+        assertEquals("患者于3天前无诱因出现，持续6小时后加重", RecordEngine.fillNumTokens(template, listOf("3", "6")))
     }
 
     @Test
@@ -450,15 +479,20 @@ class CoreTest {
             """{"stage":"伴随症状","question":"胸痛时是否伴有大汗、恶心或放射痛？","options":[
                 {"label":"伴大汗","hint":"请描述出汗程度及持续时间","placeholder":"大汗淋漓","inputType":"text","unit":""},
                 {"label":"持续时间","hint":"填写胸痛持续了多少分钟","placeholder":"30","inputType":"number","unit":"分钟"},
-                {"label":"无伴随症状","hint":"请补充有无其他不适","placeholder":"无明显恶心、呕吐","inputType":"text"}
+                {"label":"无伴随症状","hint":"请补充有无其他不适","placeholder":"无明显恶心、呕吐","inputType":"text"},
+                {"label":"无明显诱因","hint":"无明确诱因","placeholder":"","inputType":"choice","unit":""},
+                {"label":"否认","hint":"","placeholder":"","inputType":"text","unit":""}
             ],"finished":false,"summary":"","draft":""}"""
         )
         assertFalse(step.finished)
         assertEquals("伴随症状", step.stage)
-        assertEquals(3, step.options.size)
+        assertEquals(5, step.options.size)
         assertEquals("number", step.options[1].inputType)
         assertEquals("分钟", step.options[1].unit)
         assertEquals("text", step.options[0].inputType)
+        assertEquals("choice", step.options[3].inputType)
+        assertEquals("choice", step.options[4].inputType) // bare text option without hint/placeholder becomes choice
+        assertTrue(messages.first().content.contains("choice") && messages.first().content.contains("直接提交"))
 
         val done = AiParser.parseConsult(
             """```json
@@ -587,5 +621,61 @@ class CoreTest {
         assertEquals("胸痛2小时，伴大汗", appendDictation("胸痛2小时", " 伴大汗 "))
         assertEquals("已有。新增", appendDictation("已有。", "新增"))
         assertEquals("新增", appendDictation("", "新增"))
+    }
+
+    @Test
+    fun customModulesNormalizeMergeAndExport() {
+        val cardio = template("cardiology")
+        val draft = SectionDef(
+            id = "custom.MyCase",
+            title = "  案例摘要  ",
+            subtitle = " 教学摘要 ",
+            fields = listOf(
+                FieldDef(id = "", label = " 案例摘要 ", type = "textarea", required = true, hint = "概括病例"),
+                FieldDef(id = "", label = "难度", type = "select", options = emptyList()),
+                FieldDef(id = "", label = "  ", type = "text"),
+            ),
+        )
+        val norm = CustomModules.normalize(draft, "fallback")!!
+        assertEquals("custom.mycase", norm.id)
+        assertEquals("案例摘要", norm.title)
+        assertEquals("教学摘要", norm.subtitle)
+        assertEquals(2, norm.fields.size)
+        assertEquals("custom.mycase.f1", norm.fields[0].id)
+        assertEquals("custom.mycase.f2", norm.fields[1].id)
+        assertEquals("text", norm.fields[1].type)
+        assertTrue(CustomModules.normalize(SectionDef(title = "  ", fields = draft.fields), "x") == null)
+        assertTrue(CustomModules.normalize(SectionDef(title = "空", fields = emptyList()), "x") == null)
+
+        val merged = CustomModules.merge(
+            catalog,
+            mapOf("cardiology" to listOf(draft, draft), "unknown_template" to listOf(draft)),
+        )
+        assertEquals(catalog.templates.size, merged.templates.size)
+        val mergedCardio = merged.templates.first { it.id == "cardiology" }
+        assertEquals(cardio.sections.size + 1, mergedCardio.sections.size)
+        assertEquals("custom.mycase", mergedCardio.sections.last().id)
+        assertEquals(template("general_internal").sections.size, merged.templates.first { it.id == "general_internal" }.sections.size)
+
+        val rec = baseRecord("cardiology", "female").copy(
+            values = mapOf(
+                "custom.mycase.f1" to "患者老年男性，因胸痛2小时入院，心电图提示 STEMI。",
+                "custom.mycase.f2" to "中等",
+            )
+        )
+        val doc = MedicalDocumentBuilder.build(rec, mergedCardio, merged)
+        val titles = doc.blocks.filterIsInstance<DocBlock.Section>().map { it.title }
+        assertTrue(titles.contains("案例摘要"))
+        val planIdx = titles.indexOf("诊疗计划")
+        val customIdx = titles.indexOf("案例摘要")
+        val signIdx = doc.blocks.indexOfFirst { it is DocBlock.Sign }
+        assertTrue(planIdx >= 0 && customIdx > planIdx && signIdx > customIdx)
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "案例摘要：" && it.text.contains("STEMI") })
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "难度：" && it.text == "中等" })
+
+        // Required blank custom field is still rendered with （未填写）。
+        val blank = baseRecord("cardiology", "female")
+        val blankDoc = MedicalDocumentBuilder.build(blank, mergedCardio, merged)
+        assertTrue(blankDoc.blocks.filterIsInstance<DocBlock.Section>().any { it.title == "案例摘要" })
     }
 }

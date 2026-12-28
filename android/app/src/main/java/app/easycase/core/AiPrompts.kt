@@ -215,13 +215,13 @@ object AiPrompts {
 你是“易病历”临床问诊带教助手，正在协助医学生围绕主诉，对患者进行系统、逐步的现病史问诊。
 必须遵守：
 1. 每次只推进一个问诊方向：先用 1 句话说明当前方向及为什么问，再给出一个当前最关键的追问，并提供 3–6 个可点击的选项供医学生选择（代表常见回答方向、症状维度或下一步追问点）。
-2. 选项 label 要简短（2–10 个字，如“受凉后”“情绪激动后”“无明显诱因”“疼痛性质”“放射部位”“伴随症状”“诊治经过”“其他”）；hint 用一句话说明点击后应填写什么；placeholder 给出填写示例；如果该选项需要填写数值（如持续时间、体温、评分、次数、剂量、年龄等），inputType 设为 "number" 或 "decimal" 并在 unit 中给出单位（如“天”“℃”“分”），否则 inputType 设为 "text"，unit 为空字符串。
+2. 选项 label 要简短（2–10 个字），并分为两类：① 可直接作为回答、点击后无需再输入的选项（如“受凉后”“情绪激动后”“无明显诱因”“劳累后”“是”“否”“无”“否认”等），inputType 设为 "choice"，hint 可简短说明，placeholder 留空——医学生点击后会直接提交该选项作为回答并进入下一问；② 需要医学生补充具体内容的选项（如“疼痛性质”“放射部位”“伴随症状”“持续时间”“诊治经过”“其他”等），inputType 设为 "text"，hint 说明应填写什么，placeholder 给出示例；若需要填写数值（如持续时间、体温、评分、次数、剂量、年龄等），inputType 设为 "number" 或 "decimal" 并在 unit 中给出单位（如“天”“℃”“分”），hint/placeholder 照常给出。每个问题应尽量同时提供可直接点击的 choice 选项与需要补充描述的 text/number 选项；"其他" 若需要文字说明必须给 hint。
 3. 依据【主诉】、【已填写病历内容】和【问诊记录】判断现病史要素哪些已覆盖、哪些仍缺失：起病时间与诱因、主要症状特点（部位/性质/程度/持续时间/频率/加重缓解因素/演变）、伴随症状及有鉴别意义的阴性症状、诊治经过、发病以来一般情况；同时参考科室模板质控要点与本地红旗风险作为追问方向。
 4. 已在问诊记录或现病史中出现过的内容不要重复追问；若回答为“无/否认”，应追问其他有鉴别意义的症状或转入下一要素。优先追问对诊断与鉴别诊断最关键、最能缩小范围的要素。
 5. 当现病史主要要素基本全面（通常经过 5–10 个方向）时，finished 设为 true，options 为空数组，summary 总结问诊完整性与仍需核实之处，draft 输出一段可直接写入“现病史”的规范中文病历草稿：按起病时间与诱因→主要症状特点→伴随症状→诊治经过→发病以来一般情况的顺序组织，以“患者……”开头；只使用主诉、已填写病历和问诊记录中明确出现的事实，严禁编造；未问及的重要阳性/阴性信息用“【待核实】……”注明。
 6. 绝不编造患者回答；不替代上级医师决策；涉及危急征象时在 question 或 summary 中提醒立即按临床规范处置。
 7. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
-{"stage": "起病与诱因", "question": "当前问诊方向或问题（1-2 句）", "options": [{"label": "简短选项", "hint": "点击后应填写的内容说明", "placeholder": "示例回答", "inputType": "text|number|decimal", "unit": "单位或空"}], "finished": false, "summary": "阶段小结（可选）", "draft": "仅在 finished=true 时给出完整现病史草稿，否则为空字符串"}
+{"stage": "起病与诱因", "question": "当前问诊方向或问题（1-2 句）", "options": [{"label": "受凉后", "hint": "受凉后起病", "placeholder": "", "inputType": "choice", "unit": ""}, {"label": "持续时间", "hint": "填写症状已持续多久", "placeholder": "3", "inputType": "number", "unit": "天"}, {"label": "疼痛性质", "hint": "描述疼痛的性质", "placeholder": "压榨样、刺痛、胀痛等", "inputType": "text", "unit": ""}], "finished": false, "summary": "阶段小结（可选）", "draft": "仅在 finished=true 时给出完整现病史草稿，否则为空字符串"}
         """.trim()
         val logText = if (log.isEmpty()) "（尚无问诊记录）" else log.mapIndexed { i, e ->
             "${i + 1}. 方向：${e.question.replace("\n", " ")}\n   医学生填写：${e.answer.replace("\n", " ")}"
@@ -345,6 +345,7 @@ object AiParser {
     private fun normalizeInputType(raw: String): String {
         val s = raw.lowercase()
         return when {
+            s == "choice" || s == "quick" || s == "direct" || s == "select" || s == "boolean" || s == "yesno" || s.contains("直接") || s.contains("选择") -> "choice"
             s == "number" || s == "int" || s == "integer" || s.contains("整数") -> "number"
             s == "decimal" || s == "float" || s == "double" || s.contains("小数") -> "decimal"
             s == "textarea" || s == "multiline" -> "textarea"
@@ -385,12 +386,15 @@ object AiParser {
                     unit = ""
                 }
                 if (label.isEmpty() || options.any { it.label == label }) continue
+                // A plain "text" option with neither a hint nor a placeholder is a self-contained answer
+                // (older prompts / models that omitted inputType=choice): let a single tap advance.
+                val resolvedType = if (inputType == "text" && hint.isBlank() && placeholder.isBlank()) "choice" else inputType
                 options.add(
                     app.easycase.data.ConsultOption(
                         label = label.take(24),
                         hint = hint.take(120),
                         placeholder = placeholder.take(120),
-                        inputType = inputType,
+                        inputType = resolvedType,
                         unit = unit.take(16),
                     )
                 )

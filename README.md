@@ -2,20 +2,20 @@
 
 面向医学生与规培医师的**病历采集、书写训练与 AI 质控工具**。先开发 Android 与 Windows 两端（未来可扩展到 iOS / macOS），共享同一套科室模板、病历数据格式、审核规则与 AI 协议。
 
-- 当前版本：`0.2.0(20261227002)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
+- 当前版本：`0.3.0(20261228001)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
 - 源码仓库：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent>
 - 发布页：<https://release.878624.xyz/easycase>
-- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.2.0>
+- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.3.0>
 - 应用 ID：`easycase`
 
 ## 下载
 
 | 平台 | 缤纷云（主源，推荐） | GitHub（镜像源） | 说明 |
 | --- | --- | --- | --- |
-| Android 8.0+ | [easycase-0.2.0-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.2.0-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.2.0/easycase-0.2.0-android.zip) | ZIP 内含 `easycase-0.2.0.apk`，解压后安装 |
-| Windows 10/11 x64 | [easycase-0.2.0-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.2.0-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.2.0/easycase-0.2.0-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
+| Android 8.0+ | [easycase-0.3.0-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.0-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.0/easycase-0.3.0-android.zip) | ZIP 内含 `easycase-0.3.0.apk`，解压后安装 |
+| Windows 10/11 x64 | [easycase-0.3.0-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.0-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.0/easycase-0.3.0-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
 
-校验值见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json) 与发布说明 [`docs/release-notes-0.2.0.md`](docs/release-notes-0.2.0.md)（0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
+校验值见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json) 与发布说明 [`docs/release-notes-0.3.0.md`](docs/release-notes-0.3.0.md)（0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
 
 > ⚠️ 本工具用于医学教学与病历书写训练，**不替代医院电子病历系统、上级医师诊疗决策及临床规范**。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒，危急情况请立即按临床规范处置。
 
@@ -26,10 +26,11 @@
 | 模块 | 说明 |
 | --- | --- |
 | 12 个科室模板 | 内科通用、呼吸内科、心血管内科、消化内科、神经内科、内分泌科、普外科、骨科、妇科、产科、儿科、急诊科；每个模板有专属的专科问诊、专科查体、辅助检查提示、红旗预警、鉴别诊断思路与质控要点 |
+| 模板自定义模块 | 在模板页为任意科室模板添加**自定义模块**（内置预设：案例摘要、学习收获、带教点评、空白模块；也可自由增删字段，支持单行/多行文本、数字、小数、单选、多选、必填、提示、示例、单位与选项），保存后立即出现在病历填写页，并参与质控统计、AI 上下文与标准病历导出 |
 | 首次使用条款 | 首次启动（或条款版本更新后）展示完整的《用户使用条款与隐私说明》（19 节：医疗免责、隐私保护、AI、OCR、同步、责任限制等），需阅读同意后方可使用；设置内可随时查看 |
 | 外观与主题 | 白天（浅色）/ 黑夜（深色）/ 跟随系统自动切换；青黛、晴蓝、靛青、松绿、琥珀、绯红、紫藤 7 个预设主题色 + 跟随系统主题色（Android 12+ 动态取色 / Windows 系统强调色） |
-| 病史采集 | 患者基本信息、主诉、现病史、既往史、个人史、婚育史/月经史、家族史及科室结构化问诊；**引导式现病史采集**（起病时间提供**数字病程输入框 + 单位**，数字键盘输入）一键合成草稿 |
-| AI 现病史智能问诊 | 填写主诉后，AI 逐步给出问诊方向与 3–6 个可点击选项；点击选项填写患者回答（数值题自动数字键盘）→ 继续下一方向，直到问诊较全面；结束时生成小结与现病史草稿，一键写入现病史 |
+| 病史采集 | 患者基本信息（含民族）、主诉、现病史、既往史、个人史、婚育史/月经史、家族史及科室结构化问诊；**引导式现病史采集**（起病时间提供**数字病程输入框 + 单位**，数字键盘输入）一键合成草稿；现病史示例中的数字用 `{{num}}` 占位，点击示例时弹出**数字键盘**依次填入每个数字（如“患者于（数字）天前无明显诱因出现”→ 输入数字后自动写成“患者于3天前无明显诱因出现”） |
+| AI 现病史智能问诊 | 填写主诉后，AI 逐步给出问诊方向与 3–6 个可点击选项；**可直接回答的选项带「直接下一步」标记，点击即提交并继续**；需要填写的选项（文本/数值）点击后填写内容再提交（数值题自动数字键盘）→ 继续下一方向，直到问诊较全面；结束时生成小结与现病史草稿，一键写入现病史 |
 | 问诊清单 | 类似 Mini-CEX / OSCE 自查表，按分组勾选重点与常规条目；勾选状态仅本机保存、不进入病历正文，未确认的重点条目会进入自动检查提醒 |
 | 体格检查 | 生命体征（T/P/R/BP/SpO₂，身高体重自动计算 BMI）、一般情况及系统查体；科室专属查体；**一键正常** + 快捷异常短语追加；清空本节二次确认 |
 | 离线自动检查 | 必填项/患者基本信息完成度、生命体征异常（参考范围）、主诉缺少持续时间、现病史过简、重点问诊未确认、**科室红旗规则**（支持否定词识别，如“无胸痛”不触发） |
@@ -38,7 +39,7 @@
 | 语音输入 | 病历文本字段、引导式采集与智能问诊回答旁均有「语音输入」：支持系统语音识别（Android 系统听写 / Windows 中文语音识别）与在线语音转写（硅基流动 SenseVoice / OpenAI 兼容 `/audio/transcriptions`），自动追加并补中文逗号 |
 | 同步与备份 | **WebDAV / S3 兼容存储**同步病历（`records.json` 按更新时间合并）与设置（`settings.json`：外观、AI 接口、OCR/语音、更新渠道、同步配置）；可选同步 API Key；测试连接、立即同步、启动自动同步；凭证加密保存在本机 |
 | 扫码同步设置 | Windows「设置 → 扫码同步设置」生成二维码（**默认隐藏，点击「显示二维码」才生成**；默认可包含 API Key 与同步密码/密钥一次配好手机）；Android 拍摄/选择二维码图片或粘贴 `ECASE1:` 同步码即可应用 |
-| 标准病历导出 | **PDF（A4 多页）** 与 **PNG 长图**：标题「入院记录」、患者信息栏、分章节内容、页眉（续页）/页脚页码、记录者签名与日期；另支持纯文本复制/分享、结构化 `.json` 导出与全量备份/导入，可在 Android 与 Windows 间互导 |
+| 标准病历导出 | **300 DPI 高清 PDF（A4 多页）** 与 **PNG 长图**：按《病历书写基本规范》入院记录版式输出——宋体黑色正文、居中双横线「入 院 记 录」、患者信息栏（姓名/性别/年龄/民族/婚姻/出生地/职业/日期/陈述者/住址等）、主诉、现病史（并入专科问诊）、既往史、个人史、婚育史/月经史、家族史、体格检查（生命体征+系统查体合并）、专科情况、辅助检查、初步诊断、诊断依据、鉴别诊断、诊疗计划、自定义模块、医师签名与日期；续页页眉「入院记录 + 姓名」、居中页码；首行缩进两字符与行首避头点；另支持纯文本复制/分享、结构化 `.json` 导出与全量备份/导入，可在 Android 与 Windows 间互导 |
 | 设置大项化 | 设置首页为 9 个大项（外观、AI 助手、OCR 与语音输入、扫码同步设置、同步与备份、数据管理、版本与更新、使用条款、关于），点击进入详情、返回收起 |
 | 版本与更新 | 稳定版（stable）/ 测试版（beta）渠道可切换；启动时自动检查更新可开关；下载 ZIP → 校验 SHA-256 → 安装（Android 解压 APK 调起安装器；Windows 自替换脚本重启）；同时提供 S3 主源与 GitHub 镜像源 |
 
@@ -137,14 +138,14 @@ rm -f publish/win-x64/EasyCase.pdb
 
 ## 版本号与更新
 
-- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.2.0(20261227002)`；版本源为 `version.properties`。
-- Android：`versionName=0.2.0`，`BuildConfig.BUILD_NUMBER=20261227002`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122702`，满足 Android ≤ 2,100,000,000 的限制）。
+- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.3.0(20261228001)`；版本源为 `version.properties`。
+- Android：`versionName=0.3.0`，`BuildConfig.BUILD_NUMBER=20261228001`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122801`，满足 Android ≤ 2,100,000,000 的限制）。
 - Windows：`UpdateService.CurrentVersion/CurrentBuild` 与 `.csproj` 的 `InformationalVersion` 保持一致。
-- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.2.0&currentBuild=20261227002`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
+- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.3.0&currentBuild=20261228001`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
 - 客户端行为：下载更新 ZIP → 校验 SHA-256 → Android 解压 APK 并调起系统安装器（需允许“安装未知应用”）；Windows 解压后由 PowerShell 脚本等待进程退出、robocopy 覆盖当前程序目录并重启（病历数据位于 `%LOCALAPPDATA%\EasyCase`，不受影响）。
 - 发布物（缤纷云禁止直接下载 APK，故 Android 以 ZIP 分发）：
-  - `release/easycase-0.2.0-android.zip`（内含 `easycase-0.2.0.apk`）
-  - `release/easycase-0.2.0-windows-x64.zip`（解压后运行 `EasyCase.exe`）
+  - `release/easycase-0.3.0-android.zip`（内含 `easycase-0.3.0.apk`）
+  - `release/easycase-0.3.0-windows-x64.zip`（解压后运行 `EasyCase.exe`）
 - 下载源：缤纷云 S3（`https://software-release.s3.bitiful.net/easycase/…`）为主源，GitHub Release 为镜像源，发布页 `/easycase` 同时展示。详见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ## 文档
@@ -154,7 +155,7 @@ rm -f publish/win-x64/EasyCase.pdb
 - [docs/AI_PROTOCOL.md](docs/AI_PROTOCOL.md) — AI 请求/JSON 响应协议、脱敏规则、各模式提示词、智能问诊、在线 OCR 与语音转写协议
 - [docs/RELEASE.md](docs/RELEASE.md) — 打包、校验值、S3/GitHub 发布与 Release-Pages 配置
 - [docs/TERMS.md](docs/TERMS.md) — 用户使用条款与隐私说明（与 `shared/legal/terms.json` 同步生成）
-- [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
+- [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
 
 ## 已知限制与后续方向
 
@@ -162,5 +163,6 @@ rm -f publish/win-x64/EasyCase.pdb
 - 离线 OCR 依赖：Windows 系统“中文(简体)”OCR 可选功能；Android 内置 ML Kit 中文模型。未安装时可改用在线 OCR。
 - 语音输入：Windows 系统语音识别需要中文(简体)语音识别语言包；Android 系统语音识别依赖设备语音服务。不可用时可改用在线语音转写（需自备 Key）。
 - 同步采用「较新版本优先」合并，不自动删除远端病历；多设备同时离线编辑同一份病历可能覆盖较旧修改。API Key 仅在显式开启「包含 API Key」时写入远端同步文件或扫码同步码，请妥善保管远端存储与二维码。
-- 标准病历 PDF（Windows 版）为“版式化图像 PDF”（每页 144 dpi 图像，保证中文打印效果一致），Android 版为矢量文本 PDF；搜索/复制正文请使用纯文本复制或源数据。
+- 标准病历 PDF（Windows 版）为“版式化图像 PDF”（每页 300 dpi 图像，保证中文打印效果一致），Android 版为矢量文本 PDF；PNG 长图为 300 DPI（Android 在内存不足时自动回退 200 DPI）；搜索/复制正文请使用纯文本复制或源数据。
+- 自定义模块保存在本机（Android SharedPreferences / Windows `custom-modules.json`），不随 WebDAV/S3 同步或扫码同步码同步；跨设备请重新添加或复制同一模块配置。
 - 未来 iOS / macOS 可复用 `shared/catalog/catalog.json`、`shared/legal/terms.json`、导入导出 JSON、同步文件格式与 AI/OCR/语音协议，原生实现 UI 与本地存储即可。

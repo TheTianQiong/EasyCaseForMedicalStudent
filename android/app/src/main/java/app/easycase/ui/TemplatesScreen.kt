@@ -10,24 +10,34 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,12 +53,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.easycase.core.CustomModules
+import app.easycase.data.FieldDef
+import app.easycase.data.SectionDef
 import app.easycase.data.Template
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TemplatesScreen(vm: AppViewModel, state: AppState) {
     var expandedId by rememberSaveable { mutableStateOf("") }
+    var customDialogTemplateId by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
@@ -86,17 +102,35 @@ fun TemplatesScreen(vm: AppViewModel, state: AppState) {
                 TemplateCard(
                     template = tpl,
                     expanded = expandedId == tpl.id,
+                    customCount = vm.customModulesFor(tpl.id).size,
                     onToggle = { expandedId = if (expandedId == tpl.id) "" else tpl.id },
                     onCreate = { vm.createRecord(tpl.id) },
+                    onCustomModules = { customDialogTemplateId = tpl.id },
                 )
             }
         }
+    }
+    val customTemplate = state.catalog.templates.firstOrNull { it.id == customDialogTemplateId }
+    if (customTemplate != null) {
+        CustomModuleDialog(
+            vm = vm,
+            template = customTemplate,
+            modules = vm.customModulesFor(customTemplate.id),
+            onDismiss = { customDialogTemplateId = "" },
+        )
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TemplateCard(template: Template, expanded: Boolean, onToggle: () -> Unit, onCreate: () -> Unit) {
+private fun TemplateCard(
+    template: Template,
+    expanded: Boolean,
+    customCount: Int,
+    onToggle: () -> Unit,
+    onCreate: () -> Unit,
+    onCustomModules: () -> Unit,
+) {
     val fieldCount = remember(template) { template.sections.sumOf { it.fields.size } }
     val accent = parseHexColor(template.accent)
     Card(
@@ -130,6 +164,7 @@ private fun TemplateCard(template: Template, expanded: Boolean, onToggle: () -> 
                 if (template.checklist.isNotEmpty()) {
                     MetaChip("${template.checklist.count { it.priority == "high" }} 项重点")
                 }
+                if (customCount > 0) MetaChip("$customCount 个自定义模块")
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onCreate, shape = RoundedCornerShape(12.dp)) {
@@ -138,8 +173,11 @@ private fun TemplateCard(template: Template, expanded: Boolean, onToggle: () -> 
                     Text("用此模板新建")
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onToggle) {
-                    Text(if (expanded) "收起" else "模板详情")
+                TextButton(onClick = onCustomModules, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("自定义模块")
+                }
+                TextButton(onClick = onToggle, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(if (expanded) "收起" else "详情")
                     Icon(
                         if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
@@ -153,6 +191,7 @@ private fun TemplateCard(template: Template, expanded: Boolean, onToggle: () -> 
                 DetailBlock("病历结构") {
                     template.sections.forEachIndexed { index, section ->
                         val required = section.fields.count { it.required && it.type != "computed" }
+                        val isCustom = section.id.startsWith(CustomModules.PREFIX)
                         Row(
                             modifier = Modifier.padding(vertical = 3.dp),
                             verticalAlignment = Alignment.Top,
@@ -170,6 +209,9 @@ private fun TemplateCard(template: Template, expanded: Boolean, onToggle: () -> 
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(section.title, style = MaterialTheme.typography.titleSmall)
+                                    if (isCustom) {
+                                        StatusBadge("自定义", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                                    }
                                     Text(
                                         if (required > 0) "必填 $required 项" else "选填",
                                         style = MaterialTheme.typography.labelSmall,
@@ -185,6 +227,16 @@ private fun TemplateCard(template: Template, expanded: Boolean, onToggle: () -> 
                                 }
                             }
                         }
+                    }
+                    Text(
+                        "点击「自定义模块」可为该模板添加案例摘要、学习收获、带教点评或任意字段模块；自定义模块会出现在病历填写页并与病历一起导出。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = onCustomModules, shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("管理自定义模块")
                     }
                 }
                 if (template.checklist.isNotEmpty()) {

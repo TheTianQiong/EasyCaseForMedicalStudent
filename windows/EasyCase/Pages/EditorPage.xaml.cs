@@ -450,12 +450,15 @@ public sealed partial class EditorPage : Page
         row2.Children.Add(maritalStack);
         body.Children.Add(row2);
 
-        // Row 3: occupation + birthplace
-        var row3 = Ui.Columns((1, GridUnitType.Star), (1.4, GridUnitType.Star));
+        // Row 3: occupation + ethnicity + birthplace
+        var row3 = Ui.Columns((1, GridUnitType.Star), (0.7, GridUnitType.Star), (1.3, GridUnitType.Star));
         row3.ColumnSpacing = 10;
         row3.Children.Add(BuildPatientTextBox(p.Occupation, "职业", (info, v) => info.Occupation = v, null, "如：工人 / 学生 / 退休"));
+        var ethnicity = BuildPatientTextBox(p.Ethnicity, "民族", (info, v) => info.Ethnicity = v, null, "如：汉族");
+        Grid.SetColumn(ethnicity, 1);
+        row3.Children.Add(ethnicity);
         var birth = BuildPatientTextBox(p.BirthPlace, "出生地", (info, v) => info.BirthPlace = v, null, "如：江苏南京");
-        Grid.SetColumn(birth, 1);
+        Grid.SetColumn(birth, 2);
         row3.Children.Add(birth);
         body.Children.Add(row3);
 
@@ -540,7 +543,7 @@ public sealed partial class EditorPage : Page
 
         body.Children.Add(new TextBlock
         {
-            Text = "姓名、性别、年龄为必填项。出生地、现住址、医院、病区、床号与记录者仅用于本地导出，不会发送给 AI。",
+            Text = "姓名、性别、年龄为必填项。民族、出生地、现住址、医院、病区、床号与记录者仅用于本地导出，不会发送给 AI。",
             FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
         });
         outer.Children.Add(body);
@@ -723,7 +726,7 @@ public sealed partial class EditorPage : Page
                     text => { triggerBox.Text = Dictation.Append(RecordEngine.ValueOf(_record.Values, captured.Key), text); }));
                 continue;
             }
-            var box = Ui.Input(RecordEngine.ValueOf(_record!.Values, step.Key), step.Placeholder, multiline: true, minHeight: 38).WithHeader(step.Label);
+            var box = Ui.Input(RecordEngine.ValueOf(_record!.Values, step.Key), RecordEngine.DisplayTemplate(step.Placeholder), multiline: true, minHeight: 38).WithHeader(step.Label);
             box.MaxHeight = 96;
             box.TextChanged += (_, _) =>
             {
@@ -824,13 +827,13 @@ public sealed partial class EditorPage : Page
 
         var multiline = field.Type == "textarea";
         var rows = field.Rows ?? (multiline ? 3 : 1);
-        var box = Ui.Input(value, field.Placeholder, multiline, multiline ? Math.Max(50, rows * 24) : 0).WithHeader(label);
+        var box = Ui.Input(value, RecordEngine.DisplayTemplate(field.Placeholder), multiline, multiline ? Math.Max(50, rows * 24) : 0).WithHeader(label);
         if (multiline)
         {
             box.MaxHeight = 420;
             ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
         }
-        else if (field.Type == "number")
+        else if (field.Type is "number" or "decimal")
         {
             box.InputScope = new InputScope { Names = { new InputScopeName(InputScopeNameValue.Number) } };
         }
@@ -890,16 +893,74 @@ public sealed partial class EditorPage : Page
             foreach (var suggestion in field.Suggestions)
             {
                 var captured = suggestion;
-                wrap.Children.Add(Ui.ActionChip(suggestion, (_, _) =>
+                wrap.Children.Add(Ui.ActionChip(RecordEngine.DisplayTemplate(suggestion), async (_, _) =>
                 {
+                    string? piece = captured;
+                    if (RecordEngine.HasNumToken(captured))
+                    {
+                        piece = await FillNumberTokensAsync(captured);
+                        if (piece is null) return;
+                    }
                     var current = RecordEngine.ValueOf(_record!.Values, field.Id);
-                    var next = RecordEngine.ApplySuggestion(field, current, captured);
-                    ApplyExternalValue(field.Id, next);
+                    ApplyExternalValue(field.Id, RecordEngine.ApplySuggestion(field, current, piece));
                 }));
             }
             container.Children.Add(wrap);
         }
         return container;
+    }
+
+    /// <summary>Prompts for each {{num}} token in a suggestion using a numeric keyboard, then returns the filled template.</summary>
+    private async Task<string?> FillNumberTokensAsync(string template)
+    {
+        var total = RecordEngine.CountNumTokens(template);
+        var nums = new List<string>();
+        for (var i = 0; i < total; i++)
+        {
+            var hint = RecordEngine.NumTokenUnitHint(template, i);
+            var box = new TextBox
+            {
+                PlaceholderText = hint.Length > 0 ? $"数字（单位：{hint}）" : "请输入数字",
+                InputScope = new InputScope { Names = { new InputScopeName(InputScopeNameValue.Number) } },
+                CornerRadius = new CornerRadius(10),
+                MaxWidth = 260,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Header = hint.Length > 0 ? $"数字（单位：{hint}）" : "数字",
+            };
+            var filtering = false;
+            box.TextChanged += (_, _) =>
+            {
+                if (filtering) return;
+                var text = box.Text ?? "";
+                var filtered = new string(text.Where(ch => char.IsDigit(ch) || ch == '.').ToArray());
+                if (filtered.Length > 6) filtered = filtered[..6];
+                if (filtered != text)
+                {
+                    filtering = true;
+                    box.Text = filtered;
+                    box.SelectionStart = filtered.Length;
+                    filtering = false;
+                }
+            };
+            var stack = new StackPanel { Spacing = 8, MinWidth = 420 };
+            stack.Children.Add(Ui.Caption($"「{RecordEngine.DisplayTemplate(template)}」"));
+            stack.Children.Add(box);
+            var dialog = new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot,
+                Title = total > 1 ? $"输入数字（{i + 1}/{total}）" : "输入数字",
+                Content = stack,
+                PrimaryButtonText = i + 1 >= total ? "填入" : "下一步",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
+                IsPrimaryButtonEnabled = false,
+            };
+            box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = (box.Text ?? "").Trim().Length > 0;
+            var result = await dialog.ShowAsync();
+            if (result != ContentDialogResult.Primary) return null;
+            nums.Add((box.Text ?? "").Trim());
+        }
+        return RecordEngine.FillNumTokens(template, nums);
     }
 
     // ---------------------------------------------------------- edits & sync
@@ -1306,7 +1367,7 @@ public sealed partial class EditorPage : Page
             _ = ExportStandardDocumentAsync(pdf: false);
         };
         stack.Children.Add(pngBtn);
-        stack.Children.Add(Ui.Caption("标准病历版式：A4 纸张、标题「入院记录」、患者信息栏、主诉/现病史/各章节/签名栏及页码，可直接打印或提交。"));
+        stack.Children.Add(Ui.Caption("标准病历版式：A4 纸张、宋体「入院记录」、双横线标题、患者信息栏、主诉/现病史/既往史/体格检查/专科情况/初步诊断/诊断依据/鉴别诊断/诊疗计划、医师签名与页码；PDF 与 PNG 均按 300 DPI 输出，可直接打印或提交。"));
         stack.Children.Add(Ui.Divider());
         var copyBtn = Ui.SecondaryButton("复制病历全文（纯文本）", null, Ico.Copy);
         copyBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -1353,13 +1414,13 @@ public sealed partial class EditorPage : Page
             {
                 var bytes = await Task.Run(() => MedicalDocumentRenderer.RenderPdf(doc));
                 saved = await Ui.PickSaveBytesAsync($"易病历-{who}-{tpl}-{stamp}.pdf", "PDF 文档", ".pdf", bytes) ?? "";
-                if (saved.Length > 0) ShowToast($"标准病历 PDF 已导出：{saved}（{MedicalDocumentRenderer.CountPages(doc)} 页）");
+                if (saved.Length > 0) ShowToast($"标准病历 PDF 已导出：{saved}（{MedicalDocumentRenderer.CountPages(doc)} 页，300 DPI 高清）");
             }
             else
             {
                 var bytes = await Task.Run(() => MedicalDocumentRenderer.RenderPng(doc));
                 saved = await Ui.PickSaveBytesAsync($"易病历-{who}-{tpl}-{stamp}.png", "PNG 图片", ".png", bytes) ?? "";
-                if (saved.Length > 0) ShowToast($"标准病历图片已导出：{saved}（共 {MedicalDocumentRenderer.CountPages(doc)} 页，长图）");
+                if (saved.Length > 0) ShowToast($"标准病历图片已导出：{saved}（共 {MedicalDocumentRenderer.CountPages(doc)} 页，300 DPI 长图）");
             }
         }
         catch (Exception e)

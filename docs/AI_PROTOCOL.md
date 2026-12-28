@@ -31,7 +31,7 @@
 - …
 ```
 
-**绝不发送**：患者姓名、出生地、现住址、实习医院/科室/病区、床号、记录者；API Key 仅作为 Authorization 头。`_guide.*` 引导式输入不发送。
+**绝不发送**：患者姓名、民族、出生地、现住址、实习医院/科室/病区、床号、记录者；API Key 仅作为 Authorization 头。`_guide.*` 引导式输入不发送。
 
 ## 3. 模式与输出 JSON
 
@@ -96,7 +96,10 @@
 
 - 入口条件：已配置 AI API Key 且已填写主诉（`chief.complaint`）。若主诉为空，两端提示“请先填写主诉，再开始 AI 智能问诊”，不发起请求。
 - 上下文：`buildContext(template, record, catalog)`（已隐去身份） + `【主诉】…` + `【问诊记录】`（每条形如 `1. 方向：<question>\n   医学生填写：<answer>`，来自 `record.values["_consult.log"]`）。患者姓名、地址、医院、床号、记录者不发送。
-- system 提示要求：每次只推进一个问诊方向；给出 3–6 个可点击选项（`label` 2–10 字、`hint`、`placeholder`、`inputType`、`unit`）；数值类问题 `inputType` 为 `number/decimal` 并给单位；覆盖起病与诱因、主要症状特点、伴随症状及有鉴别意义的阴性症状、诊治经过、一般情况；已问过的不重复；通常 5–10 个方向后 `finished=true`、`options=[]`、`summary` 小结、`draft` 给出从“患者……”开头的规范现病史草稿，未问及信息用 `【待核实】` 注明，不得编造。
+- system 提示要求：每次只推进一个问诊方向；给出 3–6 个可点击选项（`label` 2–10 字、`hint`、`placeholder`、`inputType`、`unit`），选项分两类：
+  - `inputType="choice"`：可直接作为回答、无需补充输入的选项（如“受凉后”“情绪激动后”“无明显诱因”“是”“否”“无”“否认”等），`placeholder` 留空，点击后直接把 label 作为回答提交并进入下一问；
+  - `inputType="text|number|decimal"`：需要补充具体内容的选项；数值类 `inputType` 为 `number/decimal` 并给单位；"其他" 等需文字说明的选项必须给 `hint`，保证不会被误判为 `choice`。
+  覆盖起病与诱因、主要症状特点、伴随症状及有鉴别意义的阴性症状、诊治经过、一般情况；已问过的不重复；通常 5–10 个方向后 `finished=true`、`options=[]`、`summary` 小结、`draft` 给出从“患者……”开头的规范现病史草稿，未问及信息用 `【待核实】` 注明，不得编造。
 - 输出 JSON：
 
 ```json
@@ -104,8 +107,9 @@
   "stage": "起病与诱因",
   "question": "当前问诊方向或问题（1-2 句）",
   "options": [
-    {"label": "受凉后", "hint": "点击后填写受凉经过与时间", "placeholder": "3天前受凉后出现发热", "inputType": "text", "unit": ""},
-    {"label": "持续时间", "hint": "填写胸痛持续多少分钟", "placeholder": "30", "inputType": "number", "unit": "分钟"}
+    {"label": "受凉后", "hint": "受凉后起病", "placeholder": "", "inputType": "choice", "unit": ""},
+    {"label": "持续时间", "hint": "填写症状已持续多久", "placeholder": "3", "inputType": "number", "unit": "天"},
+    {"label": "疼痛性质", "hint": "描述疼痛的性质", "placeholder": "压榨样、刺痛、胀痛等", "inputType": "text", "unit": ""}
   ],
   "finished": false,
   "summary": "",
@@ -113,8 +117,11 @@
 }
 ```
 
-- 解析（`AiParser.parseConsult` / `AiParser.ParseConsult`）：剥离 ``` 围栏并截取首个 `{` 到最后一个 `}`；`finished` 接受布尔或 `"true"`；`options` 兼容 `label/text/title`、`hint/description`、`placeholder/example`、`inputType/input`（映射 number/decimal/textarea/text），去重并最多 8 个；非法 JSON 时返回 `plainText` 步骤，UI 提供“重试（要求返回选项）”。
-- 交互：点击选项 → 下方出现填写区（数值型使用数字键盘并过滤字符，自动追加单位）→「提交并继续」把该问答追加到 `_consult.log` 并再次请求；`finished=true` 时展示小结与草稿，点击「写入现病史」写入 `hpi.story`（已有内容二次确认）。「重新开始」清空 `_consult.log` 并重新请求。历史记录可折叠查看。
+- 解析（`AiParser.parseConsult` / `AiParser.ParseConsult`）：剥离 ``` 围栏并截取首个 `{` 到最后一个 `}`；`finished` 接受布尔或 `"true"`；`options` 兼容 `label/text/title`、`hint/description`、`placeholder/example`、`inputType/input`；`inputType` 归一化为 `choice`（choice/quick/direct/select/boolean/yesno 或含“直接/选择”）/`number`（number/int/integer/含“整数”）/`decimal`（decimal/float/double/含“小数”）/`textarea`/`text`；**兼容启发式**：若选项为未识别的 `text` 且 `hint` 与 `placeholder` 均为空，则视为可直接提交的 `choice`；去重并最多 8 个；非法 JSON 时返回 `plainText` 步骤，UI 提供“重试（要求返回选项）”。
+- 交互：
+  - `choice` 选项带「直接下一步」标记，单击即把 `{"question": 当前问题, "answer": option.label}` 追加到 `_consult.log` 并请求下一步，无需等待输入；
+  - 其余选项点击后下方出现填写区（数值型使用数字键盘并过滤字符，自动追加单位）→「提交并继续」提交回答并再次请求；
+  - `finished=true` 时展示小结与草稿，点击「写入现病史」写入 `hpi.story`（已有内容二次确认）。「重新开始」清空 `_consult.log` 并重新请求。历史记录可折叠查看。
 
 ## 7. 在线 OCR（手写识别）
 

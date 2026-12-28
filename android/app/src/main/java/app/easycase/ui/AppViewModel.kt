@@ -11,6 +11,7 @@ import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
 import app.easycase.core.AppVersion
 import app.easycase.core.ConsultLog
+import app.easycase.core.CustomModules
 import app.easycase.core.LocalStore
 import app.easycase.core.OnlineOcrClient
 import app.easycase.core.QrSync
@@ -29,6 +30,7 @@ import app.easycase.data.ChatTurn
 import app.easycase.data.ConsultEntry
 import app.easycase.data.ConsultStep
 import app.easycase.data.PatientInfo
+import app.easycase.data.SectionDef
 import app.easycase.data.SyncConfig
 import app.easycase.data.SyncSecrets
 import app.easycase.data.SyncableSettings
@@ -104,11 +106,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
     private var saveJob: Job? = null
+    private var baseCatalog: Catalog = Catalog()
+    private var customModules: Map<String, List<SectionDef>> = emptyMap()
 
     init {
         try {
             val catalogText = app.assets.open("catalog.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val catalog = AppJson.decodeFromString(Catalog.serializer(), catalogText)
+            baseCatalog = AppJson.decodeFromString(Catalog.serializer(), catalogText)
+            customModules = store.loadCustomModules()
+            val catalog = CustomModules.merge(baseCatalog, customModules)
             val termsText = runCatching {
                 app.assets.open("terms.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
             }.getOrDefault("")
@@ -158,6 +164,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun templateFor(templateId: String): Template? = _state.value.catalog.templates.firstOrNull { it.id == templateId }
+
+    // ------------------------------------------------------------ custom modules
+
+    fun customModulesFor(templateId: String): List<SectionDef> = customModules[templateId].orEmpty()
+
+    fun saveCustomModule(templateId: String, section: SectionDef) {
+        val fallback = "m" + System.currentTimeMillis().toString(36)
+        val existingIds = customModulesFor(templateId).map { it.id }.toSet()
+        val draft = if (section.id.startsWith(CustomModules.PREFIX)) section else section.copy(
+            id = CustomModules.PREFIX + nextModuleKey(existingIds),
+        )
+        val norm = CustomModules.normalize(draft, fallback) ?: return
+        val list = customModulesFor(templateId).filter { it.id != norm.id } + norm
+        customModules = customModules + (templateId to list)
+        store.saveCustomModules(customModules)
+        rebuildCatalog()
+        showMessage("已保存自定义模块「${norm.title}」")
+    }
+
+    fun deleteCustomModule(templateId: String, sectionId: String) {
+        val list = customModulesFor(templateId).filter { it.id != sectionId }
+        customModules = if (list.isEmpty()) customModules - templateId else customModules + (templateId to list)
+        store.saveCustomModules(customModules)
+        rebuildCatalog()
+        showMessage("已删除自定义模块")
+    }
+
+    fun nextModuleKey(existing: Set<String>): String {
+        var n = existing.size + 1
+        while (true) {
+            val key = "m${System.currentTimeMillis().toString(36)}$n"
+            if (CustomModules.PREFIX + key !in existing) return key
+            n++
+        }
+    }
+
+    private fun rebuildCatalog() {
+        val merged = CustomModules.merge(baseCatalog, customModules)
+        _state.update { it.copy(catalog = merged) }
+    }
 
     // ---------------------------------------------------------------- navigation
 

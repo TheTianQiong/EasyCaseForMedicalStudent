@@ -7,11 +7,14 @@ import android.util.Base64
 import app.easycase.data.AiSettings
 import app.easycase.data.AppJson
 import app.easycase.data.CaseRecord
+import app.easycase.data.SectionDef
 import app.easycase.data.SyncConfig
 import app.easycase.data.SyncSecrets
 import app.easycase.data.SyncableSettings
 import app.easycase.data.ToolSettings
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -265,6 +268,25 @@ class LocalStore(context: Context) {
     }
 
     fun loadSettingsUpdatedAt(): String = prefs.getString(KEY_SETTINGS_UPDATED_AT, "") ?: ""
+
+    fun loadCustomModules(): Map<String, List<SectionDef>> = try {
+        val raw = prefs.getString("catalog.customModules", "") ?: ""
+        if (raw.isBlank()) emptyMap()
+        else AppJson.decodeFromString(
+            MapSerializer(String.serializer(), ListSerializer(SectionDef.serializer())),
+            raw,
+        )
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    fun saveCustomModules(modules: Map<String, List<SectionDef>>) {
+        val json = AppJson.encodeToString(
+            MapSerializer(String.serializer(), ListSerializer(SectionDef.serializer())),
+            modules,
+        )
+        prefs.edit().putString("catalog.customModules", json).apply()
+    }
 
     /** Applies settings pulled from a remote device without bumping the local change timestamp. */
     fun applySyncedSettings(s: SyncableSettings, remoteUpdatedAt: String) {

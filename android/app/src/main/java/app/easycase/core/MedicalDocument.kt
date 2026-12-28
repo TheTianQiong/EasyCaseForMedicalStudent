@@ -39,6 +39,14 @@ data class MedicalDocument(
 object MedicalDocumentBuilder {
     private fun orDash(s: String?): String = if (s.isNullOrBlank()) "—" else s.trim()
 
+    private fun formatDate(raw: String?): String {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return "____年__月__日"
+        val m = Regex("""^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(.*)$""").matchEntire(s) ?: return s
+        val (y, mo, d, rest) = m.destructured
+        return "${y}年${mo}月${d}日${rest}"
+    }
+
     fun vitalsLines(section: SectionDef, record: CaseRecord): List<String> {
         val fields = section.fields.associateBy { it.id }
         val v = record.values
@@ -59,7 +67,7 @@ object MedicalDocumentBuilder {
             val value = RecordEngine.computedValue(field, v)
             if (value.isEmpty()) continue
             val label = field.label.removeSuffix("（自动计算）")
-            others.add("$label $value" + if (field.unit.isNotBlank()) " ${field.unit}" else "")
+            others.add("$label $value" + field.unit)
         }
         val lines = mutableListOf<String>()
         if (core.isEmpty() && others.isEmpty()) {
@@ -71,58 +79,226 @@ object MedicalDocumentBuilder {
         return lines
     }
 
+    private fun applicable(section: SectionDef, p: app.easycase.data.PatientInfo) =
+        section.fields.filter { RecordEngine.isApplicable(it, p) && it.type != "computed" }
+
+    private fun valueOf(record: CaseRecord, id: String): String = record.values[id].orEmpty().trim()
+
+    private fun addPlainOrLabeled(
+        blocks: MutableList<DocBlock>,
+        title: String,
+        section: SectionDef,
+        record: CaseRecord,
+        p: app.easycase.data.PatientInfo,
+    ) {
+        val rows = applicable(section, p).map { it to valueOf(record, it.id) }
+            .filter { (f, v) -> v.isNotEmpty() || f.required }
+        if (rows.isEmpty()) return
+        blocks.add(DocBlock.Section(title))
+        if (rows.size == 1) {
+            blocks.add(DocBlock.Para("", rows[0].second.ifEmpty { "（未填写）" }))
+        } else {
+            for ((f, v) in rows) blocks.add(DocBlock.Para("${f.label}：", v.ifEmpty { "（未填写）" }))
+        }
+    }
+
     fun build(record: CaseRecord, template: Template, catalog: Catalog): MedicalDocument {
         val p = record.patient
         val patientName = p.name.trim().ifEmpty { "未命名患者" }
         val blocks = mutableListOf<DocBlock>()
-        blocks.add(DocBlock.Title("入 院 记 录", template.name))
+        blocks.add(DocBlock.Title("入 院 记 录", ""))
 
         val gender = catalog.patientFields.genders.firstOrNull { it.code == p.gender }?.label ?: "—"
         val unit = catalog.patientFields.ageUnits.firstOrNull { it.code == p.ageUnit }?.label ?: ""
         val age = (p.age.trim() + unit).trim()
-        val deptParts = listOf(p.institution.trim(), p.ward.trim(), p.bedNo.trim()).filter { it.isNotEmpty() }
-        blocks.add(DocBlock.Info("姓名：${orDash(p.name)}    性别：$gender    年龄：${orDash(age)}    婚姻：${orDash(p.maritalStatus)}"))
-        blocks.add(DocBlock.Info("职业：${orDash(p.occupation)}    出生地：${orDash(p.birthPlace)}"))
-        blocks.add(DocBlock.Info("现住址：${orDash(p.address)}"))
-        blocks.add(DocBlock.Info("入院日期：${orDash(p.admissionDate)}    记录日期：${orDash(p.recordDate)}    病史陈述者：${orDash(p.source)}（${orDash(p.reliability)}）"))
-        blocks.add(DocBlock.Info("科室/病区/床号：${orDash(deptParts.joinToString(" "))}    记录者：${orDash(p.recorder)}"))
+        val deptParts = listOf(p.institution.trim(), p.ward.trim(), p.bedNo.trim())
+            .filter { it.isNotEmpty() }
+        blocks.add(DocBlock.Info("姓　　名：${orDash(p.name)}    性　　别：$gender    年　　龄：${orDash(age)}    民　　族：${orDash(p.ethnicity)}"))
+        blocks.add(DocBlock.Info("婚　　姻：${orDash(p.maritalStatus)}    出 生 地：${orDash(p.birthPlace)}    职　　业：${orDash(p.occupation)}"))
+        blocks.add(DocBlock.Info("入院日期：${formatDate(p.admissionDate)}    记录日期：${formatDate(p.recordDate)}"))
+        blocks.add(DocBlock.Info("病史陈述者：${orDash(p.source)}（可靠程度：${orDash(p.reliability)}）"))
+        blocks.add(DocBlock.Info("现 住 址：${orDash(p.address)}"))
+        if (deptParts.isNotEmpty() || p.recorder.trim().isNotEmpty()) {
+            blocks.add(DocBlock.Info("科室/病区/床号：${orDash(deptParts.joinToString(" "))}    记录者：${orDash(p.recorder)}"))
+        }
 
-        for (section in template.sections) {
-            if (section.id == "vitals") {
-                blocks.add(DocBlock.Section("生命体征"))
-                vitalsLines(section, record).forEach { blocks.add(DocBlock.Para("", it)) }
-                continue
-            }
-            val fields = section.fields.filter { RecordEngine.isApplicable(it, p) && it.type != "computed" }
-            if (fields.isEmpty()) continue
-            val sectionTitle = if (section.id == "repro" && p.gender != "female") "婚育史" else section.title
-            if (fields.size == 1) {
-                val f = fields[0]
-                val value = record.values[f.id].orEmpty().trim()
-                val title = when (section.id) {
-                    "chief" -> "主诉"
-                    "hpi" -> "现病史"
-                    "aux" -> "辅助检查"
-                    "repro" -> sectionTitle
-                    else -> section.title
+        val byId = template.sections.associateBy { it.id }
+
+        // 主诉
+        byId["chief"]?.let { addPlainOrLabeled(blocks, "主诉", it, record, p) }
+
+        // 现病史（并将各科室专科问诊 *_focus 作为补充段落归入现病史）
+        val focusSections = template.sections.filter { it.id.endsWith("_focus") }
+        val hpiSection = byId["hpi"]
+        if (hpiSection != null || focusSections.isNotEmpty()) {
+            blocks.add(DocBlock.Section("现病史"))
+            if (hpiSection != null) {
+                val rows = applicable(hpiSection, p).map { it to valueOf(record, it.id) }
+                    .filter { (f, v) -> v.isNotEmpty() || f.required }
+                if (rows.isEmpty()) {
+                    blocks.add(DocBlock.Para("", "（未填写）"))
+                } else if (rows.size == 1) {
+                    blocks.add(DocBlock.Para("", rows[0].second.ifEmpty { "（未填写）" }))
+                } else {
+                    for ((f, v) in rows) blocks.add(DocBlock.Para("${f.label}：", v.ifEmpty { "（未填写）" }))
                 }
-                blocks.add(DocBlock.Section(title))
-                blocks.add(DocBlock.Para("", value.ifEmpty { "（未填写）" }))
             } else {
-                val lines = mutableListOf<Pair<String, String>>()
-                for (f in fields) {
-                    val value = record.values[f.id].orEmpty().trim()
-                    if (value.isEmpty() && !f.required) continue
-                    lines.add(f.label to value.ifEmpty { "（未填写）" })
+                blocks.add(DocBlock.Para("", "（未填写）"))
+            }
+            for (sec in focusSections) {
+                for (f in applicable(sec, p)) {
+                    val v = valueOf(record, f.id)
+                    if (v.isEmpty() && !f.required) continue
+                    blocks.add(DocBlock.Para("${f.label}：", v.ifEmpty { "（未填写）" }))
                 }
-                if (lines.isEmpty()) continue
-                blocks.add(DocBlock.Section(sectionTitle))
-                for ((label, value) in lines) blocks.add(DocBlock.Para("$label：", value))
             }
         }
+
+        // 既往史、个人史、婚育史/月经史、家族史及儿科等标准病史章节
+        val specialIds = setOf("chief", "hpi", "vitals", "pe", "aux", "diagnosis", "plan")
+        for (sec in template.sections) {
+            if (sec.id in specialIds || sec.id.endsWith("_focus") || sec.id.endsWith("_exam") || sec.id.startsWith("custom.")) continue
+            if (sec.id == "repro") {
+                val fields = applicable(sec, p)
+                if (fields.isEmpty()) continue
+                val marital = fields.firstOrNull { it.id == "repro.marital" } ?: fields.firstOrNull()
+                val menstrual = fields.firstOrNull { it.id == "repro.menstrual" }
+                val mv = marital?.let { valueOf(record, it.id) }.orEmpty()
+                if (marital != null && (mv.isNotEmpty() || marital.required)) {
+                    blocks.add(DocBlock.Section("婚育史"))
+                    blocks.add(DocBlock.Para("", mv.ifEmpty { "（未填写）" }))
+                }
+                if (p.gender == "female" && menstrual != null) {
+                    val fv = valueOf(record, menstrual.id)
+                    if (fv.isNotEmpty() || menstrual.required) {
+                        blocks.add(DocBlock.Section("月经史"))
+                        blocks.add(DocBlock.Para("", fv.ifEmpty { "（未填写）" }))
+                    }
+                }
+                continue
+            }
+            val title = when (sec.id) {
+                "family", "peds_family" -> "家族史"
+                "peds_birth" -> "出生史"
+                "peds_feed" -> "喂养史"
+                "peds_growth" -> "生长发育及预防接种史"
+                "past" -> "既往史"
+                "personal" -> "个人史"
+                else -> sec.title
+            }
+            addPlainOrLabeled(blocks, title, sec, record, p)
+        }
+
+        // 体格检查：生命体征 + 系统体格检查合并为一个标准章节
+        val vitalsSection = byId["vitals"]
+        val peSection = byId["pe"]
+        val peRows = if (peSection != null) {
+            applicable(peSection, p).map { it to valueOf(record, it.id) }
+                .filter { (f, v) -> v.isNotEmpty() || f.required }
+        } else emptyList()
+        if (vitalsSection != null || peRows.isNotEmpty()) {
+            blocks.add(DocBlock.Section("体格检查"))
+            if (vitalsSection != null) {
+                vitalsLines(vitalsSection, record).forEach { blocks.add(DocBlock.Para("", it)) }
+            }
+            for ((f, v) in peRows) blocks.add(DocBlock.Para("${f.label}：", v.ifEmpty { "（未填写）" }))
+        }
+
+        // 专科情况：汇总各科室 *_exam 章节
+        val examRows = mutableListOf<Pair<String, String>>()
+        for (sec in template.sections.filter { it.id.endsWith("_exam") }) {
+            for (f in applicable(sec, p)) {
+                val v = valueOf(record, f.id)
+                if (v.isEmpty() && !f.required) continue
+                examRows.add(f.label to v.ifEmpty { "（未填写）" })
+            }
+        }
+        if (examRows.isNotEmpty()) {
+            blocks.add(DocBlock.Section("专科情况"))
+            for ((label, v) in examRows) blocks.add(DocBlock.Para("$label：", v))
+        }
+
+        // 辅助检查
+        byId["aux"]?.let { sec ->
+            val rows = applicable(sec, p).map { it to valueOf(record, it.id) }
+                .filter { (f, v) -> v.isNotEmpty() || f.required }
+            if (rows.isNotEmpty()) {
+                blocks.add(DocBlock.Section("辅助检查"))
+                if (rows.size == 1) {
+                    blocks.add(DocBlock.Para("", rows[0].second.ifEmpty { "（未填写）" }))
+                } else {
+                    for ((f, v) in rows) blocks.add(DocBlock.Para("${f.label}：", v.ifEmpty { "（未填写）" }))
+                }
+            }
+        }
+
+        // 诊断：初步诊断 / 诊断依据 / 鉴别诊断
+        byId["diagnosis"]?.let { sec ->
+            val fields = applicable(sec, p)
+            val byField = fields.associateBy { it.id }
+            val known = setOf("diag.primary", "diag.basis", "diag.differential")
+            val primary = byField["diag.primary"]
+            if (primary != null) {
+                val v = valueOf(record, primary.id)
+                if (v.isNotEmpty() || primary.required) {
+                    blocks.add(DocBlock.Section("初步诊断"))
+                    blocks.add(DocBlock.Para("", v.ifEmpty { "（未填写）" }))
+                }
+            }
+            val basis = byField["diag.basis"]
+            if (basis != null) {
+                val v = valueOf(record, basis.id)
+                if (v.isNotEmpty() || basis.required) {
+                    blocks.add(DocBlock.Section("诊断依据"))
+                    blocks.add(DocBlock.Para("", v.ifEmpty { "（未填写）" }))
+                }
+            }
+            val diff = byField["diag.differential"]
+            if (diff != null) {
+                val v = valueOf(record, diff.id)
+                if (v.isNotEmpty() || diff.required) {
+                    blocks.add(DocBlock.Section("鉴别诊断"))
+                    blocks.add(DocBlock.Para("", v.ifEmpty { "（未填写）" }))
+                }
+            }
+            for (f in fields.filter { it.id !in known }) {
+                val v = valueOf(record, f.id)
+                if (v.isEmpty() && !f.required) continue
+                blocks.add(DocBlock.Section(f.label.ifBlank { "诊断" }))
+                blocks.add(DocBlock.Para("", v.ifEmpty { "（未填写）" }))
+            }
+        }
+
+        // 诊疗计划
+        byId["plan"]?.let { sec ->
+            val rows = applicable(sec, p).map { it to valueOf(record, it.id) }
+                .filter { (f, v) -> v.isNotEmpty() || f.required }
+            if (rows.isNotEmpty()) {
+                blocks.add(DocBlock.Section("诊疗计划"))
+                if (rows.size == 1) {
+                    blocks.add(DocBlock.Para("", rows[0].second.ifEmpty { "（未填写）" }))
+                } else {
+                    for ((f, v) in rows) blocks.add(DocBlock.Para("${f.label}：", v.ifEmpty { "（未填写）" }))
+                }
+            }
+        }
+
+        // 自定义模块（用户模板扩展，如案例摘要、学习收获、带教点评等）
+        for (sec in template.sections.filter { it.id.startsWith("custom.") }) {
+            val rows = applicable(sec, p).map { it to valueOf(record, it.id) }
+                .filter { (f, v) -> v.isNotEmpty() || f.required }
+            if (rows.isEmpty()) continue
+            blocks.add(DocBlock.Section(sec.title.ifBlank { "自定义模块" }))
+            if (rows.size == 1) {
+                blocks.add(DocBlock.Para("", rows[0].second.ifEmpty { "（未填写）" }))
+            } else {
+                for ((f, v) in rows) blocks.add(DocBlock.Para("${f.label}：", v.ifEmpty { "（未填写）" }))
+            }
+        }
+
         blocks.add(DocBlock.Spacer(18f))
-        blocks.add(DocBlock.Sign("记录者签名：" + p.recorder.trim().ifEmpty { "________________" }))
-        blocks.add(DocBlock.Sign("日期：" + p.recordDate.trim().ifEmpty { "________________" }))
+        blocks.add(DocBlock.Sign("医师签名：" + p.recorder.trim().ifEmpty { "________________" }))
+        blocks.add(DocBlock.Sign("日期：" + formatDate(p.recordDate)))
         return MedicalDocument(patientName, template.name, template.accent, blocks)
     }
 }
@@ -134,15 +310,17 @@ object MedicalDocumentBuilder {
 object MedicalDocumentRenderer {
     private const val PAGE_W = 595.28f
     private const val PAGE_H = 841.89f
-    private const val LEFT = 54f
-    private const val RIGHT = 54f
+    private const val LEFT = 56f
+    private const val RIGHT = 56f
     private const val CONTENT_W = PAGE_W - LEFT - RIGHT
     private const val TOP_FIRST = 54f
-    private const val TOP_NEXT = 56f
+    private const val TOP_NEXT = 58f
     private const val BOTTOM = 786f
-    private const val LINE_H = 16.9f
-    private const val PNG_SCALE = 2.0f
-    private const val PNG_GAP = 24
+    private const val LINE_H = 18.4f
+    private const val BODY_SIZE = 10.8f
+    private const val FIRST_INDENT = BODY_SIZE * 2f
+    private const val PNG_DPI = 300f
+    private const val PNG_GAP = 36
 
     private sealed class Op
     private data class TextOp(val x: Float, val baseline: Float, val text: String, val paint: Paint) : Op()
@@ -150,35 +328,34 @@ object MedicalDocumentRenderer {
 
     private enum class Style { TITLE, SUBTITLE, INFO, SECTION, BODY, BOLD, SMALL, HEADER }
 
-    private class Styles(accentHex: String) {
-        val accent: Int = try { Color.parseColor(accentHex) } catch (_: Exception) { Color.rgb(15, 118, 110) }
-        val accentSoft: Int = Color.argb(110, Color.red(accent), Color.green(accent), Color.blue(accent))
-        val text: Int = Color.rgb(17, 24, 39)
-        val muted: Int = Color.rgb(107, 114, 128)
-        val rule: Int = Color.rgb(209, 213, 219)
+    private class Styles {
+        val text: Int = Color.rgb(17, 17, 17)
+        val muted: Int = Color.rgb(70, 70, 70)
+        val rule: Int = Color.rgb(30, 30, 30)
         private val paints = mutableMapOf<Style, Paint>()
 
         fun paint(style: Style): Paint = paints.getOrPut(style) {
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 val (size, bold, color) = when (style) {
-                    Style.TITLE -> Triple(21f, true, accent)
+                    Style.TITLE -> Triple(20f, true, text)
                     Style.SUBTITLE -> Triple(10.5f, false, muted)
-                    Style.INFO -> Triple(10.2f, false, text)
-                    Style.SECTION -> Triple(12.5f, true, accent)
-                    Style.BODY -> Triple(10.5f, false, text)
-                    Style.BOLD -> Triple(10.5f, true, text)
-                    Style.SMALL -> Triple(8f, false, muted)
-                    Style.HEADER -> Triple(8.5f, false, muted)
+                    Style.INFO -> Triple(10.6f, false, text)
+                    Style.SECTION -> Triple(11.6f, true, text)
+                    Style.BODY -> Triple(BODY_SIZE, false, text)
+                    Style.BOLD -> Triple(BODY_SIZE, true, text)
+                    Style.SMALL -> Triple(8.6f, false, muted)
+                    Style.HEADER -> Triple(9f, false, muted)
                 }
                 textSize = size
                 this.color = color
-                typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+                // 标准病历采用宋体（Android serif 映射到 Noto Serif CJK / 思源宋体）黑色正文
+                typeface = Typeface.create("serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
             }
         }
     }
 
     private class Layout(val doc: MedicalDocument) {
-        val styles = Styles(doc.accentHex)
+        val styles = Styles()
         val pages = mutableListOf<MutableList<Op>>()
         private var page = mutableListOf<Op>()
         private var y = TOP_FIRST
@@ -231,27 +408,36 @@ object MedicalDocumentRenderer {
             return tokens
         }
 
-        private fun wrap(text: String, style: Style, width: Float): List<String> {
+        private fun wrap(text: String, style: Style, firstWidth: Float, restWidth: Float = firstWidth): List<String> {
             val result = mutableListOf<String>()
             val paragraphs = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
             for (paragraph in paragraphs) {
                 val cur = StringBuilder()
                 var curW = 0f
+                var firstLine = true
+                fun limit(): Float = if (firstLine) firstWidth else restWidth
+                fun flush() {
+                    result.add(cur.toString().trimEnd())
+                    cur.clear()
+                    curW = 0f
+                    firstLine = false
+                }
+                fun isClosingPunct(tok: String): Boolean = tok.length == 1 && tok[0] in "，。、；：？！）】》」』”’"
                 for (tok in tokenize(paragraph)) {
-                    if (tok == "\n") { result.add(cur.toString().trimEnd()); cur.clear(); curW = 0f; continue }
+                    if (tok == "\n") { flush(); continue }
                     val tw = measure(tok, style)
                     if (tok == " ") {
                         if (cur.isEmpty()) continue
-                        if (curW + tw > width) { result.add(cur.toString().trimEnd()); cur.clear(); curW = 0f; continue }
+                        if (curW + tw > limit()) { flush(); continue }
                         cur.append(' '); curW += tw; continue
                     }
-                    if (curW + tw > width && cur.isNotEmpty()) {
-                        result.add(cur.toString().trimEnd()); cur.clear(); curW = 0f
-                    }
-                    if (tw > width) {
+                    // 行首避头点：句读等收尾标点不另起一行
+                    if (curW + tw > limit() && cur.isNotEmpty() && !isClosingPunct(tok)) flush()
+                    val lim = limit()
+                    if (tw > lim) {
                         for (ch in tok) {
                             val cw = measure(ch.toString(), style)
-                            if (curW + cw > width && cur.isNotEmpty()) { result.add(cur.toString()); cur.clear(); curW = 0f }
+                            if (curW + cw > limit() && cur.isNotEmpty()) flush()
                             cur.append(ch); curW += cw
                         }
                     } else { cur.append(tok); curW += tw }
@@ -269,62 +455,70 @@ object MedicalDocumentRenderer {
                 when (val block = blocks[i]) {
                     is DocBlock.Title -> {
                         val tw = measure(block.title, Style.TITLE)
-                        addText((PAGE_W - tw) / 2f, y, 29f, block.title, Style.TITLE)
-                        y += 31f
-                        val sw = measure(block.subtitle, Style.SUBTITLE)
-                        addText((PAGE_W - sw) / 2f, y, 15f, block.subtitle, Style.SUBTITLE)
-                        y += 16f
-                        addRule(LEFT, y + 1f, PAGE_W - RIGHT, 1.25f, styles.accent)
-                        addRule(LEFT, y + 4.2f, PAGE_W - RIGHT, 0.45f, styles.accentSoft)
+                        addText((PAGE_W - tw) / 2f, y, 28f, block.title, Style.TITLE)
+                        y += 30f
+                        if (block.subtitle.isNotBlank()) {
+                            val sw = measure(block.subtitle, Style.SUBTITLE)
+                            addText((PAGE_W - sw) / 2f, y, 15f, block.subtitle, Style.SUBTITLE)
+                            y += 16f
+                        }
+                        // 标准病历标题下方双横线（黑色）
+                        addRule(LEFT, y + 1f, PAGE_W - RIGHT, 1.1f, styles.rule)
+                        addRule(LEFT, y + 4.2f, PAGE_W - RIGHT, 0.4f, styles.rule)
                         y += 16f
                     }
                     is DocBlock.Info -> {
                         for (line in wrap(block.text, Style.INFO, CONTENT_W)) {
-                            ensure(15.8f)
-                            addText(LEFT, y, 16.2f, line, Style.INFO)
-                            y += 16.4f
+                            ensure(16.4f)
+                            addText(LEFT, y, 16.8f, line, Style.INFO)
+                            y += 16.8f
                         }
                         val nextIsInfo = i + 1 < blocks.size && blocks[i + 1] is DocBlock.Info
-                        if (!nextIsInfo) {
-                            y += 3f
-                            addRule(LEFT, y, PAGE_W - RIGHT, 0.6f, styles.rule)
-                            y += 13f
-                        }
+                        if (!nextIsInfo) y += 8f
                     }
                     is DocBlock.Section -> {
-                        if (y + 62f > BOTTOM) newPage() else y += 8f
-                        addText(LEFT, y, 20f, block.title, Style.SECTION)
-                        y += 21f
-                        addRule(LEFT, y, PAGE_W - RIGHT, 0.7f, styles.accentSoft)
-                        y += 9f
+                        if (y + 48f > BOTTOM) newPage() else y += 5f
+                        addText(LEFT, y, 19.5f, block.title, Style.SECTION)
+                        y += 20.5f
                     }
                     is DocBlock.Para -> {
-                        val indent = if (block.prefix.isEmpty()) 21f else 0f
-                        val prefixW = if (block.prefix.isNotEmpty()) measure(block.prefix, Style.BOLD) else 0f
-                        val wrapWidth = max(40f, CONTENT_W - indent - prefixW)
-                        val lines = wrap(block.text, Style.BODY, wrapWidth)
-                        if (block.prefix.isEmpty() && lines.size == 1 && lines[0].isEmpty()) { i++; continue }
-                        if (y + LINE_H > BOTTOM) newPage()
-                        for ((li, line) in lines.withIndex()) {
+                        val sourceParas = block.text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+                        for ((pi, paraText) in sourceParas.withIndex()) {
+                            val prefix = if (pi == 0) block.prefix else ""
+                            val prefixW = if (prefix.isNotEmpty()) measure(prefix, Style.BOLD) else 0f
+                            val firstWidth = max(60f, CONTENT_W - FIRST_INDENT - prefixW)
+                            val lines = wrap(paraText, Style.BODY, firstWidth, CONTENT_W)
+                            if (prefix.isEmpty() && lines.size == 1 && lines[0].isEmpty()) {
+                                // 保留多行内容中的空行，单个空段落则跳过
+                                if (sourceParas.size > 1 && pi != sourceParas.lastIndex) {
+                                    if (y + LINE_H > BOTTOM) newPage()
+                                    y += LINE_H
+                                }
+                                continue
+                            }
                             if (y + LINE_H > BOTTOM) newPage()
-                            val hasPrefix = li == 0 && block.prefix.isNotEmpty()
-                            if (hasPrefix) addText(LEFT + indent, y, LINE_H, block.prefix, Style.BOLD)
-                            val x = LEFT + indent + if (hasPrefix) prefixW else 0f
-                            addText(x, y, LINE_H, line, Style.BODY)
-                            y += LINE_H
+                            for ((li, line) in lines.withIndex()) {
+                                if (y + LINE_H > BOTTOM) newPage()
+                                if (li == 0) {
+                                    if (prefix.isNotEmpty()) addText(LEFT + FIRST_INDENT, y, LINE_H, prefix, Style.BOLD)
+                                    addText(LEFT + FIRST_INDENT + prefixW, y, LINE_H, line, Style.BODY)
+                                } else {
+                                    addText(LEFT, y, LINE_H, line, Style.BODY)
+                                }
+                                y += LINE_H
+                            }
                         }
-                        y += 3f
+                        y += 2.5f
                     }
                     is DocBlock.Spacer -> {
-                        y += block.height
-                        if (y + 22f > BOTTOM) newPage()
+                        if (y + block.height + 44f > BOTTOM) newPage() else y += block.height
                     }
                     is DocBlock.Sign -> {
-                        // Keep the record-keeper signature and date together on the same page.
-                        if (i == 0 || blocks[i - 1] !is DocBlock.Sign) ensure(40f) else ensure(19f)
+                        // Keep the physician signature and date together on the same page.
+                        if (i == 0 || blocks[i - 1] !is DocBlock.Sign) ensure(46f) else ensure(20f)
                         val w = measure(block.text, Style.BODY)
-                        addText(PAGE_W - RIGHT - w, y, 16f, block.text, Style.BODY)
-                        y += 17.5f
+                        addText(PAGE_W - RIGHT - w, y, 18.4f, block.text, Style.BODY)
+                        y += 20f
                     }
                 }
                 i++
@@ -347,25 +541,22 @@ object MedicalDocumentRenderer {
             // Running header on continuation pages
             if (pageIndex > 0) {
                 val header = styles.paint(Style.HEADER)
-                canvas.drawText("入 院 记 录 · ${doc.templateName}", LEFT, 34f, header)
+                canvas.drawText("入 院 记 录", LEFT, 34f, header)
                 val right = "姓名：${doc.patientName}"
                 canvas.drawText(right, PAGE_W - RIGHT - header.measureText(right), 34f, header)
-                val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = styles.rule; strokeWidth = 0.6f }
-                canvas.drawLine(LEFT, 43f, PAGE_W - RIGHT, 43f, hp)
+                val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = styles.muted; strokeWidth = 0.5f }
+                canvas.drawLine(LEFT, 42f, PAGE_W - RIGHT, 42f, hp)
             }
-            // Footer
+            // Footer: centered page number only (standard record layout, no branding)
             val footer = styles.paint(Style.SMALL)
-            val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = styles.rule; strokeWidth = 0.6f }
-            canvas.drawLine(LEFT, PAGE_H - 50f, PAGE_W - RIGHT, PAGE_H - 50f, fp)
-            canvas.drawText("易病历 EasyCase 导出 · 仅供教学与病历书写训练", LEFT, PAGE_H - 36f, footer)
             val pageText = "第 ${pageIndex + 1} 页 / 共 ${pages.size} 页"
-            canvas.drawText(pageText, PAGE_W - RIGHT - footer.measureText(pageText), PAGE_H - 36f, footer)
+            canvas.drawText(pageText, (PAGE_W - footer.measureText(pageText)) / 2f, PAGE_H - 36f, footer)
         }
     }
 
     private fun layoutOf(doc: MedicalDocument): Layout = Layout(doc).also { it.build() }
 
-    /** Multi-page A4 PDF. */
+    /** Multi-page A4 PDF (vector text, resolution-independent). */
     fun renderPdf(doc: MedicalDocument): ByteArray {
         val layout = layoutOf(doc)
         val pdf = PdfDocument()
@@ -385,22 +576,21 @@ object MedicalDocumentRenderer {
         }
     }
 
-    /** All pages stacked vertically as one PNG long image (2x = 144 dpi equivalent). */
-    fun renderPng(doc: MedicalDocument): ByteArray {
-        val layout = layoutOf(doc)
-        val pw = ceil(PAGE_W * PNG_SCALE).toInt()
-        val ph = ceil(PAGE_H * PNG_SCALE).toInt()
-        val totalH = layout.pages.size * ph + (layout.pages.size - 1) * PNG_GAP
+    private fun renderPngScaled(layout: Layout, dpi: Float, gap: Int): ByteArray {
+        val scale = dpi / 72f
+        val pw = ceil(PAGE_W * scale).toInt()
+        val ph = ceil(PAGE_H * scale).toInt()
+        val totalH = layout.pages.size * ph + (layout.pages.size - 1) * gap
         val bitmap = Bitmap.createBitmap(pw, totalH, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.rgb(229, 231, 235))
             for (i in layout.pages.indices) {
                 canvas.save()
-                canvas.translate(0f, (i * (ph + PNG_GAP)).toFloat())
+                canvas.translate(0f, (i * (ph + gap)).toFloat())
                 canvas.clipRect(0f, 0f, pw.toFloat(), ph.toFloat())
                 canvas.drawColor(Color.WHITE)
-                canvas.scale(PNG_SCALE, PNG_SCALE)
+                canvas.scale(scale, scale)
                 layout.drawPage(canvas, i)
                 canvas.restore()
             }
@@ -409,6 +599,16 @@ object MedicalDocumentRenderer {
             return out.toByteArray()
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    /** All pages stacked vertically as one long PNG (300 dpi by default, falls back to 200 dpi if memory is tight). */
+    fun renderPng(doc: MedicalDocument): ByteArray {
+        val layout = layoutOf(doc)
+        return try {
+            renderPngScaled(layout, PNG_DPI, PNG_GAP)
+        } catch (_: OutOfMemoryError) {
+            renderPngScaled(layout, 200f, 24)
         }
     }
 

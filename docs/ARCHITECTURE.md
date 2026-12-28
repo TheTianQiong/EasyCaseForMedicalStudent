@@ -72,10 +72,10 @@
   - **AI 助手为右侧滑出抽屉（560 DIP）**，点击遮罩或“收起 AI 面板”关闭，不挤压病历表单；进入编辑器时隐藏 NavigationView 的汉堡按钮，只保留页面返回按钮，避免位置冲突。
 - 字段同步：`FieldBinding` 维护 `TextBox` 或 chip 面板，外部修改（快捷短语、一键正常、清空、AI patch、OCR 填入）与用户输入都走同一套更新/刷新逻辑，避免全页重建导致焦点丢失；输入停顿 550 ms 后增量刷新自动检查面板。
 - 存储：`%LOCALAPPDATA%\EasyCase\cases.json`、`settings.json`、`secrets.dat`（DPAPI）。450 ms 防抖保存；窗口关闭时 Flush。
-- 标准病历导出：GDI+ 以 144 dpi 渲染每页（1191×1684 px，`System.Drawing.Common 9.0.0`）：
-  - PNG：各页纵向拼接成长图；
-  - PDF：每页编码为 JPEG（质量 92）后由内置 PDF 1.4 写入器封装为 595.28×841.89 pt 的 A4 多页 PDF（无需嵌入字体，规避中文字体授权与乱码问题）；
-  - 排版常量/分页与 Android 版保持一致（54 pt 页边距、标题/信息栏/章节标题与下划线、首行缩进、续页页眉、页脚页码、记录者签名与日期同页）。
+- 标准病历导出：GDI+ 以 300 dpi 渲染每页（2480×3508 px，`System.Drawing.Common 9.0.0`）：
+  - PNG：逐页渲染并直接绘制到整张长图画布（避免同时持有全部页面位图，降低峰值内存）；
+  - PDF：每页编码为 JPEG（质量 95）后由内置 PDF 1.4 写入器封装为 595.28×841.89 pt 的 A4 多页 PDF（图像 2480×3508，无需嵌入字体，规避中文字体授权与乱码问题）；
+  - 版式与 Android 版保持一致（宋体、双横线标题、患者信息栏、标准章节合并、首行缩进、行首避头点、续页页眉、居中页码、医师签名与日期同页）。
 - 拍照识病历：`CameraCaptureUI`（失败自动回退图片选择器）或 `FileOpenPicker` → `Windows.Media.Ocr`（优先 `zh-Hans-CN`）→ 去除 Windows OCR 在汉字间插入的空格并归一化部分标点 → 可编辑文本对话框 → “AI 整理并完善病历”或“填入现病史”。
 - 更新：`UpdateService`（Release-Pages 检查/下载/校验/解压/启动更新脚本）+ `UpdateDialog`（进度条、错误重试、强制更新不显示“稍后”）+ `SettingsPage` 中的渠道/自动检查设置。
 
@@ -104,3 +104,10 @@
   - 远端文件：`records.json`（`BackupEnvelope`）与 `settings.json`（`SyncSettingsDoc`）；`SyncableSettings` 可含 `aiApiKey/ocrApiKey/voiceApiKey/apiKeysIncluded`（仅当同步配置 `syncApiKeys=true` 时写入）；应用远端设置时仅当 `apiKeysIncluded=true` 才更新本机加密密钥。同步凭证不进入远端文件。
   - 存储：Android SharedPreferences + Keystore（同步密钥别名 `easycase_sync_v1`）；Windows `sync.json` + DPAPI `sync-secrets.dat`。Android `AppViewModel.syncNow/testSync` 与 Windows `SettingsPage.SyncNowAsync/TestSyncAsync` 负责探测/同步与刷新；两端启动时若开启自动同步则静默执行一次。
 - **电脑 → 手机扫码同步设置**：`QrSync`（`core/QrSync.kt` / `Core/QrSync.cs`）模型 `QrPayload{v,k,t,s}` + 紧凑字段 `QrSettingsData`（tm/tc/ap/au/am/at/uc/ac/op/ou/om/vp/vu/vm/sp/wu/wn/wd/se/sr/sb/sx/sl/rr/rs/ra/sk/ak/ok/vk/wp/ka/ks），JSON 经 gzip + Base64URL（无填充）编码并加前缀 `ECASE1:`。Windows 使用 QRCoder 1.6.0 生成 PNG（ECC L，8 px/模块，约 680×680）；二维码默认隐藏，点击「显示二维码」才生成，离开页面重置；默认 `includeSecrets=true` 写入 AI/OCR/语音 Key 及 WebDAV 密码、S3 AK/SK（可取消勾选只同步非密钥设置）。Android 使用 ZXing core 3.5.3 从相机/相册图片离线识别（Hybrid/GlobalHistogram + 反色重试），也可直接粘贴同步码；`AppViewModel.applyQrSync` 合并应用非密钥设置与（若存在）密钥/凭证，未包含的字段保持本机值。
+
+## 8. 0.3.0 新增能力
+
+- **标准病历版式与 300 DPI 导出**：重写两端 `MedicalDocumentBuilder` / `MedicalDocumentRenderer`（Android `core/MedicalDocument.kt`、Windows `Core/MedicalDocument.cs` + `MedicalDocumentRenderer.cs`），按《病历书写基本规范》入院记录格式输出：宋体黑色正文、居中双横线标题、患者信息栏（新增 `ethnicity` 民族）、主诉/现病史（并入专科问诊 `*_focus`）/既往史/个人史/婚育史/月经史/家族史/体格检查（合并生命体征与 `pe`）/专科情况（合并所有 `*_exam`）/辅助检查/初步诊断/诊断依据/鉴别诊断/诊疗计划/自定义模块、医师签名与日期、续页「入院记录 + 姓名」页眉与居中页码。新增首行缩进 2 字符、多行按段落缩进、行首避头点、章节标题不与正文分离、签名两行不拆页。PNG 与 Windows PDF 页图均为 300 DPI（2480×3508 px/页），Android PDF 为矢量文本且 PNG 在内存不足时自动回退 200 DPI，Windows PDF JPEG 质量 95。
+- **模板自定义模块**：新增纯逻辑 `core/CustomModules.kt` / `Core/CustomModules.cs`（CoreCheck 同步编译并测试）：`normalize` 规范化模块/字段 ID（`custom.<key>.fN`）、字段类型与选项；`merge` 将每模板自定义章节追加到有效 catalog（不修改内置 `catalog.json`）。持久化：Android `LocalStore` SharedPreferences `catalog.customModules` + `AppViewModel.baseCatalog/customModules/rebuildCatalog/saveCustomModule/deleteCustomModule`；Windows `AppStore` 的 `_baseCatalog/_customTemplateModules` + `custom-modules.json` + `SaveCustomModule/DeleteCustomModule`。UI：Android `TemplatesScreen` + 独立 `CustomModuleDialog.kt`（对话框内管理已有模块、快捷预设“案例摘要/学习收获/带教点评/空白模块”、字段编辑：名称/填写方式 text/textarea/number/decimal/select/multi/必填/提示/示例/单位/选项）；Windows `TemplatesPage` 切到页内管理视图（`OpenCustomManager/BuildCustomManager`），支持编辑/删除/快捷预设/字段增删与类型切换。自定义字段参与进度、本地检查、AI 上下文与标准病历导出（位于诊疗计划之后、签名之前）。
+- **现病史示例 `{{num}}` 数字占位**：12 个模板的 `hpiSuggestions` 中所有数值型示例改为 `{{num}}`（如 `患者于{{num}}天前无明显诱因出现`、`持续{{num}}分钟/小时`）。两端 `RecordEngine` 新增 `NUM_TOKEN`/`NumToken`、`hasNumToken`/`HasNumToken`、`countNumTokens`/`CountNumTokens`、`displayTemplate`/`DisplayTemplate`（替换为 `（数字）`）、`numTokenUnitHint`/`NumTokenUnitHint`（正则识别占位后的 `小时/分钟/mmHg/℃/天/年…` 作为对话框单位）、`fillNumTokens`/`FillNumTokens`（按顺序替换）。Android `EditorScreen.SuggestionRow` 与 Windows `EditorPage.FillNumberTokensAsync` 点击含占位符的示例时弹出数字键盘依次收集每个数字（标题 `输入数字（i/total）`、带单位提示、限制数字/小数点长度），填入模板后按普通示例应用规则写入字段；字段占位符/提示与引导式步骤中同样显示 `（数字）`。
+- **AI 智能问诊 `choice` 选项直接下一步**：提示词新增 `inputType="choice"` 语义（可直接作为回答的常见方向，placeholder 留空；需要补充内容的选项仍为 `text/number/decimal` 并带 `hint`）。解析器支持 `choice/quick/direct/select/boolean/yesno` 等别名与启发式（`text` 且 `hint`、`placeholder` 均为空 → `choice`）。Android `HpiConsultPanel` 与 Windows `EditorPage.Consult.cs` 为 choice 选项显示「直接下一步」标记，点击后直接以 `option.label` 调用 `consultSubmit`/`ConsultSubmitAsync`，不再显示输入框；其他选项保持“选中 → 填写 → 提交”。
