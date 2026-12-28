@@ -1151,7 +1151,7 @@ private fun TermsDetail(state: AppState) {
         }
         return
     }
-    TermsBody(state.termsDoc)
+    TermsBody(state.termsDoc, scrollable = false)
 }
 
 @Composable

@@ -1,6 +1,6 @@
-# 易病历 EasyCase 0.3.4(20261228005)
+# 易病历 EasyCase 0.3.5(20261228006)
 
-按反馈继续微调标准入院记录导出样式，并新增点击分享/导出时先预览病历图片的功能。
+按反馈继续微调标准入院记录导出样式，新增点击分享/导出时先预览病历图片，并修复手机版设置内查看使用条款闪退。
 
 ## 样式调整
 
@@ -19,24 +19,28 @@
 - **Windows**：病历页顶部「分享 / 导出」按钮先生成 300 DPI 标准病历 PNG 并在对话框中滚动预览，可直接「保存 300 DPI 图片」「保存 PDF」；点击「更多导出 / 复制 / JSON」进入原有导出与复制对话框。
 - 预览仅用于核对版式，不改变病历数据；预览图不写入用户目录，分享/保存时再写入。
 
+## 手机版修复
+
+- **设置 → 使用条款闪退**：`SettingsDetailScaffold` 外层已提供纵向滚动，而条款正文 `TermsBody` 内部仍嵌套了一层 `verticalScroll`，在测量时收到无限高度约束导致崩溃。现 `TermsBody` 支持 `scrollable = false`，设置详情统一由外层滚动，首次启动条款门禁保持独立滚动，两处均可正常查看。
+
 ## 下载
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
-| Android 8.0+ | `easycase-0.3.4-android.zip` | ZIP 内含 `easycase-0.3.4.apk`（58,056,521 字节），解压后安装 |
-| Windows 10/11 x64 | `easycase-0.3.4-windows-x64.zip` | 自包含运行时（529 个文件），解压后运行 `EasyCase.exe` |
+| Android 8.0+ | `easycase-0.3.5-android.zip` | ZIP 内含 `easycase-0.3.5.apk`（58,056,517 字节），解压后安装 |
+| Windows 10/11 x64 | `easycase-0.3.5-windows-x64.zip` | 自包含运行时（529 个文件），解压后运行 `EasyCase.exe` |
 
 校验值（SHA-256 / MD5）：
 
-- `easycase-0.3.4-android.zip`
-  - SHA-256：`581dd8e8f9a684d785655e1dffb9e6f9cf087934838d58a94e8e61b6642d7326`
-  - MD5：`730e579a63287b65d4bd04e69bed6a84`
-  - 大小：34,152,131 字节
-- `easycase-0.3.4-windows-x64.zip`
-  - SHA-256：`04d476e0e87cb783f6d0dc5f6d4a462bfc3f31db93c5e3ae82496154e05f41e3`
-  - MD5：`fb7f8e6db841c7b5780e3f3b78ab7538`
+- `easycase-0.3.5-android.zip`
+  - SHA-256：`e5103a3ede8723e7a55d52ba5bf4ca08076651bc3f20fb8dd38bfe4e463657ce`
+  - MD5：`a6577cd8d91149961fb94de5806aea28`
+  - 大小：33,262,673 字节
+- `easycase-0.3.5-windows-x64.zip`
+  - SHA-256：`e8cc6fbf8e11f6868f39b25ac11fff1a2264a7b893f51990b27f3c7843b0a465`
+  - MD5：`ddb2b28bff15ce6fd66e5801a0a2552e`
   - 大小：95,640,464 字节
 
 ## 兼容性
 
-- 仅调整标准病历导出排版与预览交互，病历 JSON、备份、同步、自定义模块与 AI 引导式问诊数据完全兼容。
+- 仅调整标准病历导出排版、预览交互与 Android 设置内条款滚动方式，病历 JSON、备份、同步、自定义模块与 AI 引导式问诊数据完全兼容。

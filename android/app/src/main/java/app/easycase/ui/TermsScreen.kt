@@ -132,12 +132,15 @@ fun TermsGate(vm: AppViewModel, terms: TermsDoc) {
 
 /** Scrollable full terms text, shared by the first-launch gate and the settings reader. */
 @Composable
-fun TermsBody(terms: TermsDoc, modifier: Modifier = Modifier) {
+fun TermsBody(terms: TermsDoc, modifier: Modifier = Modifier, scrollable: Boolean = true) {
+    val base = modifier.fillMaxWidth()
+    // 设置详情页外层已提供 verticalScroll；若此处再嵌套同方向滚动会在测量时报无限高度约束而崩溃。
+    val container = if (scrollable) base.verticalScroll(rememberScrollState()) else base
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = container.padding(
+            horizontal = if (scrollable) 16.dp else 0.dp,
+            vertical = if (scrollable) 8.dp else 0.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(

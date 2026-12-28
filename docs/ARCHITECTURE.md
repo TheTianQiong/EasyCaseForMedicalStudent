@@ -137,8 +137,9 @@
   3. 若问诊记录已达 `MaxQuestions=8` 且模型仍未结束 → 同样自动结束并保留草稿。
 - 所有分支都保留当前/AI 返回的最新 `draft`，结束后草稿仍可编辑并写入 `hpi.story`。
 
-### 0.3.4 版式微调与分享预览
+### 0.3.4 / 0.3.5 版式微调、分享预览与手机条款闪退修复
 
+- **Android 设置内查看使用条款闪退修复**：`SettingsDetailScaffold` 已将详情内容包裹在 `verticalScroll` 中，而 `TermsDetail` 复用的 `TermsBody` 内部也带 `verticalScroll`，嵌套同方向滚动在测量时收到无限高度约束导致崩溃。`TermsBody` 新增 `scrollable: Boolean = true` 参数，`TermsDetail` 改为 `TermsBody(state.termsDoc, scrollable = false)`（由外层详情容器统一滚动），首次启动门禁仍使用默认可滚动版本。
 - **基本信息无框两栏**：`RenderInfoGrid` 移除中间竖线与底部横线，仍按左 46% / 右 54% 两栏对齐。
 - **生命体征无框分栏**：`RenderVitals` 不再添加 `RectOp`/`AddRect` 单元格边框，4 栏标签 + 数值直接按列对齐。
 - **初步诊断双份布局**：`diag.primary` 上方输出 `DocInline`「初步诊断：」（与诊断依据同列左对齐）；在诊疗计划/自定义模块之后、签名空行之前再输出 `DocRight`「初步诊断：」，与 `DocSign` 同样起始于 `RightX≈300 pt`，左边缘与医师签名平齐。

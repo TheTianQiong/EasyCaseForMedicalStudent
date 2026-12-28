@@ -39,8 +39,8 @@ public static class UpdateService
 {
     public const string ReleaseBase = "https://release.878624.xyz";
     public const string AppId = "easycase";
-    public const string CurrentVersion = "0.3.4";
-    public const long CurrentBuild = 20261228005L;
+    public const string CurrentVersion = "0.3.5";
+    public const long CurrentBuild = 20261228006L;
 
     public static string DisplayVersion => $"{CurrentVersion}({CurrentBuild})";
 

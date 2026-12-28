@@ -1051,7 +1051,7 @@ public sealed partial class SettingsPage : Page
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.Add(Ui.PrimaryButton("检查更新", async (_, _) => await UpdateDialog.CheckAsync(silent: false), Ico.Refresh));
-        buttons.Children.Add(Ui.Caption("版本号格式：主版本.次版本.修订（YYYYMMDD当日序号），例如 0.3.4(20261228005)"));
+        buttons.Children.Add(Ui.Caption("版本号格式：主版本.次版本.修订（YYYYMMDD当日序号），例如 0.3.5(20261228006)"));
         stack.Children.Add(buttons);
         return Ui.Card(stack, 22);
     }
