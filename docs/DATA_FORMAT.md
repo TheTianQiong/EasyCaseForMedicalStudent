@@ -224,3 +224,19 @@ Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Key
 - `SectionDef` 结构同内置章节（`id/title/subtitle/normalPreset=false/fields[]`）；字段类型支持 `text` `textarea` `number` `decimal` `select` `multi`，`select/multi` 必须提供至少一个选项，否则规范化为 `text`；空名称字段与空模块在保存时会被忽略。
 - 内置快捷预设：案例摘要、学习收获、带教点评、空白模块；任一模块可自行增减字段、设置必填、填写提示、示例内容、单位与选项。
 - 导出与 AI：字段值以普通 `values["custom.…"]` 保存，参与 `progress`、`localReview`、`evidenceText` 与 AI 上下文；导出的标准病历中，非空的自定义模块按保存顺序位于「诊疗计划」之后、医师签名之前。删除模块后，既往病历中遗留的 `custom.*` 键保留在 JSON 中，但不再显示或导出。
+
+
+## 运行日志格式
+
+日志为 UTF-8 纯文本，每行一条标准记录：
+
+```
+2026-12-28 19:32:30.516 +08:00 [INFO] [tid:2] [UserAction] action=record_create record=a1b2…z9y8 template=cardiology
+2026-12-28 19:32:35.694 +08:00 [INFO] [tid:2] [Sync] sync success provider=webdav mergedRecords=4 appliedSettings=False costMs=390
+2026-12-28 19:33:05.260 +08:00 [ERROR] [tid:2] [Update] check failed | System.Threading.Tasks.TaskCanceledException: ... | ...
+```
+
+- 级别：`DEBUG` / `INFO` / `WARN` / `ERROR`；标签包括 `App / Lifecycle / UserAction / Store / AI / Consult / OCR / Voice / Sync / Update / Export / Preview / Data / Crash / FileIo / AppLog` 等。
+- 位置与轮转：Android `filesDir/logs/easycase-YYYYMMDD.log`；Windows `%LOCALAPPDATA%\EasyCase\logs\easycase-YYYYMMDD.log`；单文件 2 MB 切分，最多保留最新 7 个文件。
+- 脱敏：写入前经过 `LogRedactor.sanitize`；`key=value` / JSON 字段 / 中文键中的密钥、Token、密码、手机号、身份证号、姓名、病历正文等替换为 `***`；手机号、身份证号、邮箱、URL 用户信息、敏感查询参数、Bearer/AWS/JWT/sk- 令牌做模式脱敏；单条日志按级别截断（2000 / 6000 字符）。
+- 导出：Android 日志页导出至 `下载/EasyCase/easycase-log-时间戳.txt`；Windows 日志页通过另存为对话框导出 `easycase-log-时间戳.txt`。导出内容含设备信息头与最近日志，不包含任何密钥或病历正文。

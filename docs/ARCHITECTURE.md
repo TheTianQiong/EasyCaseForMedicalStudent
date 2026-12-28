@@ -146,3 +146,14 @@
 - **分享前预览**：
   - Android：`MedicalDocumentRenderer.renderPreviewPng(doc, 144f)` 生成轻量预览图，新 `ui/RecordPreviewDialog.kt` 在 `Dialog` 内滚动显示（`BitmapFactory` 解码 + `Image`），并可通过新增 `FileIo.shareImage` 将通过 `renderPng` 生成的 300 DPI PNG 写入 `filesDir/share`，经 FileProvider 调起系统分享；预览内可进入原有导出/保存/复制 sheet。病历页右上角分享图标改为打开预览。
   - Windows：新增 `Pages/EditorPage.Preview.cs`（`ShowPreviewDialogAsync`），`MedicalDocumentRenderer.RenderPng` 生成 300 DPI PNG 后通过 `InMemoryRandomAccessStream` + `BitmapImage` 在 `ContentDialog` 内滚动预览，可直接保存 300 DPI PNG、保存 PDF，或点击「更多导出 / 复制 / JSON」进入原导出对话框；病历页顶部按钮改为「分享 / 导出」并打开预览。
+
+
+### 0.3.6 运行日志与脱敏
+
+- **统一日志核心**：Android `core/AppLog.kt` + `core/LogRedactor.kt`，Windows `Core/AppLog.cs` + `Core/LogRedactor.cs`；行格式 `yyyy-MM-dd HH:mm:ss.SSS 时区 [级别] [线程] [标签] 内容`，用户操作统一写入 `[UserAction] action=...`。
+- **设备信息**：Android 采集厂商/型号/ABI/Android 版本/安全补丁/语言时区/屏幕密度/CPU/内存/存储/电池/应用版本与包名；Windows 采集 OS 与架构/运行时/CPU/区域时区/屏幕/工作集内存/应用版本。不采集 IMEI、序列号、Android ID、MAC 等硬件标识。
+- **落盘与轮转**：Android `filesDir/logs/easycase-YYYYMMDD.log`，Windows `%LOCALAPPDATA%\EasyCase\logs\easycase-YYYYMMDD.log`；单文件超过 2 MB 切分，最多保留 7 个文件；所有文件写入异常被吞掉，日志失败不影响主流程。
+- **崩溃捕获**：Android `Thread.setDefaultUncaughtExceptionHandler`；Windows `UnhandledException`、`AppDomain.CurrentDomain.UnhandledException`、`TaskScheduler.UnobservedTaskException`；写入 `[ERROR] [Crash]` 后继续原有处理。
+- **脱敏策略**：写盘前统一 `LogRedactor.sanitize`：键值/JSON/中文键敏感字段替换为 `***`；Bearer/Basic/AWS4/JWT/`sk-`/`AKIA`/GitHub Token；URL userinfo 与敏感查询参数（含 `X-Amz-*`）；18 位身份证、11 位手机号、邮箱局部；长文本截断（普通 2000 / 错误 6000）。日志调用只传长度、数量、模式、耗时、错误文本与短 ID（前后各 4 位），不传 API Key、同步凭证、病历正文、AI/OCR/语音内容。
+- **查看页面**：Android `SettingsScreen.kt` 的 `LogsDetail` 使用外层 `SettingsDetailScaffold` 唯一滚动（不嵌套 `verticalScroll`），支持刷新/复制/分享/导出到下载/清空；Windows `SettingsPage.xaml.cs` 的 `BuildLogsDetail` 使用等宽只读 TextBox 展示最近日志，支持刷新/复制/导出/打开日志文件夹/清空。日志页面自身操作也会记录 `log_*` 用户操作。
+- **覆盖节点**：`MainActivity`/`App` 生命周期、`AppViewModel`/`AppStore` 病历与设置操作、编辑器导出/预览/OCR/语音、`ConsultPage`/`ConsultScreen` 智能问诊、`UpdateDialog`/`AppViewModel` 更新、同步与扫码、`FileIo` 文件读写均输出关键日志。测试：`windows/tools/CoreCheck` 与 Android `CoreTest` 均包含 `logRedactorMasksSensitiveValues`。

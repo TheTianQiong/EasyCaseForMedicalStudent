@@ -16,7 +16,9 @@ public static class UpdateDialog
         try
         {
             var ch = channel is null ? App.Store.Settings.UpdateChannel : (channel == "beta" ? "beta" : "stable");
+            AppLog.Action("update_check", $"channel={ch} silent={silent} current={UpdateService.DisplayVersion}");
             var info = await UpdateService.CheckAsync(ch);
+            AppLog.Info("Update", $"check result available={info.UpdateAvailable} latest={info.LatestVersion} build={info.LatestBuild}");
             if (!info.UpdateAvailable || info.Download is null)
             {
                 if (!silent)
@@ -30,6 +32,7 @@ public static class UpdateDialog
         }
         catch (Exception ex)
         {
+            AppLog.Error("Update", "check failed", ex);
             if (!silent) await Ui.AlertAsync("检查更新失败", ex.Message);
         }
         finally
@@ -123,19 +126,25 @@ public static class UpdateDialog
                         : $"正在下载… {value.Done / 1024 / 1024} MB";
                 });
                 var downloads = info.Downloads.Count > 0 ? info.Downloads : (info.Download is null ? new List<UpdateDownload>() : new List<UpdateDownload> { info.Download });
+                var started = Environment.TickCount64;
+                AppLog.Action("update_download_start", $"version={info.LatestVersion} build={info.LatestBuild} size={size} sources={downloads.Count}");
                 var package = await UpdateService.DownloadAsync(downloads, info.LatestVersion, progress);
+                AppLog.Info("Update", $"download verified version={info.LatestVersion} costMs={Environment.TickCount64 - started}");
                 status.Text = "校验通过，正在解压更新包…";
                 bar.IsIndeterminate = true;
                 var folder = UpdateService.Extract(package, info.LatestVersion);
                 if (!File.Exists(Path.Combine(folder, "EasyCase.exe")))
                     throw new InvalidOperationException("更新包中缺少 EasyCase.exe，已取消安装。");
+                AppLog.Info("Update", $"extract success version={info.LatestVersion}");
                 status.Text = "正在启动更新程序，应用将自动关闭并重启…";
                 UpdateService.LaunchUpdater(folder, info.LatestVersion);
+                AppLog.Action("update_install_launch", $"version={info.LatestVersion} build={info.LatestBuild}");
                 await Task.Delay(700);
                 Application.Current.Exit();
             }
             catch (Exception ex)
             {
+                AppLog.Error("Update", "download or install failed", ex);
                 error.Text = ex.Message;
                 error.Visibility = Visibility.Visible;
                 bar.Visibility = Visibility.Collapsed;

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text;
 using EasyCase.Core;
 using Microsoft.UI;
 using Microsoft.UI.Text;
@@ -14,7 +15,7 @@ namespace EasyCase.Pages;
 
 public sealed partial class SettingsPage : Page
 {
-    private enum SettingsCategory { Appearance, Ai, Tools, Qr, Sync, Data, Update, Terms, About }
+    private enum SettingsCategory { Appearance, Ai, Tools, Qr, Sync, Data, Update, Logs, Terms, About }
 
     private InfoBar? _toast;
     private bool _building;
@@ -107,6 +108,7 @@ public sealed partial class SettingsPage : Page
         },
         SettingsCategory.Data => $"本机共保存 {Store.Records.Count} 份病历 · 导入 / 导出备份",
         SettingsCategory.Update => $"当前版本 {UpdateService.DisplayVersion} · {(Store.Settings.UpdateChannel == "beta" ? "测试版" : "正式版")}渠道",
+        SettingsCategory.Logs => "查看、复制、导出脱敏后的运行日志，便于排查问题",
         SettingsCategory.Terms => $"用户使用条款与隐私说明 · 版本 {Store.Terms.Version}",
         SettingsCategory.About => $"易病历 EasyCase · Windows v{UpdateService.DisplayVersion}",
         _ => "",
@@ -134,7 +136,7 @@ public sealed partial class SettingsPage : Page
     {
         var header = new StackPanel { Spacing = 2 };
         header.Children.Add(Ui.Txt("设置", "M3PageTitle"));
-        header.Children.Add(Ui.Caption("外观 · AI · OCR 与语音 · 同步 · 数据与关于"));
+        header.Children.Add(Ui.Caption("外观 · AI · OCR 与语音 · 同步 · 数据 · 日志与关于"));
         Root.Children.Add(header);
 
         foreach (var cat in Enum.GetValues<SettingsCategory>())
@@ -149,6 +151,7 @@ public sealed partial class SettingsPage : Page
                 SettingsCategory.Sync => ("同步与备份", ""),
                 SettingsCategory.Data => ("数据管理", Ico.Folder),
                 SettingsCategory.Update => ("版本与更新", Ico.Refresh),
+                SettingsCategory.Logs => ("运行日志", Ico.Document),
                 SettingsCategory.Terms => ("使用条款", Ico.Document),
                 _ => ("关于", Ico.Info),
             };
@@ -222,6 +225,7 @@ public sealed partial class SettingsPage : Page
             SettingsCategory.Sync => "同步与备份",
             SettingsCategory.Data => "数据管理",
             SettingsCategory.Update => "版本与更新",
+            SettingsCategory.Logs => "运行日志",
             SettingsCategory.Terms => "使用条款",
             _ => "关于",
         };
@@ -238,6 +242,7 @@ public sealed partial class SettingsPage : Page
             SettingsCategory.Sync => BuildSyncDetail(),
             SettingsCategory.Data => BuildDataCard(),
             SettingsCategory.Update => BuildUpdateCard(),
+            SettingsCategory.Logs => BuildLogsDetail(),
             SettingsCategory.Terms => BuildTermsDetail(),
             _ => BuildAboutCard(),
         };
@@ -481,14 +486,18 @@ public sealed partial class SettingsPage : Page
         _testButton.IsEnabled = false;
         _testResult.Text = "正在连接 AI 服务…";
         _testResult.Foreground = Ui.Brush("M3TextSecondaryBrush");
+        AppLog.Action("ai_test", $"preset={settings.PresetId} model={settings.Model} keyProvided={key.Length > 0}");
+        var started = Environment.TickCount64;
         try
         {
             var reply = await AiClient.TestAsync(settings, key);
+            AppLog.Info("AI", $"test success model={settings.Model} costMs={Environment.TickCount64 - started}");
             _testResult.Text = $"连接成功，模型回复：{reply.Trim()}";
             _testResult.Foreground = Ui.Brush("M3SuccessBrush");
         }
         catch (Exception e)
         {
+            AppLog.Error("AI", $"test failed model={settings.Model} costMs={Environment.TickCount64 - started}", e);
             _testResult.Text = "连接失败：" + e.Message;
             _testResult.Foreground = Ui.Brush("M3ErrorBrush");
         }
@@ -659,6 +668,7 @@ public sealed partial class SettingsPage : Page
             hiddenStack.Children.Add(Ui.PrimaryButton("显示二维码", (_, _) =>
             {
                 _qrRevealed = true;
+                AppLog.Action("qr_show", $"includeKeys={_qrIncludeKeys}");
                 Build();
             }, Ico.Share));
             card.Children.Add(hiddenStack);
@@ -939,14 +949,18 @@ public sealed partial class SettingsPage : Page
         var config = SaveSyncConfig();
         if (config is null || config.Provider == "none") return;
         SetSyncBusy(true, "正在测试连接（上传/读取/删除探测文件）…");
+        AppLog.Action("sync_test", $"provider={config.Provider}");
+        var started = Environment.TickCount64;
         try
         {
             await new RemoteSyncClient(config, Store.SyncCreds).TestConnectionAsync();
+            AppLog.Info("Sync", $"test success provider={config.Provider} costMs={Environment.TickCount64 - started}");
             _syncStatus.Text = "连接成功：已通过远端读写校验。";
             _syncStatus.Foreground = Ui.Brush("M3SuccessBrush");
         }
         catch (Exception e)
         {
+            AppLog.Error("Sync", $"test failed provider={config.Provider} costMs={Environment.TickCount64 - started}", e);
             _syncStatus.Text = "连接失败：" + e.Message;
             _syncStatus.Foreground = Ui.Brush("M3ErrorBrush");
         }
@@ -962,6 +976,8 @@ public sealed partial class SettingsPage : Page
         var config = SaveSyncConfig();
         if (config is null || config.Provider == "none") return;
         SetSyncBusy(true, "正在同步…");
+        AppLog.Action("sync_start", $"provider={config.Provider} manual=true records={Store.Records.Count} syncRecords={config.SyncRecords} syncSettings={config.SyncSettings}");
+        var started = Environment.TickCount64;
         try
         {
             var localSettings = SyncService.CurrentSettings(Store.Settings, config.SyncApiKeys, Store.ApiKey, Store.OcrApiKey, Store.VoiceApiKey);
@@ -974,11 +990,13 @@ public sealed partial class SettingsPage : Page
                 App.MainWindow?.ApplyTheme(Store.Settings.Theme, Store.Settings.ThemeColor);
             }
             Store.SaveLastSync(RecordEngine.NowIso());
+            AppLog.Info("Sync", $"sync success provider={config.Provider} mergedRecords={result.MergedRecords?.Count} appliedSettings={result.AppliedSettings is not null} costMs={Environment.TickCount64 - started}");
             ShowToast(result.Message, InfoBarSeverity.Success);
             Build();
         }
         catch (Exception e)
         {
+            AppLog.Error("Sync", $"sync failed provider={config.Provider} costMs={Environment.TickCount64 - started}", e);
             _syncStatus.Text = "同步失败：" + e.Message;
             _syncStatus.Foreground = Ui.Brush("M3ErrorBrush");
             ShowToast("同步失败：" + e.Message, InfoBarSeverity.Error);
@@ -1051,9 +1069,100 @@ public sealed partial class SettingsPage : Page
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.Add(Ui.PrimaryButton("检查更新", async (_, _) => await UpdateDialog.CheckAsync(silent: false), Ico.Refresh));
-        buttons.Children.Add(Ui.Caption("版本号格式：主版本.次版本.修订（YYYYMMDD当日序号），例如 0.3.5(20261228006)"));
+        buttons.Children.Add(Ui.Caption("版本号格式：主版本.次版本.修订（YYYYMMDD当日序号），例如 0.3.6(20261228007)"));
         stack.Children.Add(buttons);
         return Ui.Card(stack, 22);
+    }
+
+    private UIElement BuildLogsDetail()
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(Ui.Caption("记录设备信息、运行状态与用户操作；姓名、手机号、身份证号、API Key、密码、Token 与病历正文等敏感信息已自动脱敏。"));
+        var box = new TextBox
+        {
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12,
+            MinHeight = 240,
+            MaxHeight = 440,
+            Text = AppLog.ReadRecent(80_000),
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(box, ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        stack.Children.Add(box);
+        stack.Children.Add(Ui.Caption($"日志目录：{AppLog.LogDir} · 按天写入并自动轮转（单文件 2 MB，最多保留 7 个文件）。此处仅显示最近约 80 KB，完整日志可导出为 txt。"));
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        buttons.Children.Add(Ui.PrimaryButton("刷新", (_, _) =>
+        {
+            box.Text = AppLog.ReadRecent(80_000);
+            AppLog.Action("log_refresh");
+        }, Ico.Refresh));
+        buttons.Children.Add(Ui.SecondaryButton("复制日志", (_, _) =>
+        {
+            var text = AppLog.ExportText();
+            Ui.CopyText(text);
+            AppLog.Action("log_copy", $"chars={text.Length}");
+            ShowToast("日志已复制到剪贴板。", InfoBarSeverity.Success);
+        }, Ico.Copy));
+        buttons.Children.Add(Ui.SecondaryButton("导出 txt", async (_, _) => await ExportLogsAsync(), Ico.Export));
+        buttons.Children.Add(Ui.SecondaryButton("打开日志文件夹", (_, _) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(AppLog.LogDir);
+                Process.Start(new ProcessStartInfo("explorer.exe", AppLog.LogDir) { UseShellExecute = true });
+                AppLog.Action("log_open_folder");
+            }
+            catch (Exception e)
+            {
+                AppLog.Error("AppLog", "open log folder failed", e);
+                ShowToast("无法打开日志文件夹：" + e.Message, InfoBarSeverity.Error);
+            }
+        }, Ico.Folder));
+        buttons.Children.Add(Ui.SecondaryButton("清空日志", async (_, _) => await ConfirmClearLogsAsync(box), Ico.Delete));
+        stack.Children.Add(buttons);
+        return Ui.Card(stack, 22);
+    }
+
+    private async Task ExportLogsAsync()
+    {
+        try
+        {
+            var text = AppLog.ExportText();
+            AppLog.Action("log_export", $"chars={text.Length}");
+            var saved = await Ui.PickSaveBytesAsync($"easycase-log-{RecordEngine.StampForFile()}.txt", "文本文件", ".txt", new UTF8Encoding(false).GetBytes(text));
+            if (!string.IsNullOrEmpty(saved))
+                ShowToast($"日志已导出：{saved}", InfoBarSeverity.Success);
+        }
+        catch (Exception e)
+        {
+            AppLog.Error("AppLog", "export failed", e);
+            ShowToast("导出日志失败：" + e.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async Task ConfirmClearLogsAsync(TextBox box)
+    {
+        var root = App.MainWindow?.Content?.XamlRoot;
+        if (root is null) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = "清空运行日志？",
+            Content = new TextBlock { Text = "将删除本机全部历史运行日志，清空后会重新记录一条操作日志。", TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = "清空",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            AppLog.Clear();
+            AppLog.Action("log_clear");
+            box.Text = AppLog.ReadRecent(80_000);
+            ShowToast("运行日志已清空。", InfoBarSeverity.Success);
+        }
     }
 
     private UIElement BuildTermsDetail()

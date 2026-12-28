@@ -69,6 +69,14 @@ public sealed class AppStore
         LoadCases();
         LoadSettings();
         LoadSync();
+        AppLog.Info(
+            "App",
+            $"init catalogTemplates={Catalog.Templates.Count} records={Records.Count} themeMode={Settings.Theme} themeColor={Settings.ThemeColor} " +
+            $"aiModel={Settings.Model} aiKeyConfigured={!string.IsNullOrWhiteSpace(ApiKey)} ocrPreset={Settings.OcrPresetId} ocrKeyConfigured={!string.IsNullOrWhiteSpace(OcrApiKey)} " +
+            $"voicePreset={Settings.VoicePresetId} voiceKeyConfigured={!string.IsNullOrWhiteSpace(VoiceApiKey)} termsVersion={Terms.Version} " +
+            $"termsAccepted={Settings.TermsAcceptedVersion == Terms.Version} syncProvider={Sync.Provider} syncRecords={Sync.SyncRecords} syncSettings={Sync.SyncSettings} syncAuto={Sync.AutoSync} " +
+            $"updateChannel={Settings.UpdateChannel} autoCheckUpdate={Settings.AutoCheckUpdate} lastSyncAt={Settings.LastSyncAt}");
+        AppLog.Action("app_start", $"records={Records.Count} termsAccepted={Settings.TermsAcceptedVersion == Terms.Version}");
     }
 
     // ------------------------------------------------------------------ loading
@@ -129,6 +137,7 @@ public sealed class AppStore
         list.Add(norm);
         SaveCustomModulesFile();
         RebuildCatalog();
+        AppLog.Action("custom_module_save", $"template={templateId} section={norm.Id} fields={norm.Fields.Count}");
     }
 
     public void DeleteCustomModule(string templateId, string sectionId)
@@ -139,6 +148,7 @@ public sealed class AppStore
             if (list.Count == 0) _customTemplateModules.Remove(templateId);
             SaveCustomModulesFile();
             RebuildCatalog();
+            AppLog.Action("custom_module_delete", $"template={templateId} section={sectionId}");
         }
     }
 
@@ -258,10 +268,12 @@ public sealed class AppStore
             var temp = _casesFile + ".tmp";
             File.WriteAllText(temp, json);
             File.Move(temp, _casesFile, true);
+            AppLog.Debug("Store", $"cases saved count={Records.Count} bytes={json.Length}");
         }
-        catch
+        catch (Exception e)
         {
             // Keep the app usable even if the disk is temporarily unavailable.
+            AppLog.Error("Store", $"save cases failed count={Records.Count}", e);
         }
     }
 
@@ -296,6 +308,7 @@ public sealed class AppStore
         Records.Insert(0, record);
         Current = record;
         SaveRecordsNow();
+        AppLog.Action("record_create", $"record={LogRedactor.ShortId(record.Id)} template={tpl.Id}");
         return record;
     }
 
@@ -314,6 +327,7 @@ public sealed class AppStore
         copy.Checklist = new Dictionary<string, bool>(); // checklist is a self-assessment for the new case
         Records.Insert(0, copy);
         SaveRecordsNow();
+        AppLog.Action("record_duplicate", $"source={LogRedactor.ShortId(id)} copy={LogRedactor.ShortId(copy.Id)} template={copy.TemplateId}");
         return copy;
     }
 
@@ -321,12 +335,15 @@ public sealed class AppStore
     {
         Flush();
         Current = Records.FirstOrDefault(r => r.Id == id);
+        if (Current is not null)
+            AppLog.Action("record_open", $"record={LogRedactor.ShortId(Current.Id)} template={Current.TemplateId}");
         return Current is not null;
     }
 
     public void CloseEditor()
     {
         Flush();
+        if (Current is not null) AppLog.Action("record_close", $"record={LogRedactor.ShortId(Current.Id)}");
         Current = null;
     }
 
@@ -345,6 +362,7 @@ public sealed class AppStore
         Records.Remove(record);
         if (Current?.Id == id) Current = null;
         SaveRecordsNow();
+        AppLog.Action("record_delete", $"record={LogRedactor.ShortId(record.Id)} template={record.TemplateId}");
     }
 
     // ------------------------------------------------------------ import/export
@@ -353,24 +371,31 @@ public sealed class AppStore
     {
         if (Current is null) return "";
         Flush();
-        return RecordEngine.ExportRecordJson(Current);
+        var text = RecordEngine.ExportRecordJson(Current);
+        AppLog.Action("export_record_json", $"record={LogRedactor.ShortId(Current.Id)} chars={text.Length}");
+        return text;
     }
 
     public string ExportCurrentText()
     {
         if (Current is null) return "";
         var tpl = TemplateFor(Current.TemplateId);
-        return tpl is null ? "" : RecordEngine.FormatText(Current, tpl, Catalog);
+        var text = tpl is null ? "" : RecordEngine.FormatText(Current, tpl, Catalog);
+        AppLog.Action("export_record_text", $"record={LogRedactor.ShortId(Current.Id)} chars={text.Length}");
+        return text;
     }
 
     public string ExportBackupJson()
     {
         Flush();
-        return RecordEngine.ExportBackupJson(Records);
+        var text = RecordEngine.ExportBackupJson(Records);
+        AppLog.Action("export_backup", $"records={Records.Count} chars={text.Length}");
+        return text;
     }
 
     public ImportResult ImportJson(string text)
     {
+        AppLog.Action("import_start", $"chars={text.Length}");
         List<CaseRecord> parsed;
         try
         {
@@ -378,6 +403,7 @@ public sealed class AppStore
         }
         catch (Exception e) when (e is InvalidDataException or System.Text.Json.JsonException)
         {
+            AppLog.Error("Data", "import failed", e);
             return new ImportResult { Message = "导入失败：" + e.Message };
         }
 
@@ -385,7 +411,10 @@ public sealed class AppStore
         var supported = parsed.Where(r => r is not null && !string.IsNullOrWhiteSpace(r.Id) && known.ContainsKey(r.TemplateId)).ToList();
         var invalid = parsed.Count - supported.Count;
         if (supported.Count == 0)
+        {
+            AppLog.Info("Data", $"import result no supported records parsed={parsed.Count} invalid={invalid}");
             return new ImportResult { Parsed = parsed.Count, Invalid = invalid, Message = $"未找到可导入的病历（模板不受支持或文件为空，共 {parsed.Count} 份无法识别）" };
+        }
 
         var map = Records.ToDictionary(r => r.Id);
         var now = RecordEngine.NowIso();
@@ -413,6 +442,7 @@ public sealed class AppStore
         var currentId = Current?.Id;
         if (added + updated == 0)
         {
+            AppLog.Info("Data", $"import result no changes parsed={parsed.Count} skipped={skipped} invalid={invalid}");
             return new ImportResult
             {
                 Parsed = parsed.Count, Invalid = invalid, Skipped = skipped,
@@ -425,6 +455,7 @@ public sealed class AppStore
         var sb = $"导入完成：新增 {added} 份，更新 {updated} 份";
         if (skipped > 0) sb += $"，跳过重复或较旧 {skipped} 份";
         if (invalid > 0) sb += $"，忽略无法识别 {invalid} 份";
+        AppLog.Info("Data", $"import result added={added} updated={updated} skipped={skipped} invalid={invalid}");
         return new ImportResult { Added = added, Updated = updated, Skipped = skipped, Invalid = invalid, Parsed = parsed.Count, Message = sb };
     }
 
@@ -438,6 +469,7 @@ public sealed class AppStore
         if (!string.IsNullOrWhiteSpace(colorId)) Settings.ThemeColor = colorId;
         Settings.SyncSettingsUpdatedAt = RecordEngine.NowIso();
         SaveSettingsFile();
+        AppLog.Action("theme_mode", $"mode={Settings.Theme} color={Settings.ThemeColor}");
     }
 
     public void SaveThemeColor(string colorId)
@@ -445,6 +477,7 @@ public sealed class AppStore
         Settings.ThemeColor = string.IsNullOrWhiteSpace(colorId) ? "teal" : colorId;
         Settings.SyncSettingsUpdatedAt = RecordEngine.NowIso();
         SaveSettingsFile();
+        AppLog.Action("theme_color", $"color={Settings.ThemeColor}");
     }
 
     public void SaveUpdatePrefs(string channel, bool autoCheck)
@@ -453,6 +486,7 @@ public sealed class AppStore
         Settings.AutoCheckUpdate = autoCheck;
         Settings.SyncSettingsUpdatedAt = RecordEngine.NowIso();
         SaveSettingsFile();
+        AppLog.Action("update_prefs", $"channel={Settings.UpdateChannel} autoCheck={autoCheck}");
     }
 
     public void SaveSettings(AppSettings settings, string apiKey)
@@ -489,10 +523,12 @@ public sealed class AppStore
                 if (protectedText.Length > 0) File.WriteAllText(_secretFile, protectedText);
             }
         }
-        catch
+        catch (Exception e)
         {
             // Settings stay applied for this session even if disk persistence fails.
+            AppLog.Error("Store", "save AI settings failed", e);
         }
+        AppLog.Action("ai_settings_save", $"preset={settings.PresetId} model={settings.Model} temperature={settings.Temperature} keyProvided={key.Length > 0}");
     }
 
     // -------------------------------------------------------- sync / terms
@@ -537,13 +573,14 @@ public sealed class AppStore
         Sync = config;
         SyncCreds = creds;
         try { File.WriteAllText(_syncFile, AppJson.Serialize(Sync)); }
-        catch { }
+        catch (Exception e) { AppLog.Error("Store", "save sync config failed", e); }
         try
         {
             var protectedText = SecretProtector.ProtectString(AppJson.Serialize(creds));
             if (protectedText.Length > 0) File.WriteAllText(_syncSecretFile, protectedText);
         }
-        catch { }
+        catch (Exception e) { AppLog.Error("Store", "save sync secrets failed", e); }
+        AppLog.Action("sync_setup_save", $"provider={config.Provider} records={config.SyncRecords} settings={config.SyncSettings} apiKeys={config.SyncApiKeys} auto={config.AutoSync}");
     }
 
     public void SaveLastSync(string at)
@@ -566,6 +603,7 @@ public sealed class AppStore
     {
         Settings.TermsAcceptedVersion = version;
         SaveSettingsFile();
+        AppLog.Action("terms_accept", $"version={version}");
     }
 
     // ---------------------------------------------- online OCR / voice input
@@ -614,6 +652,7 @@ public sealed class AppStore
             SaveSecretFile(_ocrSecretFile, OcrApiKey);
         }
         SaveSettingsFile();
+        AppLog.Action("ocr_settings_save", $"preset={Settings.OcrPresetId} model={Settings.OcrModel} keyProvided={newApiKey is not null}");
     }
 
     public void SaveVoiceSettings(string presetId, string baseUrl, string model, string? newApiKey)
@@ -627,5 +666,6 @@ public sealed class AppStore
             SaveSecretFile(_voiceSecretFile, VoiceApiKey);
         }
         SaveSettingsFile();
+        AppLog.Action("voice_settings_save", $"preset={Settings.VoicePresetId} model={Settings.VoiceModel} keyProvided={newApiKey is not null}");
     }
 }

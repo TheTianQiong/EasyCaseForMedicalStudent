@@ -23,23 +23,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -73,12 +79,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import app.easycase.core.AppLog
 import app.easycase.core.AppVersion
 import app.easycase.core.OcrPresets
 import app.easycase.core.QrCodeReader
@@ -101,6 +109,7 @@ private enum class SettingsCategory(val key: String, val title: String, val icon
     SYNC("sync", "同步与备份", Icons.Rounded.Cloud),
     DATA("data", "数据管理", Icons.Rounded.Storage),
     UPDATE("update", "版本与更新", Icons.Rounded.Update),
+    LOGS("logs", "运行日志", Icons.Rounded.BugReport),
     TERMS("terms", "使用条款", Icons.Rounded.Description),
     ABOUT("about", "关于", Icons.Rounded.Info),
 }
@@ -144,7 +153,7 @@ fun SettingsScreen(vm: AppViewModel, state: AppState) {
                     Column {
                         Text("设置", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "外观 · AI · 同步 · 数据与关于",
+                            "外观 · AI · 同步 · 数据 · 日志与关于",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -185,6 +194,7 @@ fun SettingsScreen(vm: AppViewModel, state: AppState) {
                         backupLauncher.launch("easycase-backup-${RecordEngine.stampForFile()}.json")
                     }, onImport = { importLauncher.launch(arrayOf("*/*")) })
                     SettingsCategory.UPDATE -> UpdateDetail(vm, state)
+                    SettingsCategory.LOGS -> LogsDetail(vm)
                     SettingsCategory.TERMS -> TermsDetail(state)
                     SettingsCategory.ABOUT -> AboutDetail(state, onOpenTerms = { categoryKey = SettingsCategory.TERMS.key })
                 }
@@ -221,6 +231,7 @@ private fun hubSubtitle(category: SettingsCategory, state: AppState): String = w
     }
     SettingsCategory.DATA -> "本机共保存 ${state.records.size} 份病历 · 导入 / 导出备份"
     SettingsCategory.UPDATE -> "当前版本 ${AppVersion.display} · ${if (state.updateChannel == "beta") "测试版" else "正式版"}渠道"
+    SettingsCategory.LOGS -> "查看、复制、分享或导出脱敏后的运行日志，便于排查问题"
     SettingsCategory.TERMS -> "用户使用条款与隐私说明 · 版本 ${state.termsDoc.version}"
     SettingsCategory.ABOUT -> "易病历 EasyCase · Android v${AppVersion.display}"
 }
@@ -1139,6 +1150,105 @@ private fun UpdateDetail(vm: AppViewModel, state: AppState) {
             "版本号格式：主版本.次版本.修订（YYYYMMDD当日序号）。安装包来自发布页，APK 以 ZIP 分发；下载后校验 SHA-256 再调用系统安装器。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun LogsDetail(vm: AppViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var logText by remember { mutableStateOf("") }
+    var refreshKey by remember { mutableStateOf(0) }
+    var confirmClear by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(refreshKey) {
+        logText = withContext(Dispatchers.IO) { AppLog.readRecent(60_000) }
+    }
+
+    SettingsCard(title = "运行日志", subtitle = "记录设备信息、运行状态与用户操作；姓名、手机号、身份证号、API Key、密码、Token 与病历正文等敏感信息已自动脱敏") {
+        Text(
+            "日志保存在应用私有目录 logs/，按天写入并自动轮转（单文件 2 MB，最多保留 7 个文件）。此处仅显示最近约 60 KB，完整日志可导出为 txt 文件。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { refreshKey++ }, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("刷新")
+            }
+            OutlinedButton(onClick = {
+                FileIo.copyText(context, "易病历运行日志", if (logText.isBlank()) AppLog.exportText() else logText)
+                AppLog.action("log_copy", "chars=${logText.length}")
+                vm.showMessage("日志已复制到剪贴板")
+            }, shape = RoundedCornerShape(12.dp)) { Text("复制") }
+            OutlinedButton(onClick = {
+                AppLog.action("log_share", "chars=${logText.length}")
+                FileIo.shareText(context, "易病历运行日志", AppLog.exportText())
+            }, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("分享")
+            }
+            OutlinedButton(enabled = !exporting, onClick = {
+                exporting = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val name = "easycase-log-${RecordEngine.stampForFile()}.txt"
+                            FileIo.saveToDownloads(context, name, "text/plain", AppLog.exportText().toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                    exporting = false
+                    result.onSuccess {
+                        AppLog.action("log_export", "path=$it")
+                        vm.showMessage("日志已导出到 $it")
+                    }.onFailure {
+                        AppLog.error("AppLog", "export failed", it)
+                        vm.showMessage("导出失败：${it.message ?: "无法写入文件"}")
+                    }
+                }
+            }, shape = RoundedCornerShape(12.dp)) { Text(if (exporting) "导出中…" else "导出 txt") }
+            OutlinedButton(onClick = { confirmClear = true }, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("清空")
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = logText.ifBlank { "暂无日志记录，点击「刷新」查看。" },
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空运行日志？") },
+            text = { Text("将删除本机全部历史运行日志，清空后会重新记录一条操作日志。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    AppLog.clear()
+                    AppLog.action("log_clear")
+                    refreshKey++
+                    vm.showMessage("运行日志已清空")
+                }) { Text("清空", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
         )
     }
 }

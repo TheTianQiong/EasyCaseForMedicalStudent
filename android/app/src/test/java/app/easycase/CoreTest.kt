@@ -5,6 +5,7 @@ import app.easycase.core.AiPrompts
 import app.easycase.core.ConsultLog
 import app.easycase.core.CustomModules
 import app.easycase.core.DocBlock
+import app.easycase.core.LogRedactor
 import app.easycase.core.MedicalDocumentBuilder
 import app.easycase.core.OcrPresets
 import app.easycase.core.QrPayload
@@ -724,5 +725,30 @@ class CoreTest {
         val blank = baseRecord("cardiology", "female")
         val blankDoc = MedicalDocumentBuilder.build(blank, mergedCardio, merged)
         assertTrue(blankDoc.blocks.filterIsInstance<DocBlock.Inline>().any { it.title == "案例摘要" && it.text == "（未填写）" })
+    }
+
+    @Test
+    fun logRedactorMasksSensitiveValues() {
+        val raw = """
+            action=ai_run apiKey=sk-1234567890abcdef password=hunter2 token: abcdef123456
+            Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature123
+            url=https://user:pass123@example.com/path?token=secret123&ok=1
+            {"patientName":"张三","phone":"13812345678","note":"保留"}
+            姓名：王小明 手机号：13900001111 身份证号：110101199001011234 邮箱 test.patient@example.com
+            https://example.com/?X-Amz-Signature=abc123&Expires=60
+        """.trimIndent()
+        val safe = LogRedactor.sanitize(raw)
+        listOf("sk-1234567890abcdef", "hunter2", "abcdef123456", "eyJhbGciOiJIUzI1NiJ9", "pass123", "secret123", "张三", "13812345678", "王小明", "13900001111", "110101199001011234", "test.patient@example.com").forEach {
+            assertFalse("sensitive value leaked: $it -> $safe", safe.contains(it))
+        }
+        assertTrue(safe.contains("ok=1"))
+        assertTrue(safe.contains("保留") || safe.contains("note"))
+        assertTrue(safe.contains("user:***@example.com"))
+        assertTrue(safe.contains("t***@example.com") || safe.contains("***@example.com"))
+        val long = LogRedactor.sanitize("x".repeat(3000))
+        assertTrue(long.contains("已截断"))
+        assertEquals("", LogRedactor.sanitize(null))
+        assertEquals("a123…56z9", LogRedactor.shortId("a123456z9"))
+        assertEquals("***", LogRedactor.shortId("short"))
     }
 }

@@ -26,5 +26,6 @@
     <Compile Include="../../EasyCase/Core/SecretProtector.cs" Link="Core/SecretProtector.cs" />
     <Compile Include="../../EasyCase/Core/MedicalDocument.cs" Link="Core/MedicalDocument.cs" />
     <Compile Include="../../EasyCase/Core/MedicalDocumentRenderer.cs" Link="Core/MedicalDocumentRenderer.cs" />
+    <Compile Include="../../EasyCase/Core/LogRedactor.cs" Link="Core/LogRedactor.cs" />
   </ItemGroup>
 </Project>

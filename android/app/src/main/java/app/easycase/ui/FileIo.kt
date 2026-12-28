@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import app.easycase.core.AppLog
 import java.io.File
 
 /** SAF/clipboard/share/downloads helpers. Files are only written where the user explicitly chooses. */
@@ -36,6 +37,7 @@ object FileIo {
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
+                AppLog.action("file_save_downloads", "mime=$mimeType bytes=${bytes.size} target=Downloads/EasyCase")
                 return "下载/EasyCase/$displayName"
             } catch (e: Exception) {
                 runCatching { resolver.delete(uri, null, null) }
@@ -45,6 +47,7 @@ object FileIo {
         val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "EasyCase").apply { mkdirs() }
         val file = File(dir, displayName)
         file.writeBytes(bytes)
+        AppLog.action("file_save_downloads", "mime=$mimeType bytes=${bytes.size} target=app-external-downloads")
         return file.absolutePath
     }
 
@@ -52,13 +55,17 @@ object FileIo {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalArgumentException("无法读取所选文件")
         if (bytes.size > MAX_IMPORT_BYTES) throw IllegalArgumentException("文件过大（超过 8 MB），请确认是否为备份文件")
+        AppLog.info("FileIo", "read text bytes=${bytes.size}")
         return String(bytes, Charsets.UTF_8).removePrefix("﻿")
     }
 
     fun writeText(context: Context, uri: Uri, text: String): Boolean = try {
-        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+        AppLog.info("FileIo", "write text bytes=${bytes.size}")
         true
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        AppLog.error("FileIo", "write text failed chars=${text.length}", e)
         false
     }
 
@@ -68,6 +75,7 @@ object FileIo {
     }
 
     fun shareText(context: Context, title: String, text: String) {
+        AppLog.action("share_text", "chars=${text.length}")
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, title)
@@ -78,6 +86,7 @@ object FileIo {
 
     /** Writes the image into app-private files/share and opens the system share sheet. */
     fun shareImage(context: Context, title: String, fileName: String, bytes: ByteArray) {
+        AppLog.action("share_image", "bytes=${bytes.size}")
         val dir = File(context.filesDir, "share").apply { mkdirs() }
         val file = File(dir, fileName)
         file.writeBytes(bytes)

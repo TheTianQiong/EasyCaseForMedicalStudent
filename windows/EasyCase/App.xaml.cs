@@ -10,10 +10,11 @@ public partial class App : Application
 
     public App()
     {
+        AppLog.Init();
         InitializeComponent();
         UnhandledException += (_, e) =>
         {
-            Log("crash.log", $"[{DateTime.Now:O}] {e.Exception}\n");
+            AppLog.Error("Crash", "WinUI unhandled exception", e.Exception);
         };
         try
         {
@@ -21,7 +22,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            Log("crash.log", $"[{DateTime.Now:O}] startup: {ex}\n");
+            AppLog.Error("App", "startup failed", ex);
             throw;
         }
     }
@@ -52,7 +53,7 @@ public partial class App : Application
         }
         catch (Exception e)
         {
-            Log("crash.log", $"[{DateTime.Now:O}] terms gate: {e}\n");
+            AppLog.Error("Terms", "terms gate failed", e);
             // terms gate failure should not crash the app; treat as accepted only if already accepted
             if (Store.Settings.TermsAcceptedVersion != Store.Terms.Version)
             {
@@ -81,6 +82,7 @@ public partial class App : Application
             var sync = Store.Sync;
             if (!sync.AutoSync || sync.Provider == "none" || (!sync.SyncRecords && !sync.SyncSettings)) return;
             var localSettings = SyncService.CurrentSettings(Store.Settings, sync.SyncApiKeys, Store.ApiKey, Store.OcrApiKey, Store.VoiceApiKey);
+            AppLog.Action("sync_start", $"provider={sync.Provider} manual=false records={Store.Records.Count} syncRecords={sync.SyncRecords} syncSettings={sync.SyncSettings}");
             var result = await SyncService.SyncAsync(sync, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt);
             if (result.MergedRecords is not null) Store.ReplaceRecords(result.MergedRecords);
             if (result.AppliedSettings is not null)
@@ -91,10 +93,11 @@ public partial class App : Application
                 MainWindow?.RefreshCurrentPage();
             }
             Store.SaveLastSync(RecordEngine.NowIso());
+            AppLog.Info("Sync", $"startup sync success mergedRecords={result.MergedRecords?.Count} appliedSettings={result.AppliedSettings is not null}");
         }
-        catch
+        catch (Exception e)
         {
-            // silent startup sync: failures are reported when the user syncs manually
+            AppLog.Error("Sync", "startup sync failed", e);
         }
     }
 
@@ -106,23 +109,15 @@ public partial class App : Application
             if (Store.Settings.AutoCheckUpdate)
                 await UpdateDialog.CheckAsync(silent: true);
         }
-        catch
+        catch (Exception e)
         {
-            // silent startup check: network errors are ignored; user can check manually in Settings
+            AppLog.Error("Update", "startup update check failed", e);
         }
     }
 
+    /// <summary>Legacy helper retained for existing call sites; all output now goes to the standard AppLog.</summary>
     public static void Log(string fileName, string text)
     {
-        try
-        {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EasyCase");
-            Directory.CreateDirectory(dir);
-            File.AppendAllText(Path.Combine(dir, fileName), text);
-        }
-        catch
-        {
-            // logging must never crash the app
-        }
+        AppLog.Info("Legacy/" + Path.GetFileNameWithoutExtension(fileName), text.Trim());
     }
 }

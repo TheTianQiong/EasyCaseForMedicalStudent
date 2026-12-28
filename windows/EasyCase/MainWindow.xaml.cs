@@ -29,7 +29,11 @@ public sealed partial class MainWindow : Window
         ResizeAndCenter(1600, 960);
         SetWindowIcon();
         ApplyTheme(App.Store.Settings.Theme, App.Store.Settings.ThemeColor);
-        Closed += (_, _) => App.Store.Flush();
+        Closed += (_, _) =>
+        {
+            AppLog.Info("Lifecycle", "MainWindow closed");
+            App.Store.Flush();
+        };
         Nav.SelectedItem = Nav.MenuItems[0];
         Navigate("home");
     }
@@ -44,6 +48,7 @@ public sealed partial class MainWindow : Window
             "editor" => typeof(Pages.EditorPage),
             _ => typeof(Pages.DashboardPage),
         };
+        AppLog.Action("navigate", $"to={route}");
         if (route != "editor")
         {
             Nav.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
@@ -56,6 +61,7 @@ public sealed partial class MainWindow : Window
 
     public void OpenEditor()
     {
+        AppLog.Info("Lifecycle", "OpenEditor");
         // In the editor the NavigationView would place its pane toggle right next to the page's own
         // back button, so hide the pane toggle entirely and give the full width to the record form.
         Nav.PaneDisplayMode = NavigationViewPaneDisplayMode.LeftMinimal;
@@ -67,12 +73,14 @@ public sealed partial class MainWindow : Window
 
     public void BackToHome()
     {
+        AppLog.Action("back_home");
         Navigate("home");
     }
 
     /// <summary>Opens the dedicated AI guided HPI consultation page (keeping the editor's current record open).</summary>
     public void OpenConsult()
     {
+        AppLog.Action("consult_open", $"record={LogRedactor.ShortId(App.Store.Current?.Id)} template={App.Store.Current?.TemplateId}");
         Nav.PaneDisplayMode = NavigationViewPaneDisplayMode.LeftMinimal;
         Nav.IsPaneToggleButtonVisible = false;
         if (ContentFrame.CurrentSourcePageType != typeof(Pages.ConsultPage))

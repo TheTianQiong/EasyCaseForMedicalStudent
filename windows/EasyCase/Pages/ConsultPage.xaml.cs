@@ -241,6 +241,7 @@ public sealed partial class ConsultPage : Page
         }
         _error = "";
         var log = ConsultLog.Parse(RecordEngine.ValueOf(_record.Values, ConsultLog.Key));
+        AppLog.Action("consult_start", $"record={LogRedactor.ShortId(_record.Id)} existingLog={log.Count} draftLen={CurrentDraft().Length}");
         await RequestNextAsync(log);
     }
 
@@ -248,6 +249,7 @@ public sealed partial class ConsultPage : Page
     {
         if (_record is null || _template is null || _busy) return;
         var draftAtRequest = CurrentDraft();
+        AppLog.Info("Consult", $"request_next record={LogRedactor.ShortId(_record.Id)} asked={log.Count} draftLen={draftAtRequest.Length}");
         var messages = AiPrompts.ConsultMessages(_template, _record, Store.Catalog, log, draftAtRequest);
         var recordId = _record.Id;
         _busy = true;
@@ -304,6 +306,7 @@ public sealed partial class ConsultPage : Page
                 }
             }
             if (_record?.Id != recordId) return;
+            AppLog.Info("Consult", $"next success asked={log.Count} finished={step.Finished} stage={step.Stage} questionLen={step.Question.Length} options={step.Options.Count} draftLen={(step.Draft ?? "").Length}");
             _step = step;
             _selectedLabel = "";
             _answer = "";
@@ -321,6 +324,7 @@ public sealed partial class ConsultPage : Page
         }
         catch (Exception e)
         {
+            AppLog.Error("Consult", $"next failed asked={log.Count}", e);
             if (_record?.Id == recordId) _error = string.IsNullOrWhiteSpace(e.Message) ? "AI 请求失败，请稍后重试。" : e.Message;
         }
         finally
@@ -339,6 +343,7 @@ public sealed partial class ConsultPage : Page
     {
         if (_busy || _record is null) return;
         if (_step is { Finished: true }) return;
+        AppLog.Action("consult_retry", $"record={LogRedactor.ShortId(_record.Id)}");
         var log = ConsultLog.Parse(RecordEngine.ValueOf(_record.Values, ConsultLog.Key));
         if (log.Count == 0) await ConsultStartAsync();
         else await RequestNextAsync(log);
@@ -352,6 +357,7 @@ public sealed partial class ConsultPage : Page
         PersistDraft();
         var log = ConsultLog.Parse(RecordEngine.ValueOf(_record.Values, ConsultLog.Key));
         log.Add(new ConsultEntry { Question = (question ?? "").Trim(), Answer = text, Topic = _step?.Stage ?? "" });
+        AppLog.Action("consult_submit", $"record={LogRedactor.ShortId(_record.Id)} index={log.Count} questionLen={(question ?? "").Trim().Length} answerLen={text.Length} draftLen={CurrentDraft().Length}");
         var encoded = ConsultLog.Encode(log);
         var id = _record.Id;
         Store.Mutate(rec =>
@@ -368,6 +374,7 @@ public sealed partial class ConsultPage : Page
         {
             if (!await Ui.ConfirmAsync("重新问诊？", "将清空当前问诊记录与现病史草稿，重新从主诉开始问诊。是否继续？", "重新开始")) return;
         }
+        AppLog.Action("consult_restart", $"record={LogRedactor.ShortId(_record.Id)}");
         _step = null;
         _error = "";
         _selectedLabel = "";
@@ -394,6 +401,7 @@ public sealed partial class ConsultPage : Page
         {
             if (!await Ui.ConfirmAsync("替换现病史内容？", "现病史字段已有内容，将用当前草稿覆盖。是否继续？", "替换并返回")) return;
         }
+        AppLog.Action("consult_apply_draft", $"chars={draft.Length}");
         var id = _record.Id;
         Store.Mutate(rec =>
         {

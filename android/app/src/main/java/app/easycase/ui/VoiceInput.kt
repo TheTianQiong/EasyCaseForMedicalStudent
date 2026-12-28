@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.easycase.core.AppLog
 import app.easycase.core.VoiceRecorder
 import kotlinx.coroutines.launch
 import java.io.File
@@ -61,6 +62,7 @@ fun VoiceInputChip(
     var outputFile by remember { mutableStateOf<File?>(null) }
 
     fun startRecording() {
+        AppLog.action("voice_record_start")
         try {
             val dir = File(context.cacheDir, "voice").apply { mkdirs() }
             val file = File(dir, "voice_${System.currentTimeMillis()}.m4a")
@@ -68,6 +70,7 @@ fun VoiceInputChip(
             outputFile = file
             recording = true
         } catch (e: Exception) {
+            AppLog.error("Voice", "record start failed", e)
             recording = false
             recorder = null
             vm.showMessage("无法开始录音：${e.message ?: "请检查麦克风是否被占用或权限是否开启"}")
@@ -90,9 +93,11 @@ fun VoiceInputChip(
             return
         }
         busy = true
+        AppLog.action("voice_record_stop", "bytes=${saved.length()}")
         scope.launch {
             runCatching { vm.transcribeVoice(saved) }
                 .onSuccess { text ->
+                    AppLog.info("Voice", "apply transcript chars=${text.length}")
                     if (text.isBlank()) vm.showMessage("未识别到语音内容，请重试")
                     else onText(text)
                 }
@@ -103,8 +108,10 @@ fun VoiceInputChip(
     }
 
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        AppLog.info("Voice", "system speech result code=${result.resultCode}")
         if (result.resultCode == Activity.RESULT_OK) {
             val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            AppLog.info("Voice", "system speech chars=${text.length}")
             if (text.isNotBlank()) onText(text) else vm.showMessage("未识别到语音内容，请重试")
         } else if (result.resultCode == RecognizerIntent.RESULT_AUDIO_ERROR || result.resultCode == RecognizerIntent.RESULT_NETWORK_ERROR || result.resultCode == RecognizerIntent.RESULT_SERVER_ERROR) {
             vm.showMessage("系统语音识别失败，可在「设置 → OCR 与语音输入」改用在线语音转写")
@@ -112,6 +119,7 @@ fun VoiceInputChip(
     }
 
     fun launchSystemSpeech() {
+        AppLog.action("voice_system_speech_open")
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")

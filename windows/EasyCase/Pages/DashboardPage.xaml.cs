@@ -373,6 +373,7 @@ public sealed partial class DashboardPage : Page
         }
         catch (Exception e)
         {
+            AppLog.Error("Data", "import read failed", e);
             ShowToast("读取失败：" + e.Message, InfoBarSeverity.Error);
         }
     }

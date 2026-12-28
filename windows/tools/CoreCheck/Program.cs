@@ -41,6 +41,7 @@ internal static class Program
         Run("qrSyncEncodeDecodeAndScannable", QrSyncTests);
         Run("onlineToolsPresetsAndDictation", OnlineToolsTests);
         Run("customModulesMergeAndExport", CustomModulesTests);
+        Run("logRedactorMasksSensitiveValues", LogRedactorTests);
 
         Console.WriteLine();
         Console.WriteLine($"RESULT: {_passed} passed, {_failed} failed");
@@ -843,6 +844,34 @@ internal static class Program
         Assert(OcrPresets.All.Any(p => p.Id == "bailian-ocr" && p.BaseUrl.Contains("dashscope")), "bailian ocr preset");
         Assert(OcrPresets.All.Any(p => p.Id == "deepseek-ocr" && p.Model == "deepseek-ocr"), "deepseek-ocr preset");
         Assert(VoicePresets.All.Any(p => p.Id == "system") && VoicePresets.All.Any(p => p.Id == "siliconflow"), "voice presets");
+    }
+
+    private static void LogRedactorTests()
+    {
+        var raw = """
+            action=ai_run apiKey=sk-1234567890abcdef password=hunter2 token: abcdef123456
+            Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature123
+            url=https://user:pass123@example.com/path?token=secret123&ok=1
+            {"patientName":"张三","phone":"13812345678","note":"保留"}
+            姓名：王小明 手机号：13900001111 身份证号：110101199001011234 邮箱 test.patient@example.com
+            https://example.com/?X-Amz-Signature=abc123&Expires=60
+            """;
+        var safe = LogRedactor.Sanitize(raw);
+        foreach (var secret in new[]
+        {
+            "sk-1234567890abcdef", "hunter2", "abcdef123456", "eyJhbGciOiJIUzI1NiJ9", "pass123", "secret123",
+            "张三", "13812345678", "王小明", "13900001111", "110101199001011234", "test.patient@example.com", "abc123",
+        })
+            Assert(!safe.Contains(secret), "sensitive value leaked: " + secret + " -> " + safe);
+        Assert(safe.Contains("ok=1"), "non-sensitive query param preserved");
+        Assert(safe.Contains("保留"), "non-sensitive JSON value preserved");
+        Assert(safe.Contains("user:***@example.com"), "url userinfo masked");
+        Assert(safe.Contains("t***@example.com"), "email masked");
+        var truncated = LogRedactor.Sanitize(new string('x', 3000));
+        Assert(truncated.Contains("已截断"), "long message truncated");
+        Eq("", LogRedactor.Sanitize(null));
+        Eq("a123…56z9", LogRedactor.ShortId("a123456z9"));
+        Eq("***", LogRedactor.ShortId("short"));
     }
 }
 

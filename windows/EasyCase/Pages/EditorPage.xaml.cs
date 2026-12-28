@@ -1119,6 +1119,7 @@ public sealed partial class EditorPage : Page
         {
             var next = completed ? "draft" : "completed";
             Store.Mutate(rec => rec.Status = next);
+            AppLog.Action("record_status", $"record={LogRedactor.ShortId(_record?.Id)} status={next}");
             RefreshQuickActions();
             RefreshToc();
             ShowToast(next == "completed" ? "已标记为已完成" : "已恢复为草稿", InfoBarSeverity.Informational);
@@ -1126,6 +1127,7 @@ public sealed partial class EditorPage : Page
         wrap.Children.Add(Ui.ActionChip("复制病历全文", (_, _) =>
         {
             Ui.CopyText(Store.ExportCurrentText());
+            AppLog.Action("copy_record_text", $"record={LogRedactor.ShortId(_record?.Id)}");
             ShowToast("已复制病历全文到剪贴板");
         }, Ico.Copy));
         wrap.Children.Add(Ui.ActionChip("拍照识病历", async (_, _) => await StartOcrFlowAsync(), Ico.Document));
@@ -1373,6 +1375,7 @@ public sealed partial class EditorPage : Page
         copyBtn.Click += (_, _) =>
         {
             Ui.CopyText(Store.ExportCurrentText());
+            AppLog.Action("copy_record_text", $"record={LogRedactor.ShortId(_record?.Id)}");
             dialog.Hide();
             ShowToast("已复制病历全文到剪贴板");
         };
@@ -1404,6 +1407,9 @@ public sealed partial class EditorPage : Page
         try
         {
             if (_record is null || _template is null) return;
+            var format = pdf ? "pdf" : "png300";
+            var started = Environment.TickCount64;
+            AppLog.Action("export_standard_start", $"format={format} record={LogRedactor.ShortId(_record.Id)} template={_template.Id}");
             var doc = MedicalDocument.Build(_record, _template, Store.Catalog);
             var who = Ui.SafeFileName(_record.Patient.Name.Trim().IfBlank("未命名"));
             var tpl = Ui.SafeFileName(_template.ShortName.IfBlank(_template.Id));
@@ -1413,17 +1419,20 @@ public sealed partial class EditorPage : Page
             {
                 var bytes = await Task.Run(() => MedicalDocumentRenderer.RenderPdf(doc));
                 saved = await Ui.PickSaveBytesAsync($"易病历-{who}-{tpl}-{stamp}.pdf", "PDF 文档", ".pdf", bytes) ?? "";
+                AppLog.Info("Export", $"standard success format=pdf pages={MedicalDocumentRenderer.CountPages(doc)} bytes={bytes.Length} costMs={Environment.TickCount64 - started}");
                 if (saved.Length > 0) ShowToast($"标准病历 PDF 已导出：{saved}（{MedicalDocumentRenderer.CountPages(doc)} 页，300 DPI 高清）");
             }
             else
             {
                 var bytes = await Task.Run(() => MedicalDocumentRenderer.RenderPng(doc));
                 saved = await Ui.PickSaveBytesAsync($"易病历-{who}-{tpl}-{stamp}.png", "PNG 图片", ".png", bytes) ?? "";
+                AppLog.Info("Export", $"standard success format=png300 pages={MedicalDocumentRenderer.CountPages(doc)} bytes={bytes.Length} costMs={Environment.TickCount64 - started}");
                 if (saved.Length > 0) ShowToast($"标准病历图片已导出：{saved}（共 {MedicalDocumentRenderer.CountPages(doc)} 页，300 DPI 长图）");
             }
         }
         catch (Exception e)
         {
+            AppLog.Error("Export", $"standard failed format={(pdf ? "pdf" : "png300")}", e);
             ShowToast("导出失败：" + e.Message, InfoBarSeverity.Error);
         }
     }
@@ -1436,11 +1445,14 @@ public sealed partial class EditorPage : Page
             var who = Ui.SafeFileName(_record!.Patient.Name.Trim().IfBlank("未命名"));
             var tpl = Ui.SafeFileName(_template!.ShortName.IfBlank(_template.Id));
             var name = $"易病历-{who}-{tpl}-{RecordEngine.StampForFile()}.json";
+            AppLog.Action("export_record_json_ui", $"record={LogRedactor.ShortId(_record.Id)}");
             var saved = await Ui.PickSaveTextAsync(name, Store.ExportCurrentJson());
+            AppLog.Info("Export", $"record json saved={saved is not null}");
             if (saved is not null) ShowToast($"病历文件已导出：{saved}");
         }
         catch (Exception e)
         {
+            AppLog.Error("Export", "record json failed", e);
             ShowToast("导出失败：" + e.Message, InfoBarSeverity.Error);
         }
     }
@@ -1451,11 +1463,14 @@ public sealed partial class EditorPage : Page
         try
         {
             var name = $"easycase-backup-{RecordEngine.StampForFile()}.json";
+            AppLog.Action("export_backup_ui", $"records={Store.Records.Count}");
             var saved = await Ui.PickSaveTextAsync(name, Store.ExportBackupJson());
+            AppLog.Info("Export", $"backup saved={saved is not null} records={Store.Records.Count}");
             if (saved is not null) ShowToast($"备份已导出：{saved}（{Store.Records.Count} 份病历）");
         }
         catch (Exception e)
         {
+            AppLog.Error("Export", "backup failed", e);
             ShowToast("导出失败：" + e.Message, InfoBarSeverity.Error);
         }
     }

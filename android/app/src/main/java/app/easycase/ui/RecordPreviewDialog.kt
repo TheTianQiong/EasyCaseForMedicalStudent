@@ -43,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.easycase.core.AppLog
+import app.easycase.core.LogRedactor
 import app.easycase.core.MedicalDocumentBuilder
 import app.easycase.core.MedicalDocumentRenderer
 import app.easycase.core.RecordEngine
@@ -76,6 +78,7 @@ fun StandardRecordPreviewDialog(
     LaunchedEffect(record.id, record.values, record.patient, template.id) {
         busy = true
         error = ""
+        AppLog.info("Preview", "render start record=${LogRedactor.shortId(record.id)} template=${template.id}")
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val doc = MedicalDocumentBuilder.build(record, template, catalog)
@@ -84,8 +87,10 @@ fun StandardRecordPreviewDialog(
             }
         }
         result.onSuccess {
+            AppLog.info("Preview", "render success dpi=144")
             if (it == null) error = "无法生成预览图片" else image = it
         }.onFailure {
+            AppLog.error("Preview", "render failed", it)
             error = "生成预览失败：${it.message ?: "未知错误"}"
         }
         busy = false
@@ -160,6 +165,7 @@ fun StandardRecordPreviewDialog(
                         onClick = {
                             if (sharing) return@Button
                             sharing = true
+                            AppLog.action("preview_share_image", "record=${LogRedactor.shortId(record.id)} template=${template.id}")
                             scope.launch {
                                 val result = withContext(Dispatchers.IO) {
                                     runCatching {
@@ -173,7 +179,11 @@ fun StandardRecordPreviewDialog(
                                     }
                                 }
                                 sharing = false
-                                result.onFailure { vm.showMessage("分享图片失败：${it.message ?: "未知错误"}") }
+                                result.onSuccess { AppLog.info("Preview", "share image launched") }
+                                result.onFailure {
+                                    AppLog.error("Preview", "share image failed", it)
+                                    vm.showMessage("分享图片失败：${it.message ?: "未知错误"}")
+                                }
                             }
                         },
                         enabled = !sharing && image != null,

@@ -65,6 +65,7 @@ public sealed partial class EditorPage
         if (file is null) return;
 
         var engine = (engineBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "offline";
+        AppLog.Action("ocr_start", $"engine={engine} record={LogRedactor.ShortId(_record?.Id)}");
         string text;
         if (engine == "online")
         {
@@ -101,9 +102,11 @@ public sealed partial class EditorPage
         }
         if (string.IsNullOrWhiteSpace(text))
         {
+            AppLog.Warn("OCR", $"empty result engine={engine}");
             await Ui.AlertAsync("未识别到文字", "请确保照片清晰、文字尽量水平、光线充足、纸面没有严重反光或遮挡，然后重试。");
             return;
         }
+        AppLog.Info("OCR", $"finish engine={engine} chars={text.Length}");
         await ShowOcrResultDialogAsync(text);
     }
 
@@ -118,19 +121,22 @@ public sealed partial class EditorPage
             original = ms.ToArray();
         }
         byte[] jpeg;
+        var started = Environment.TickCount64;
         try { jpeg = OnlineOcrClient.PrepareJpeg(original); }
         catch (Exception e)
         {
-            App.Log("ocr.log", $"[{DateTime.Now:O}] online-prepare: {e.Message}\n");
+            AppLog.Warn("OCR", "online prepare jpeg fallback to original", e);
             jpeg = original;
         }
         try
         {
-            return await OnlineOcrClient.RecognizeAsync(Store.Settings.OcrBaseUrl, Store.Settings.OcrModel, Store.OcrApiKey, jpeg);
+            var text = await OnlineOcrClient.RecognizeAsync(Store.Settings.OcrBaseUrl, Store.Settings.OcrModel, Store.OcrApiKey, jpeg);
+            AppLog.Info("OCR", $"online success originalBytes={original.Length} jpegBytes={jpeg.Length} chars={text.Length} costMs={Environment.TickCount64 - started}");
+            return text;
         }
         catch (Exception e)
         {
-            if (log) App.Log("ocr.log", $"[{DateTime.Now:O}] online-ocr: {e.Message}\n");
+            AppLog.Error("OCR", $"online failed jpegBytes={jpeg.Length} costMs={Environment.TickCount64 - started}", e);
             throw;
         }
     }

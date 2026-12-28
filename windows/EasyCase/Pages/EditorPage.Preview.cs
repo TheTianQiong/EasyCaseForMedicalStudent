@@ -16,14 +16,17 @@ public sealed partial class EditorPage
     private async Task ShowPreviewDialogAsync()
     {
         if (_record is null || _template is null) return;
+        AppLog.Action("preview_open", $"record={LogRedactor.ShortId(_record.Id)} template={_template.Id}");
         byte[] png;
         try
         {
             var doc = MedicalDocument.Build(_record, _template, Store.Catalog);
             png = await Task.Run(() => MedicalDocumentRenderer.RenderPng(doc));
+            AppLog.Info("Preview", $"render success bytes={png.Length} dpi=300");
         }
         catch (Exception e)
         {
+            AppLog.Error("Preview", "render failed", e);
             ShowToast("生成标准病历预览失败：" + e.Message, InfoBarSeverity.Error);
             return;
         }
@@ -57,6 +60,7 @@ public sealed partial class EditorPage
         var moreBtn = Ui.SecondaryButton("更多导出 / 复制 / JSON", null, Ico.Export);
         moreBtn.Click += (_, _) =>
         {
+            AppLog.Action("preview_more_export");
             moreClicked = true;
             previewDialog?.Hide();
         };
@@ -91,10 +95,12 @@ public sealed partial class EditorPage
         var result = await previewDialog.ShowAsync();
         if (result == ContentDialogResult.Primary)
         {
+            AppLog.Action("preview_save_png");
             await ExportStandardDocumentAsync(pdf: false);
         }
         else if (result == ContentDialogResult.Secondary)
         {
+            AppLog.Action("preview_save_pdf");
             await ExportStandardDocumentAsync(pdf: true);
         }
         if (result == ContentDialogResult.None && moreClicked)

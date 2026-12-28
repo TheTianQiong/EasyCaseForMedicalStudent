@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.easycase.core.AiClient
+import app.easycase.core.AppLog
+import app.easycase.core.LogRedactor
 import app.easycase.core.AiException
 import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
@@ -149,6 +151,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 updateChannel = store.loadUpdateChannel(),
                 autoCheckUpdate = store.loadAutoCheck(),
             )
+            val st = _state.value
+            AppLog.info(
+                "App",
+                "init catalogTemplates=${catalog.templates.size} records=${records.size} themeMode=${st.themeMode} themeColor=${st.themeColor} " +
+                    "aiModel=${st.aiSettings.model} aiKeyConfigured=${st.apiKey.isNotBlank()} ocrPreset=${st.ocrSettings.presetId} ocrKeyConfigured=${st.ocrApiKey.isNotBlank()} " +
+                    "voicePreset=${st.voiceSettings.presetId} voiceKeyConfigured=${st.voiceApiKey.isNotBlank()} termsVersion=${st.termsDoc.version} termsAccepted=${st.termsAccepted} " +
+                    "syncProvider=${st.syncConfig.provider} syncRecords=${st.syncConfig.syncRecords} syncSettings=${st.syncConfig.syncSettings} syncAuto=${st.syncConfig.autoSync} " +
+                    "updateChannel=${st.updateChannel} autoCheckUpdate=${st.autoCheckUpdate} lastSyncAt=${st.lastSyncAt}",
+            )
+            AppLog.action("app_start", "records=${records.size} termsAccepted=${st.termsAccepted}")
             if (_state.value.autoCheckUpdate) {
                 viewModelScope.launch {
                     delay(1500)
@@ -162,6 +174,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         } catch (e: Exception) {
+            AppLog.error("App", "init failed", e)
             _state.value = AppState(loading = false, fatalError = "初始化失败：${e.message ?: e.javaClass.simpleName}")
         }
     }
@@ -183,6 +196,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         customModules = customModules + (templateId to list)
         store.saveCustomModules(customModules)
         rebuildCatalog()
+        AppLog.action("custom_module_save", "template=${templateId} section=${norm.id} fields=${norm.fields.size}")
         showMessage("已保存自定义模块「${norm.title}」")
     }
 
@@ -191,6 +205,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         customModules = if (list.isEmpty()) customModules - templateId else customModules + (templateId to list)
         store.saveCustomModules(customModules)
         rebuildCatalog()
+        AppLog.action("custom_module_delete", "template=$templateId section=$sectionId")
         showMessage("已删除自定义模块")
     }
 
@@ -212,6 +227,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun navigateTab(screen: Screen) {
         if (screen == Screen.EDITOR || screen == Screen.CONSULT) return
+        AppLog.action("navigate", "from=${_state.value.screen} to=$screen")
         saveJob?.cancel()
         if (_state.value.screen == Screen.EDITOR || _state.value.screen == Screen.CONSULT) {
             if (_state.value.screen == Screen.CONSULT) {
@@ -233,6 +249,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goBack() {
+        AppLog.action("back", "from=${_state.value.screen}")
         when (_state.value.screen) {
             Screen.CONSULT -> closeConsult()
             Screen.EDITOR -> navigateTab(Screen.HOME)
@@ -245,6 +262,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (s.screen != Screen.EDITOR) return
         val record = s.current ?: return
+        AppLog.action("consult_open", "record=${LogRedactor.shortId(record.id)} template=${record.templateId}")
         _state.update {
             it.copy(
                 screen = Screen.CONSULT,
@@ -257,6 +275,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeConsult() {
         if (_state.value.screen != Screen.CONSULT) return
+        AppLog.action("consult_close", "draftLen=${_state.value.consultDraft.length}")
         consultDraftJob?.cancel()
         persistConsultDraft(_state.value.consultDraft)
         flushSave()
@@ -294,6 +313,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         persistNow(_state.value.records)
+        AppLog.action("record_create", "record=${LogRedactor.shortId(record.id)} template=${tpl.id}")
     }
 
     fun openRecord(id: String) {
@@ -306,6 +326,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 consultStep = null, consultBusy = false, consultError = "",
             )
         }
+        AppLog.action("record_open", "record=${LogRedactor.shortId(record.id)} template=${record.templateId}")
     }
 
     fun deleteRecord(id: String) {
@@ -324,6 +345,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(records = remaining) }
             persistNow(remaining)
         }
+        AppLog.action("record_delete", "record=${LogRedactor.shortId(record.id)} template=${record.templateId}")
         showMessage("已删除「${record.patient.name.ifBlank { record.templateName }}」的病历")
     }
 
@@ -374,6 +396,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (count == 0) return
         mutateCurrent { it.copy(values = values) }
+        AppLog.action("section_apply_normal", "record=${LogRedactor.shortId(rec.id)} section=$sectionId count=$count")
         showMessage("已填入 $count 项正常结果，请结合查体实际修改异常项")
     }
 
@@ -383,6 +406,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val section = tpl.sections.firstOrNull { it.id == sectionId } ?: return
         val ids = section.fields.map { it.id }.toSet()
         mutateCurrent { it.copy(values = it.values.filterKeys { key -> key !in ids }) }
+        AppLog.action("section_clear", "record=${LogRedactor.shortId(rec.id)} section=$sectionId cleared=${ids.size}")
         showMessage("已清空「${section.title}」")
     }
 
@@ -392,12 +416,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val text = RecordEngine.composeHpi(rec.values)
         if (text.isNotBlank()) {
             mutateCurrent { it.copy(values = it.values + ("hpi.story" to text)) }
+            AppLog.action("hpi_generate", "record=${LogRedactor.shortId(rec.id)} length=${text.length}")
         }
         return text
     }
 
     fun setStatus(status: String) {
         mutateCurrent { it.copy(status = status) }
+        AppLog.action("record_status", "record=${LogRedactor.shortId(_state.value.current?.id)} status=$status")
         showMessage(if (status == "completed") "已标记为已完成" else "已恢复为草稿")
     }
 
@@ -409,13 +435,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             delay(350)
             val snapshot = _state.value.records
             withContext(Dispatchers.IO) {
-                runCatching { store.saveCases(snapshot) }
+                runCatching {
+                    store.saveCases(snapshot)
+                    AppLog.debug("Store", "cases saved count=${snapshot.size}")
+                }.onFailure { AppLog.error("Store", "save cases failed count=${snapshot.size}", it) }
             }
         }
     }
 
     private fun persistNow(records: List<CaseRecord>) {
         runCatching { store.saveCases(records) }
+            .onSuccess { AppLog.debug("Store", "cases persisted count=${records.size}") }
+            .onFailure { AppLog.error("Store", "persist cases failed count=${records.size}", it) }
     }
 
     fun flushSave() {
@@ -425,6 +456,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        AppLog.info("Lifecycle", "AppViewModel cleared")
         flushSave()
         super.onCleared()
     }
@@ -449,17 +481,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val settings = s.aiSettings
         val key = s.apiKey
+        AppLog.action("ai_run", "mode=$mode model=${settings.model} record=${LogRedactor.shortId(record.id)} extraLen=${extraText.length} messages=${messages.size}")
         _state.update { it.copy(aiBusy = mode, aiError = "") }
         viewModelScope.launch {
+            val started = System.currentTimeMillis()
             try {
                 val content = withContext(Dispatchers.IO) { AiClient.chat(settings, key, messages) }
                 val report = withContext(Dispatchers.Default) { AiParser.parse(content, mode, template) }
+                AppLog.info("AI", "run success mode=$mode chars=${content.length} patches=${report.patches.size} costMs=${System.currentTimeMillis() - started}")
                 if (_state.value.current?.id == record.id) {
                     _state.update { it.copy(aiBusy = "", aiError = "", aiReport = report, aiStale = false) }
                 } else {
                     _state.update { it.copy(aiBusy = "") }
                 }
             } catch (e: Exception) {
+                AppLog.error("AI", "run failed mode=$mode costMs=${System.currentTimeMillis() - started}", e)
                 if (_state.value.current?.id == record.id) {
                     _state.update { it.copy(aiBusy = "", aiError = e.message ?: "AI 请求失败，请稍后重试。") }
                 } else {
@@ -482,10 +518,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val history = s.aiChat + ChatTurn("user", question)
         val messages = AiPrompts.chatMessages(template, record, s.catalog, history)
+        AppLog.action("ai_chat_send", "model=${s.aiSettings.model} questionLen=${question.length} turns=${history.size}")
         _state.update { it.copy(aiChat = history, aiBusy = "chat", aiError = "") }
         viewModelScope.launch {
+            val started = System.currentTimeMillis()
             try {
                 val reply = withContext(Dispatchers.IO) { AiClient.chat(s.aiSettings, s.apiKey, messages) }
+                AppLog.info("AI", "chat success chars=${reply.length} costMs=${System.currentTimeMillis() - started}")
                 if (_state.value.current?.id == record.id) {
                     _state.update {
                         it.copy(aiChat = it.aiChat + ChatTurn("assistant", reply.trim()), aiBusy = "", aiError = "")
@@ -494,6 +533,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(aiBusy = "") }
                 }
             } catch (e: Exception) {
+                AppLog.error("AI", "chat failed costMs=${System.currentTimeMillis() - started}", e)
                 if (_state.value.current?.id == record.id) {
                     _state.update {
                         it.copy(
@@ -509,6 +549,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearChat() {
+        AppLog.action("ai_chat_clear", "turns=${_state.value.aiChat.size}")
         _state.update { it.copy(aiChat = emptyList(), aiError = "") }
     }
 
@@ -521,6 +562,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val report = s.aiReport ?: return
         val patch = report.patches.firstOrNull { it.fieldId == fieldId } ?: return
         mutateCurrent { it.copy(values = it.values + (fieldId to patch.value)) }
+        AppLog.action("ai_apply_patch", "field=$fieldId valueLen=${patch.value.length}")
         _state.update {
             it.copy(aiReport = report.copy(patches = report.patches.filter { p -> p.fieldId != fieldId }), aiStale = true)
         }
@@ -537,6 +579,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             report.patches.forEach { values[it.fieldId] = it.value }
             rec.copy(values = values)
         }
+        AppLog.action("ai_apply_all_patches", "count=$count")
         _state.update { it.copy(aiReport = report.copy(patches = emptyList()), aiStale = true) }
         showMessage("已应用 $count 条 AI 建议，请逐项核对并修改为真实内容")
     }
@@ -552,11 +595,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             store.saveApiKey(apiKey)
         }
         _state.update { it.copy(aiSettings = cleaned, apiKey = apiKey.trim(), aiError = "") }
+        AppLog.action("ai_settings_save", "preset=${cleaned.presetId} model=${cleaned.model} temperature=${cleaned.temperature} keyProvided=${apiKey.isNotBlank()}")
         showMessage("AI 设置已保存")
     }
 
-    suspend fun testConnection(settings: AiSettings, apiKey: String): String =
-        withContext(Dispatchers.IO) { AiClient.test(settings, apiKey) }
+    suspend fun testConnection(settings: AiSettings, apiKey: String): String {
+        AppLog.action("ai_test", "preset=${settings.presetId} model=${settings.model} keyProvided=${apiKey.isNotBlank()}")
+        val started = System.currentTimeMillis()
+        return try {
+            val result = withContext(Dispatchers.IO) { AiClient.test(settings, apiKey) }
+            AppLog.info("AI", "test success model=${settings.model} costMs=${System.currentTimeMillis() - started}")
+            result
+        } catch (e: Exception) {
+            AppLog.error("AI", "test failed model=${settings.model} costMs=${System.currentTimeMillis() - started}", e)
+            throw e
+        }
+    }
 
     // ------------------------------------------------- online OCR / voice
 
@@ -564,6 +618,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim())
         runCatching { store.saveOcrSettings(cleaned, apiKey) }
         _state.update { it.copy(ocrSettings = cleaned, ocrApiKey = apiKey.trim()) }
+        AppLog.action("ocr_settings_save", "preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${apiKey.isNotBlank()}")
         showMessage("在线 OCR 设置已保存")
     }
 
@@ -571,6 +626,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim())
         runCatching { store.saveVoiceSettings(cleaned, apiKey) }
         _state.update { it.copy(voiceSettings = cleaned, voiceApiKey = apiKey.trim()) }
+        AppLog.action("voice_settings_save", "preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${apiKey.isNotBlank()}")
         showMessage("语音输入设置已保存")
     }
 
@@ -578,15 +634,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val settings = s.ocrSettings
         val key = s.ocrApiKey
-        return withContext(Dispatchers.IO) {
-            val jpeg = OnlineOcrClient.prepareJpeg(context, uri)
-            OnlineOcrClient.recognize(settings, key, jpeg)
+        AppLog.action("ocr_online", "preset=${settings.presetId} model=${settings.model} keyConfigured=${key.isNotBlank()}")
+        val started = System.currentTimeMillis()
+        return try {
+            val result = withContext(Dispatchers.IO) {
+                val jpeg = OnlineOcrClient.prepareJpeg(context, uri)
+                AppLog.debug("OCR", "image prepared bytes=${jpeg.size}")
+                OnlineOcrClient.recognize(settings, key, jpeg)
+            }
+            AppLog.info("OCR", "online success chars=${result.length} costMs=${System.currentTimeMillis() - started}")
+            result
+        } catch (e: Exception) {
+            AppLog.error("OCR", "online failed costMs=${System.currentTimeMillis() - started}", e)
+            throw e
         }
     }
 
     suspend fun transcribeVoice(audio: File): String {
         val s = _state.value
-        return withContext(Dispatchers.IO) { VoiceClient.transcribe(s.voiceSettings, s.voiceApiKey, audio) }
+        AppLog.action("voice_transcribe", "preset=${s.voiceSettings.presetId} model=${s.voiceSettings.model} audioBytes=${audio.length()}")
+        val started = System.currentTimeMillis()
+        return try {
+            val result = withContext(Dispatchers.IO) { VoiceClient.transcribe(s.voiceSettings, s.voiceApiKey, audio) }
+            AppLog.info("Voice", "transcribe success chars=${result.length} costMs=${System.currentTimeMillis() - started}")
+            result
+        } catch (e: Exception) {
+            AppLog.error("Voice", "transcribe failed costMs=${System.currentTimeMillis() - started}", e)
+            throw e
+        }
     }
 
     // ------------------------------------------------------------ import/export
@@ -594,22 +669,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun exportCurrentJson(): String {
         val rec = _state.value.current ?: return ""
         flushSave()
-        return RecordEngine.exportRecordJson(rec.copy(updatedAt = RecordEngine.nowIso()))
+        val text = RecordEngine.exportRecordJson(rec.copy(updatedAt = RecordEngine.nowIso()))
+        AppLog.action("export_record_json", "record=${LogRedactor.shortId(rec.id)} chars=${text.length}")
+        return text
     }
 
     fun exportCurrentText(): String {
         val s = _state.value
         val rec = s.current ?: return ""
         val tpl = templateFor(rec.templateId) ?: return ""
-        return RecordEngine.formatText(rec, tpl, s.catalog)
+        val text = RecordEngine.formatText(rec, tpl, s.catalog)
+        AppLog.action("export_record_text", "record=${LogRedactor.shortId(rec.id)} chars=${text.length}")
+        return text
     }
 
     fun exportBackupJson(): String {
         flushSave()
-        return RecordEngine.exportBackupJson(_state.value.records)
+        val text = RecordEngine.exportBackupJson(_state.value.records)
+        AppLog.action("export_backup", "records=${_state.value.records.size} chars=${text.length}")
+        return text
     }
 
     fun importJson(text: String) {
+        AppLog.action("import_start", "chars=${text.length}")
         viewModelScope.launch {
             val message = withContext(Dispatchers.Default) {
                 try {
@@ -659,9 +741,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (invalid > 0) append("，忽略无法识别 $invalid 份")
                     }
                 } catch (e: Exception) {
+                    AppLog.error("Data", "import failed", e)
                     "导入失败：${e.message ?: "文件格式不正确"}"
                 }
             }
+            AppLog.info("Data", "import result=${LogRedactor.sanitize(message, 300)}")
             showMessage(message)
         }
     }
@@ -672,20 +756,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val value = if (channel == "beta") "beta" else "stable"
         runCatching { store.saveUpdateChannel(value) }
         _state.update { it.copy(updateChannel = value) }
+        AppLog.action("update_channel", "channel=$value")
     }
 
     fun setAutoCheckUpdate(enabled: Boolean) {
         runCatching { store.saveAutoCheck(enabled) }
         _state.update { it.copy(autoCheckUpdate = enabled) }
+        AppLog.action("auto_check_update", "enabled=$enabled")
     }
 
     fun checkForUpdate(manual: Boolean = true) {
         if (_state.value.updateChecking) return
+        val checkChannel = _state.value.updateChannel
+        AppLog.action("update_check", "channel=$checkChannel manual=$manual current=${AppVersion.display}")
         _state.update { it.copy(updateChecking = true) }
         viewModelScope.launch {
             try {
                 val channel = _state.value.updateChannel
                 val info = withContext(Dispatchers.IO) { UpdateClient.check(channel) }
+                AppLog.info("Update", "check result available=${info.updateAvailable} latest=${info.latestVersion} build=${info.latestBuild}")
                 val dl = info.download
                 if (info.updateAvailable && dl != null && dl.url.isNotBlank()) {
                     _state.update {
@@ -701,6 +790,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } catch (e: Exception) {
+                AppLog.error("Update", "check failed channel=$checkChannel manual=$manual", e)
                 _state.update { it.copy(updateChecking = false) }
                 if (manual) showMessage("检查更新失败：${e.message ?: "网络不可用"}")
             }
@@ -710,6 +800,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissUpdateDialog() {
         if (_state.value.updateBusy) return
         if (_state.value.updateInfo?.forceUpdate == true) return
+        AppLog.action("update_dismiss")
         _state.update { it.copy(showUpdateDialog = false, updateError = "") }
     }
 
@@ -718,6 +809,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val info = s.updateInfo ?: return
         val dl = info.download ?: return
         if (s.updateBusy || dl.url.isBlank()) return
+        AppLog.action("update_download_start", "version=${info.latestVersion} build=${info.latestBuild} size=${dl.size}")
         _state.update {
             it.copy(updateBusy = true, updateError = "", updateStatus = "正在下载更新包…", updatePercent = 0)
         }
@@ -741,10 +833,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(updateBusy = false, showUpdateDialog = false, updateStatus = "", updatePercent = -1)
                 }
+                AppLog.info("Update", "download and extract success version=${info.latestVersion} build=${info.latestBuild} apkBytes=${apk.length()}")
                 try {
                     UpdateClient.install(context, apk)
+                    AppLog.action("update_install_launch", "version=${info.latestVersion} build=${info.latestBuild}")
                     showMessage("已启动系统安装程序，请按提示完成更新")
                 } catch (e: Exception) {
+                    AppLog.error("Update", "install launch failed", e)
                     _state.update {
                         it.copy(
                             showUpdateDialog = true,
@@ -753,6 +848,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } catch (e: Exception) {
+                AppLog.error("Update", "download or extract failed", e)
                 _state.update {
                     it.copy(updateBusy = false, updateError = e.message ?: "更新失败，请稍后重试", updatePercent = -1)
                 }
@@ -766,11 +862,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val value = if (mode == "light" || mode == "dark") mode else "system"
         runCatching { store.saveThemeMode(value) }
         _state.update { it.copy(themeMode = value) }
+        AppLog.action("theme_mode", "mode=$value")
     }
 
     fun setThemeColor(colorId: String) {
         runCatching { store.saveThemeColor(colorId) }
         _state.update { it.copy(themeColor = colorId) }
+        AppLog.action("theme_color", "color=$colorId")
     }
 
     // ------------------------------------------------------------------- terms
@@ -780,6 +878,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (version.isBlank()) return
         runCatching { store.saveAcceptedTermsVersion(version) }
         _state.update { it.copy(termsAccepted = true) }
+        AppLog.action("terms_accept", "version=$version")
     }
 
     // -------------------------------------------------------------------- sync
@@ -804,6 +903,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             store.saveSyncConfig(cleaned)
             store.saveSyncSecrets(next)
         }
+        AppLog.action(
+            "sync_setup_save",
+            "provider=${cleaned.provider} records=${cleaned.syncRecords} settings=${cleaned.syncSettings} apiKeys=${cleaned.syncApiKeys} auto=${cleaned.autoSync} " +
+                "webdavPasswordProvided=${webdavPassword != null} s3AccessKeyProvided=${s3AccessKey != null} s3SecretKeyProvided=${s3SecretKey != null}",
+        )
         _state.update {
             it.copy(
                 syncConfig = cleaned,
@@ -822,14 +926,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(syncError = "请先选择同步方式（WebDAV 或 S3）并保存") }
             return
         }
+        AppLog.action("sync_test", "provider=${config.provider}")
         _state.update { it.copy(syncBusy = true, syncError = "", syncMessage = "") }
         viewModelScope.launch {
+            val started = System.currentTimeMillis()
             val result = withContext(Dispatchers.IO) {
                 runCatching { RemoteSyncClient(config, store.loadSyncSecrets()).testConnection() }
             }
             result.onSuccess {
+                AppLog.info("Sync", "test success provider=${config.provider} costMs=${System.currentTimeMillis() - started}")
                 _state.update { it.copy(syncBusy = false, syncMessage = "连接成功：已通过远端读写校验") }
             }.onFailure { e ->
+                AppLog.error("Sync", "test failed provider=${config.provider} costMs=${System.currentTimeMillis() - started}", e)
                 _state.update { it.copy(syncBusy = false, syncError = "连接失败：${e.message ?: "网络不可用"}") }
             }
         }
@@ -852,8 +960,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             syncApiKeys = config.syncApiKeys,
             aiApiKey = s.apiKey, ocrApiKey = s.ocrApiKey, voiceApiKey = s.voiceApiKey,
         )
+        AppLog.action("sync_start", "provider=${config.provider} manual=$manual records=${s.records.size} syncRecords=${config.syncRecords} syncSettings=${config.syncSettings}")
         _state.update { it.copy(syncBusy = true, syncError = "", syncMessage = if (manual) "正在同步…" else it.syncMessage) }
         viewModelScope.launch {
+            val started = System.currentTimeMillis()
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val secrets = store.loadSyncSecrets()
@@ -898,8 +1008,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         autoCheckUpdate = applied?.autoCheckUpdate ?: st.autoCheckUpdate,
                     )
                 }
+                AppLog.info(
+                    "Sync",
+                    "sync success provider=${config.provider} mergedRecords=${merged?.size} appliedSettings=${applied != null} " +
+                        "costMs=${System.currentTimeMillis() - started} message=${LogRedactor.sanitize(run.outcome.message, 200)}",
+                )
                 if (manual) showMessage(run.outcome.message)
             }.onFailure { e ->
+                AppLog.error("Sync", "sync failed provider=${config.provider} manual=$manual costMs=${System.currentTimeMillis() - started}", e)
                 _state.update { it.copy(syncBusy = false, syncError = "同步失败：${e.message ?: "网络不可用"}") }
                 if (manual) showMessage("同步失败：${e.message ?: "网络不可用"}")
             }
@@ -908,6 +1024,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Applies non-secret settings from a PC-generated QR sync code (ECASE1:...). Returns a summary message. */
     fun applyQrSync(raw: String): String {
+        AppLog.action("qr_sync_apply", "chars=${raw.length}")
         val payload = QrSync.decode(raw)
         val d = payload.s
         val applied = mutableListOf<String>()
@@ -1005,8 +1122,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(syncConfig = next) }
             applied += "同步配置"
         }
-        if (applied.isEmpty()) return "同步码中没有可应用于本机的设置"
+        if (applied.isEmpty()) {
+            AppLog.info("Sync", "qr sync no applicable settings")
+            return "同步码中没有可应用于本机的设置"
+        }
         val hasKeys = d.ak.isNotBlank() || d.ok.isNotBlank() || d.vk.isNotBlank() || d.wp.isNotBlank() || d.ka.isNotBlank() || d.ks.isNotBlank()
+        AppLog.info("Sync", "qr sync applied categories=${applied.joinToString(",")} hasKeys=$hasKeys")
         val msg = "已从电脑同步：" + applied.joinToString("、") + "。" +
             if (hasKeys) "包含 API Key 与同步密码/密钥，可直接使用 AI 与同步。" else "本次同步码未包含 API Key 或同步密码/密钥，需要时请在本机单独填写。"
         showMessage(msg)
@@ -1036,6 +1157,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val record = s.current ?: return
         val template = templateFor(record.templateId) ?: return
         val draftAtRequest = s.consultDraft
+        AppLog.info("Consult", "request_next record=${LogRedactor.shortId(record.id)} asked=${log.size} retry=${retryHint.isNotBlank()} draftLen=${draftAtRequest.length}")
         val messages = AiPrompts.consultMessages(template, record, s.catalog, log, draftAtRequest, retryHint)
         val settings = s.aiSettings
         val key = s.apiKey
@@ -1087,6 +1209,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             result.onSuccess { step ->
+                AppLog.info(
+                    "Consult",
+                    "next success asked=${log.size} finished=${step.finished} stage=${step.stage} questionLen=${step.question.length} " +
+                        "options=${step.options.size} draftLen=${step.draft.length}",
+                )
                 val currentState = _state.value
                 if (currentState.current?.id == record.id) {
                     val currentDraft = currentState.consultDraft
@@ -1106,6 +1233,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(consultBusy = false) }
                 }
             }.onFailure { e ->
+                AppLog.error("Consult", "next failed asked=${log.size}", e)
                 if (_state.value.current?.id == record.id) {
                     _state.update { it.copy(consultBusy = false, consultError = e.message ?: "AI 请求失败，请稍后重试。") }
                 } else {
@@ -1130,6 +1258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val storedDraft = record.values[ConsultLog.DRAFT_KEY].orEmpty()
+        AppLog.action("consult_start", "record=${LogRedactor.shortId(record.id)} existingLog=${ConsultLog.parse(record.values[ConsultLog.KEY]).size} storedDraftLen=${storedDraft.length}")
         if (s.consultDraft.isEmpty() && storedDraft.isNotEmpty()) {
             _state.update { it.copy(consultDraft = storedDraft) }
         }
@@ -1145,6 +1274,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             answer = text,
             topic = _state.value.consultStep?.stage.orEmpty(),
         )
+        AppLog.action("consult_submit", "record=${LogRedactor.shortId(rec.id)} index=${log.size} questionLen=${question.trim().length} answerLen=${text.length} draftLen=${_state.value.consultDraft.length}")
         persistConsultDraft(_state.value.consultDraft)
         mutateCurrent { it.copy(values = it.values + (ConsultLog.KEY to ConsultLog.encode(log))) }
         requestConsultNext(log)
@@ -1153,11 +1283,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun consultRetry() {
         val rec = _state.value.current ?: return
         if (_state.value.consultBusy) return
+        AppLog.action("consult_retry", "record=${LogRedactor.shortId(rec.id)}")
         requestConsultNext(ConsultLog.parse(rec.values[ConsultLog.KEY]))
     }
 
     fun consultRestart() {
         if (_state.value.consultBusy) return
+        AppLog.action("consult_restart", "record=${LogRedactor.shortId(_state.value.current?.id)}")
         consultDraftJob?.cancel()
         mutateCurrent { it.copy(values = it.values - ConsultLog.KEY - ConsultLog.DRAFT_KEY) }
         _state.update { it.copy(consultStep = null, consultError = "", consultDraft = "") }
@@ -1170,6 +1302,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             showMessage("现病史草稿为空，请先填写或等待 AI 生成草稿")
             return
         }
+        AppLog.action("consult_apply_draft", "chars=${text.length} closeAfter=$closeAfter")
         consultDraftJob?.cancel()
         mutateCurrent {
             it.copy(values = it.values + ("hpi.story" to text) + (ConsultLog.DRAFT_KEY to text))

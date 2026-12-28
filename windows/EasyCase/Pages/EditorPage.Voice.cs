@@ -54,13 +54,16 @@ public sealed partial class EditorPage
         {
             _voiceBusy = true;
             SetVoiceButtonText(button, "听写中…");
+            AppLog.Action("voice_system_speech_open");
             try
             {
                 var text = await RecognizeWithSystemSpeechAsync();
+                AppLog.Info("Voice", $"system speech chars={text.Length}");
                 if (!string.IsNullOrWhiteSpace(text)) apply(Dictation.Append(getCurrent(), text));
             }
             catch (Exception e)
             {
+                AppLog.Error("Voice", "system speech failed", e);
                 await Ui.AlertAsync("语音识别失败", e.Message);
             }
             finally
@@ -79,10 +82,12 @@ public sealed partial class EditorPage
             _voiceRecorder = new WaveRecorder();
             _voiceRecorder.Start(_voiceTempFile);
             _voiceOwner = button;
+            AppLog.Action("voice_record_start", $"preset={preset}");
             SetVoiceButtonText(button, "停止并识别");
         }
         catch (Exception e)
         {
+            AppLog.Error("Voice", "record start failed", e);
             _voiceRecorder = null;
             _voiceOwner = null;
             await Ui.AlertAsync("无法开始录音", e.Message);
@@ -105,12 +110,16 @@ public sealed partial class EditorPage
                 return;
             }
             var bytes = await File.ReadAllBytesAsync(path);
+            AppLog.Action("voice_record_stop", $"bytes={bytes.Length} preset={Store.Settings.VoicePresetId}");
+            var started = Environment.TickCount64;
             var text = await VoiceClient.TranscribeAsync(Store.Settings.VoiceBaseUrl, Store.Settings.VoiceModel, Store.VoiceApiKey, bytes, "voice.wav", "audio/wav");
+            AppLog.Info("Voice", $"transcribe success chars={text.Length} costMs={Environment.TickCount64 - started}");
             if (string.IsNullOrWhiteSpace(text)) ShowToast("未识别到语音内容，请重试", InfoBarSeverity.Warning);
             else apply(Dictation.Append(getCurrent(), text));
         }
         catch (Exception e)
         {
+            AppLog.Error("Voice", "transcribe failed", e);
             await Ui.AlertAsync("语音识别失败", e.Message);
         }
         finally

@@ -90,6 +90,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import app.easycase.core.AppLog
+import app.easycase.core.LogRedactor
 import app.easycase.core.AiPrompts
 import app.easycase.core.ConsultLog
 import app.easycase.core.MedicalDocumentBuilder
@@ -152,6 +154,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     var lastOcrEngine by remember { mutableStateOf("") }
 
     fun runOcr(uri: Uri, engine: String = ocrEngine) {
+        AppLog.action("ocr_start", "engine=$engine record=${LogRedactor.shortId(record.id)}")
         ocrBusy = true
         ocrError = ""
         ocrText = ""
@@ -166,9 +169,13 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
             }
             ocrBusy = false
             result.onSuccess { text ->
+                AppLog.info("OCR", "finish engine=$engine chars=${text.length}")
                 if (text.isBlank()) ocrError = "未识别到文字，请确保照片清晰、文字尽量水平、光线充足后重试。"
                 else ocrText = text
-            }.onFailure { ocrError = "文字识别失败：${it.message ?: "请重试"}" }
+            }.onFailure {
+                AppLog.error("OCR", "failed engine=$engine", it)
+                ocrError = "文字识别失败：${it.message ?: "请重试"}"
+            }
         }
     }
 
@@ -195,6 +202,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
             cameraFile = file
             ocrError = ""
             showOcr = true
+            AppLog.action("ocr_camera_open")
             takePictureLauncher.launch(uri)
         } catch (e: Exception) {
             ocrError = "无法启动相机：${e.message ?: "未知错误"}。可改用「从相册选择」。"
@@ -207,6 +215,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         val rec = record
         val tpl = template
         val catalog = state.catalog
+        AppLog.action("export_standard_start", "format=${if (pdf) "pdf" else "png300"} record=${LogRedactor.shortId(rec.id)} template=${tpl.id}")
         vm.showMessage(if (pdf) "正在生成标准病历 PDF…" else "正在生成 300 DPI 高清病历图片…")
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -223,16 +232,22 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 }
             }
             result.onSuccess { (path, pages, size) ->
+                AppLog.info("Export", "standard success format=${if (pdf) "pdf" else "png300"} pages=$pages bytes=$size")
                 vm.showMessage("已保存到 $path（$pages 页，${if (pdf) "PDF" else "300 DPI"}，${"%.1f".format(size / 1024.0 / 1024.0)} MB）")
-            }.onFailure { vm.showMessage("导出失败：${it.message ?: "未知错误"}") }
+            }.onFailure {
+                AppLog.error("Export", "standard failed format=${if (pdf) "pdf" else "png300"}", it)
+                vm.showMessage("导出失败：${it.message ?: "未知错误"}")
+            }
         }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             val text = pendingExport
+            AppLog.action("export_saf_save_start", "chars=${text.length}")
             scope.launch {
                 val ok = withContext(Dispatchers.IO) { FileIo.writeText(context, uri, text) }
+                AppLog.info("Export", "saf save ok=$ok chars=${text.length}")
                 vm.showMessage(if (ok) "已保存到所选位置" else "写入文件失败，请重试")
             }
         }
@@ -305,7 +320,10 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 }
             },
             actions = {
-                IconButton(onClick = { showPreview = true }) {
+                IconButton(onClick = {
+                    AppLog.action("preview_open", "record=${LogRedactor.shortId(record.id)} template=${template.id}")
+                    showPreview = true
+                }) {
                     Icon(Icons.Rounded.Share, contentDescription = "预览与分享")
                 }
                 val criticalCount = localReport.issues.count { it.severity == "critical" }
@@ -439,6 +457,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 onExportPng = { exportStandard(false) },
                 onCopyText = {
                     FileIo.copyText(context, "病历", vm.exportCurrentText())
+                    AppLog.action("copy_record_text", "record=${LogRedactor.shortId(record.id)}")
                     showExport = false
                     vm.showMessage("已复制病历全文到剪贴板")
                 },
@@ -447,12 +466,14 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     showExport = false
                 },
                 onExportRecord = {
+                    AppLog.action("export_record_json_ui", "record=${LogRedactor.shortId(record.id)}")
                     pendingExport = vm.exportCurrentJson()
                     showExport = false
                     val who = record.patient.name.ifBlank { "未命名" }
                     exportLauncher.launch("易病历-${who}-${template.shortName.ifBlank { template.id }}-${RecordEngine.stampForFile()}.json")
                 },
                 onExportBackup = {
+                    AppLog.action("export_backup_ui", "records=${state.records.size}")
                     pendingExport = vm.exportBackupJson()
                     showExport = false
                     exportLauncher.launch("easycase-backup-${RecordEngine.stampForFile()}.json")
@@ -481,7 +502,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 canReRun = lastOcrUri != null && lastOcrEngine.isNotEmpty() && lastOcrEngine != ocrEngine && !ocrBusy,
                 onReRun = { lastOcrUri?.let { uri -> runOcr(uri, ocrEngine) } },
                 onCamera = { openCamera() },
-                onGallery = { ocrError = ""; galleryLauncher.launch("image/*") },
+                onGallery = { AppLog.action("ocr_gallery_open"); ocrError = ""; galleryLauncher.launch("image/*") },
                 onAi = {
                     if (ocrText.isBlank()) {
                         vm.showMessage("请先拍照/选择图片识别文字，或手动输入要整理的文字")
@@ -506,6 +527,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 onCopy = {
                     if (ocrText.isNotBlank()) {
                         FileIo.copyText(context, "识别文字", ocrText)
+                        AppLog.action("ocr_text_copy", "chars=${ocrText.length}")
                         vm.showMessage("识别文字已复制")
                     }
                 },

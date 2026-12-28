@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.3.5` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261228006` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.3.6` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261228007` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
 | `android/app/build.gradle.kts` | `versionCode` | `2026122805` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261228006` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.3.5` / `0.3.5(20261228006)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.3.5"` / `20261228006L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261228007` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.3.6` / `0.3.6(20261228007)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.3.6"` / `20261228007L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -269,3 +269,17 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - GitHub Release：`v0.3.5`（资产同名，tag 目标 `main`）。
 - Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.3.5` / build `20261228006`，`releaseDate: 2026-12-28`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
 - 校验值同时保存在 `release/checksums-0.3.5.json`。
+
+## 14. 0.3.6(20261228007) 发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.3.6-android.zip`（内含 `easycase-0.3.6.apk`，58,072,901 字节） | 33,286,364 | `cf7a98c7a6b24f4a8224f09df267a65d76bf2425982ec3f2c428ec0f3556d7a6` | `d2436a055d83e6d288da99f2714bd783` |
+| `easycase-0.3.6-windows-x64.zip`（530 个文件，自包含 x64） | 95,760,813 | `6628aa7c6a86a9858db4890bed041e49c10532119a5d5a0715e4a1085534404b` | `05959cc32f9d85979e5ed310c8f86531` |
+
+- 版本号：`0.3.6(20261228007)`；Android `versionCode=2026122807`；构建日期 2026-12-28（当日第 7 个版本）。
+- 主要变更：新增两端统一运行日志与用户操作记录（设备/版本/内存/存储/屏幕/电池等运行信息、生命周期与页面导航、病历操作、AI/OCR/语音/同步/更新/导出关键节点、崩溃堆栈），`LogRedactor` 对密钥、Token、手机号、身份证号、邮箱及病历正文等自动脱敏；Android 与 Windows 设置新增「运行日志」页，支持查看、复制、分享/导出 txt、清空（Windows 另支持打开日志文件夹）；日志按天写入、2 MB 轮转、最多保留 7 个文件（详见 `docs/release-notes-0.3.6.md`）。
+- S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.3.6-android.zip`、`.../easycase-0.3.6-windows-x64.zip`。
+- GitHub Release：`v0.3.6`（资产同名，tag 目标 `main`）。
+- Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.3.6` / build `20261228007`，`releaseDate: 2026-12-28`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
+- 校验值同时保存在 `release/checksums-0.3.6.json`。
