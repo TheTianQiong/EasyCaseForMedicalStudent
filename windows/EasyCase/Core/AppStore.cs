@@ -32,6 +32,7 @@ public sealed class AppStore
     private readonly string _customModulesFile;
     private readonly string _deletedFile;
     private readonly string _aiUsageFile;
+    private readonly string _aiDeviceFile;
     private Catalog _baseCatalog = new();
     private Dictionary<string, List<SectionDef>> _customTemplateModules = new();
     private readonly DispatcherQueueTimer? _saveTimer;
@@ -107,6 +108,7 @@ public sealed class AppStore
         _customModulesFile = Path.Combine(DataDir, "custom-modules.json");
         _deletedFile = Path.Combine(DataDir, "deleted-records.json");
         _aiUsageFile = Path.Combine(DataDir, "ai-usage.json");
+        _aiDeviceFile = Path.Combine(DataDir, "ai-device.id");
 
         try
         {
@@ -136,7 +138,7 @@ public sealed class AppStore
             $"init catalogTemplates={Catalog.Templates.Count} records={Records.Count} themeMode={Settings.Theme} themeColor={Settings.ThemeColor} " +
             $"aiModel={Settings.Model} aiKeyConfigured={!string.IsNullOrWhiteSpace(ApiKey)} ocrPreset={Settings.OcrPresetId} ocrKeyConfigured={!string.IsNullOrWhiteSpace(OcrApiKey)} " +
             $"voicePreset={Settings.VoicePresetId} voiceKeyConfigured={!string.IsNullOrWhiteSpace(VoiceApiKey)} termsVersion={Terms.Version} " +
-            $"termsAccepted={Settings.TermsAcceptedVersion == Terms.Version} syncProvider={Sync.Provider} syncRecords={Sync.SyncRecords} syncSettings={Sync.SyncSettings} syncAuto={Sync.AutoSync} " +
+            $"termsAccepted={Settings.TermsAcceptedVersion == Terms.Version} syncProvider={Sync.Provider} syncRecords={Sync.SyncRecords} syncSettings={Sync.SyncSettings} syncAiUsage={Sync.SyncAiUsage} syncAuto={Sync.AutoSync} " +
             $"updateChannel={Settings.UpdateChannel} autoCheckUpdate={Settings.AutoCheckUpdate} lastSyncAt={Settings.LastSyncAt}");
         AppLog.Action("app_start", $"records={Records.Count} termsAccepted={Settings.TermsAcceptedVersion == Terms.Version}");
     }
@@ -261,11 +263,47 @@ public sealed class AppStore
         catch (Exception e) { AppLog.Error("Store", "save deleted tombstones failed", e); }
     }
 
+    private string LoadOrCreateAiDeviceId()
+    {
+        try
+        {
+            if (File.Exists(_aiDeviceFile))
+            {
+                var existing = File.ReadAllText(_aiDeviceFile).Trim();
+                if (existing.Length > 0) return existing;
+            }
+            var id = Guid.NewGuid().ToString("N");
+            File.WriteAllText(_aiDeviceFile, id);
+            return id;
+        }
+        catch (Exception e)
+        {
+            AppLog.Error("Store", "create AI device id failed", e);
+            return "local";
+        }
+    }
+
     private void LoadAiUsage()
     {
-        if (!File.Exists(_aiUsageFile)) return;
-        try { AiStatistics = AppJson.Deserialize<AiUsageDoc>(File.ReadAllText(_aiUsageFile)) ?? new AiUsageDoc(); }
-        catch { AiStatistics = new AiUsageDoc(); }
+        var doc = new AiUsageDoc();
+        if (File.Exists(_aiUsageFile))
+        {
+            try { doc = AppJson.Deserialize<AiUsageDoc>(File.ReadAllText(_aiUsageFile)) ?? new AiUsageDoc(); }
+            catch { doc = new AiUsageDoc(); }
+        }
+        var machine = (Environment.MachineName ?? "").Trim();
+        AiStatistics = EasyCase.Core.AiUsage.EnsureDevice(
+            doc, LoadOrCreateAiDeviceId(), machine.Length > 0 ? machine : "Windows 设备", "windows", RecordEngine.NowIso());
+        SaveAiUsage();
+    }
+
+    /// <summary>Replaces the in-memory AI usage doc (local + synced peer snapshots) and persists it.</summary>
+    public void ReplaceAiUsage(AiUsageDoc doc)
+    {
+        var machine = (Environment.MachineName ?? "").Trim();
+        AiStatistics = EasyCase.Core.AiUsage.EnsureDevice(
+            doc ?? new AiUsageDoc(), LoadOrCreateAiDeviceId(), machine.Length > 0 ? machine : "Windows 设备", "windows", RecordEngine.NowIso());
+        SaveAiUsage();
     }
 
     private void SaveAiUsage()
@@ -701,7 +739,7 @@ public sealed class AppStore
             if (protectedText.Length > 0) File.WriteAllText(_syncSecretFile, protectedText);
         }
         catch (Exception e) { AppLog.Error("Store", "save sync secrets failed", e); }
-        AppLog.Action("sync_setup_save", $"provider={config.Provider} records={config.SyncRecords} settings={config.SyncSettings} apiKeys={config.SyncApiKeys} auto={config.AutoSync}");
+        AppLog.Action("sync_setup_save", $"provider={config.Provider} records={config.SyncRecords} settings={config.SyncSettings} apiKeys={config.SyncApiKeys} aiUsage={config.SyncAiUsage} auto={config.AutoSync}");
     }
 
     public void SaveLastSync(string at)

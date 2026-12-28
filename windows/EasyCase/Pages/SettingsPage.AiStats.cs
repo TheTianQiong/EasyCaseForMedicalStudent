@@ -39,13 +39,20 @@ public sealed partial class SettingsPage
         var summary = AiUsage.Summarize(Store.AiStatistics, DateTime.Now, 14);
         var stack = new StackPanel { Spacing = 10 };
         stack.Children.Add(Ui.Txt("AI 使用情况统计", "M3Title"));
-        stack.Children.Add(Ui.Caption("仅统计调用次数、字符量与耗时，不保存提问/回复正文；数据仅保存在本机。"));
+        stack.Children.Add(Ui.Caption("仅统计调用次数、字符量与耗时，不保存提问/回复正文；开启「同步 AI 使用统计」后可跨设备汇总。"));
 
         if (summary.TotalCalls == 0)
         {
             stack.Children.Add(Ui.SoftPanel(
                 Ui.Body("暂无 AI 使用记录。完成一次 AI 审核、补全、润色、病历问答、拍照整理、智能问诊、在线 OCR 或在线语音转写后，会自动统计调用总量、输入/输出字符、请求命中率与建议采纳率。", "M3Caption"),
                 Ui.Brush("M3SurfaceVariantBrush"), 12, 14));
+            var localDevice = summary.Devices.FirstOrDefault();
+            if (localDevice is not null)
+            {
+                stack.Children.Add(StatsHeading("使用设备情况"));
+                stack.Children.Add(BuildDeviceUsageCard(localDevice, 0, 0));
+                stack.Children.Add(Ui.Caption($"当前设备：{localDevice.Name}（{localDevice.PlatformLabel}）。开启「设置 → 同步与备份 → 同步 AI 使用统计」后，其他设备的用量会汇总显示在这里。"));
+            }
             return Ui.Card(stack, 22);
         }
 
@@ -113,8 +120,119 @@ public sealed partial class SettingsPage
             }
         }
 
+        // ----- Device breakdown -----
+        stack.Children.Add(StatsHeading("使用设备情况（按调用次数，圆饼图）"));
+        stack.Children.Add(BuildDevicePieChart(summary));
+        for (var i = 0; i < summary.Devices.Count; i++)
+            stack.Children.Add(BuildDeviceUsageCard(summary.Devices[i], summary.TotalCalls, i));
+        stack.Children.Add(Ui.Caption($"设备说明：当前共汇总 {summary.Devices.Count} 台设备；设备名称、平台、调用次数、字符量与耗时随 ai-usage.json 在开启「同步 AI 使用统计」的设备间同步（不含提问/回复正文或 API Key）。"));
         stack.Children.Add(Ui.Caption("统计说明：请求命中率 = 成功调用 / 总调用次数；建议采纳率 = 已应用 AI 修改建议 / AI 生成建议总数；输入/输出字符为请求与回复文本长度（在线 OCR/语音转写以输出识别文字字数计）。"));
         return Ui.Card(stack, 22);
+    }
+
+    private static UIElement BuildDevicePieChart(AiUsageSummary summary)
+    {
+        var devices = summary.Devices;
+        if (devices.Count == 0) return new StackPanel();
+        var total = Math.Max(1, summary.TotalCalls);
+        var canvas = new Canvas { Width = 160, Height = 160 };
+        var center = new Point(80, 80);
+        const double radius = 76;
+        var startAngle = -90.0;
+        for (var i = 0; i < devices.Count; i++)
+        {
+            var d = devices[i];
+            var sweep = d.Calls * 360.0 / total;
+            if (sweep <= 0.02) continue;
+            var brush = ChartBrush(i);
+            if (sweep >= 359.999)
+            {
+                var full = new Ellipse { Width = radius * 2, Height = radius * 2, Fill = brush };
+                Canvas.SetLeft(full, center.X - radius);
+                Canvas.SetTop(full, center.Y - radius);
+                canvas.Children.Add(full);
+            }
+            else
+            {
+                canvas.Children.Add(BuildPieSlice(center, radius, startAngle, sweep, brush));
+            }
+            startAngle += sweep;
+        }
+        var row = new Grid { ColumnSpacing = 14 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new Viewbox { Width = 150, Height = 150, Child = canvas });
+        var legend = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        for (var i = 0; i < devices.Count; i++)
+        {
+            var d = devices[i];
+            var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            item.Children.Add(new Border
+            {
+                Width = 10, Height = 10, CornerRadius = new CornerRadius(5),
+                Background = ChartBrush(i), VerticalAlignment = VerticalAlignment.Center,
+            });
+            item.Children.Add(new TextBlock
+            {
+                Text = $"{d.Name}{(d.IsLocal ? "（本机）" : "")}  {d.Calls} 次 ({FormatPercent((double)d.Calls / total)})",
+                FontSize = 11.5, Foreground = Ui.Brush("M3OnSurfaceBrush"), VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            legend.Children.Add(item);
+        }
+        Grid.SetColumn(legend, 1);
+        row.Children.Add(legend);
+        return row;
+    }
+
+    private static UIElement BuildDeviceUsageCard(AiDeviceSummary device, long totalCalls, int colorIndex)
+    {
+        var color = AiChartColors[((colorIndex % AiChartColors.Length) + AiChartColors.Length) % AiChartColors.Length];
+        var stack = new StackPanel { Spacing = 4 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        head.Children.Add(new Border
+        {
+            Width = 10, Height = 10, CornerRadius = new CornerRadius(5),
+            Background = OnlineBrush(color), VerticalAlignment = VerticalAlignment.Center,
+        });
+        head.Children.Add(new TextBlock
+        {
+            Text = device.Name, FontSize = 14, FontWeight = FontWeights.SemiBold,
+            Foreground = Ui.Brush("M3OnSurfaceBrush"), VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (device.IsLocal)
+        {
+            var localChip = Ui.Chip("本机", Ui.Brush("M3PrimaryContainerBrush"), Ui.Brush("M3OnPrimaryContainerBrush"));
+            localChip.VerticalAlignment = VerticalAlignment.Center;
+            head.Children.Add(localChip);
+        }
+        var platformChip = Ui.Chip(device.PlatformLabel, Ui.Brush("M3SecondaryContainerBrush"), Ui.Brush("M3OnSecondaryContainerBrush"));
+        platformChip.VerticalAlignment = VerticalAlignment.Center;
+        head.Children.Add(platformChip);
+        stack.Children.Add(head);
+        var share = totalCalls > 0 ? FormatPercent((double)device.Calls / totalCalls) : "0.0%";
+        stack.Children.Add(new TextBlock
+        {
+            Text = $"调用 {device.Calls} 次（占比 {share}）· 成功 {device.SuccessCalls} · 失败 {device.FailedCalls}",
+            FontSize = 12.5, Foreground = Ui.Brush("M3OnSurfaceBrush"), TextWrapping = TextWrapping.Wrap,
+        });
+        stack.Children.Add(Ui.Caption($"输入 {FormatCompact(device.InputChars)} 字符 · 输出 {FormatCompact(device.OutputChars)} 字符 · 累计耗时 {FormatDuration(device.DurationMs)}"));
+        if (device.Suggestions > 0)
+        {
+            stack.Children.Add(Ui.Caption($"AI 建议：生成 {device.Suggestions} 条 · 采纳 {device.Applied} 条（{FormatPercent((double)device.Applied / device.Suggestions)}）"));
+        }
+        stack.Children.Add(Ui.Caption($"最近使用：{(string.IsNullOrWhiteSpace(device.LastActiveDate) ? "—" : device.LastActiveDate)} · 最近同步：{FormatDeviceTimestamp(device.UpdatedAt)}"));
+        return Ui.SoftPanel(stack, Ui.Brush("M3SurfaceVariantBrush"), 12, 12, Ui.Brush("M3OutlineSoftBrush"));
+    }
+
+    private static string FormatDeviceTimestamp(string? iso)
+    {
+        var raw = (iso ?? "").Trim();
+        if (raw.Length == 0) return "尚未同步";
+        var text = raw.Length > 19 ? raw[..19] : raw;
+        text = text.Replace('T', ' ');
+        return text + (raw.EndsWith("Z", StringComparison.OrdinalIgnoreCase) ? " UTC" : "");
     }
 
     private static Border BuildMetricTile(string title, string value, string caption)

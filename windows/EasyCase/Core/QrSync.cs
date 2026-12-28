@@ -33,6 +33,7 @@ public sealed class QrSettingsData
     public bool? Rs { get; set; } // sync settings
     public bool? Ra { get; set; } // auto sync
     public bool? Sk { get; set; } // sync recording of API keys
+    public bool? Ru { get; set; } // sync AI usage stats
     public string Ak { get; set; } = ""; // AI API key (only when included)
     public string Ok { get; set; } = ""; // OCR API key
     public string Vk { get; set; } = ""; // voice API key
@@ -142,6 +143,7 @@ public static class QrSync
                 Rs = sync.SyncSettings,
                 Ra = sync.AutoSync,
                 Sk = sync.SyncApiKeys,
+                Ru = sync.SyncAiUsage,
                 Ak = includeSecrets ? aiKey : "",
                 Ok = includeSecrets ? ocrKey : "",
                 Vk = includeSecrets ? voiceKey : "",

@@ -143,10 +143,31 @@
 
 ## 7. 同步文件（WebDAV / S3）
 
-远端目录（WebDAV `remoteDir` 或 S3 `prefix`，默认 `easycase-sync`）下三个文件：
+远端目录（WebDAV `remoteDir` 或 S3 `prefix`，默认 `easycase-sync`）下四个文件：
 
 - `records.json`：`BackupEnvelope`（`{"kind":"easycase.backup","schemaVersion":1,"exportedAt":"…","records":[…未删除病历…]}`）。合并规则：按 `id` 去重，`updatedAt` 字符串较新者保留；任一侧独有记录保留；已删除病历由 `deleted.json` 墓碑阻止重新出现（全部病历删除时可为空数组）。
 - `deleted.json`（0.3.8+）：删除墓碑 `DeletedEnvelope`（`{"kind":"easycase.deleted","schemaVersion":1,"updatedAt":"…","deleted":[{"id":"…","deletedAt":"2026-12-28T12:00:00.000Z"}]}`）。合并规则：同 id 保留较新的 `deletedAt`；`deletedAt >= record.updatedAt` 时记录被删除（云端/本地副本均清理，墓碑保留防止再次下载）；`record.updatedAt > deletedAt` 时保留更新后的记录并清除墓碑。远端无 `deleted.json` 视为无墓碑。
+- `ai-usage.json`（0.4.0+，开启 `syncAiUsage` 时读写）：AI 使用统计同步文件 `AiUsageSyncEnvelope`：
+```json
+{
+  "kind": "easycase.ai-usage", "schemaVersion": 1, "updatedAt": "2026-12-28T12:00:00.000Z",
+  "devices": [
+    {
+      "id": "本机随机设备ID", "name": "设备名称（如 DESKTOP-XXXX / Xiaomi 14）", "platform": "windows|android",
+      "updatedAt": "2026-12-28T12:00:00.000Z",
+      "totalCalls": 42, "successCalls": 38, "failedCalls": 4,
+      "totalInputChars": 150000, "totalOutputChars": 74500, "totalDurationMs": 51200,
+      "totalSuggestions": 27, "totalApplied": 19,
+      "modeUsage": {"review": {"calls": 6, "success": 6, "failed": 0, "inputChars": 0, "outputChars": 0, "durationMs": 0, "suggestions": 12}},
+      "templateUsage": {"内科通用": 19},
+      "dailyCounts": {"2026-12-28": 12}
+    }
+  ]
+}
+```
+  - 合并规则：`devices` 中每个 `id` 代表一台独立安装；**本机条目始终以本机统计为准**（不会被云端同 id 旧数据覆盖），其他设备条目取本机缓存与云端中 `updatedAt` 较新者；合并后如与云端不同则上传完整 `devices` 列表。本机 `AiUsageDoc.devices` 同时保存本机条目与其他设备快照，`AiUsage.summarize` 按全部设备聚合计算出总调用/字符/耗时/模式/模板/每日趋势与各设备占比。
+  - 设备身份：首次启动生成随机 UUID（Android `SharedPreferences` `ai.deviceId`；Windows `%LOCALAPPDATA%\EasyCase\ai-device.id`），设备名称 Android 为 `Build.MANUFACTURER + Build.MODEL`、Windows 为 `Environment.MachineName`，平台为 `android`/`windows`；仅用于使用设备统计，不含硬件序列号，也不发送给 AI。
+  - 隐私：文件仅含次数、字符量、耗时、建议采纳数与设备名称/平台，不含提问/回复正文、病历内容或任何 API Key。
 - `settings.json`：`SyncSettingsDoc`：
 
 ```json
@@ -215,9 +236,10 @@
 | `sync.json` / `sync-secrets.dat` | 同步配置（`provider`、WebDAV/S3 地址与开关、`syncApiKeys`）/ DPAPI 加密的 WebDAV 密码与 S3 AK/SK |
 | `custom-modules.json` | 每模板自定义模块与章节模板覆盖：`{"<templateId>": [SectionDef, …]}`，其中 `custom.*` 为扩展模块、`override.<sectionId>` 为对应内置章节（如 `override.pe`、`override.past`、`override.cardio_focus`）的自定义模板，与内置 catalog 合并后作为有效模板使用 |
 | `deleted-records.json` | 本机病历删除墓碑：`[{"id":"…","deletedAt":"…"}]`，同步时与云端 `deleted.json` 合并，防止已删除病历被重新下载 |
-| `ai-usage.json` | 本机 AI 使用统计：`AiUsageDoc`（总调用/成功/失败/输入输出字符/耗时/建议生成与应用数、`modeUsage`、`templateUsage`、`dailyCounts`）；不含任何提问/回复正文或密钥 |
+| `ai-usage.json` | 本机 AI 使用统计与同步快照 `AiUsageDoc`（本机总调用/成功/失败/输入输出字符/耗时/建议生成与应用数、`modeUsage`、`templateUsage`、`dailyCounts`，设备身份 `deviceId/deviceName/platform`，以及按设备保存的 `devices` 快照）；不含任何提问/回复正文或密钥 |
+| `ai-device.id` | Windows 本机随机 AI 使用设备 ID（UUID 文本，首次启动生成；仅用于设备统计） |
 
-Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）；自定义模块/章节模板覆盖保存在 `catalog.customModules`（JSON：`{"<templateId>": [SectionDef, …]}`，与 Windows `custom-modules.json` 结构一致）；删除墓碑保存在 `sync.deletedRecords`（`List<DeletedRecord>` JSON），AI 使用统计保存在 `ai.usage`（`AiUsageDoc` JSON）。
+Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）；自定义模块/章节模板覆盖保存在 `catalog.customModules`（JSON：`{"<templateId>": [SectionDef, …]}`，与 Windows `custom-modules.json` 结构一致）；删除墓碑保存在 `sync.deletedRecords`（`List<DeletedRecord>` JSON），AI 使用统计保存在 `ai.usage`（`AiUsageDoc` JSON），Android 设备 ID 保存在 `ai.deviceId`（若旧版本已有 `ai.usage`，启动时自动迁移为本机设备快照）。
 
 ## 10. 自定义模块（模板扩展）
 

@@ -143,6 +143,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val records = store.loadCases().sortedByDescending { it.updatedAt }
             val syncConfig = store.loadSyncConfig()
             val syncSecrets = store.loadSyncSecrets()
+            val aiDeviceName = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+                .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" ").ifEmpty { "Android 设备" }.take(40)
+            val loadedAiUsage = store.loadAiUsage()
+            val aiUsageDoc = AiUsage.ensureDevice(
+                loadedAiUsage,
+                store.loadOrCreateAiDeviceId(),
+                aiDeviceName,
+                "android",
+                RecordEngine.nowIso(),
+            )
+            runCatching { store.saveAiUsage(aiUsageDoc) }
             val acceptedVersion = store.loadAcceptedTermsVersion()
             _state.value = AppState(
                 loading = false,
@@ -164,7 +175,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 lastSyncAt = store.loadLastSyncAt(),
                 updateChannel = store.loadUpdateChannel(),
                 autoCheckUpdate = store.loadAutoCheck(),
-                aiUsage = store.loadAiUsage(),
+                aiUsage = aiUsageDoc,
             )
             val st = _state.value
             AppLog.info(
@@ -172,7 +183,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 "init catalogTemplates=${catalog.templates.size} records=${records.size} themeMode=${st.themeMode} themeColor=${st.themeColor} " +
                     "aiModel=${st.aiSettings.model} aiKeyConfigured=${st.apiKey.isNotBlank()} ocrPreset=${st.ocrSettings.presetId} ocrKeyConfigured=${st.ocrApiKey.isNotBlank()} " +
                     "voicePreset=${st.voiceSettings.presetId} voiceKeyConfigured=${st.voiceApiKey.isNotBlank()} termsVersion=${st.termsDoc.version} termsAccepted=${st.termsAccepted} " +
-                    "syncProvider=${st.syncConfig.provider} syncRecords=${st.syncConfig.syncRecords} syncSettings=${st.syncConfig.syncSettings} syncAuto=${st.syncConfig.autoSync} " +
+                    "syncProvider=${st.syncConfig.provider} syncRecords=${st.syncConfig.syncRecords} syncSettings=${st.syncConfig.syncSettings} syncAiUsage=${st.syncConfig.syncAiUsage} syncAuto=${st.syncConfig.autoSync} " +
                     "updateChannel=${st.updateChannel} autoCheckUpdate=${st.autoCheckUpdate} lastSyncAt=${st.lastSyncAt}",
             )
             AppLog.action("app_start", "records=${records.size} termsAccepted=${st.termsAccepted}")
@@ -182,7 +193,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     checkForUpdate(manual = false)
                 }
             }
-            if (syncConfig.autoSync && syncConfig.provider != "none" && (syncConfig.syncRecords || syncConfig.syncSettings)) {
+            if (syncConfig.autoSync && syncConfig.provider != "none" && (syncConfig.syncRecords || syncConfig.syncSettings || syncConfig.syncAiUsage)) {
                 viewModelScope.launch {
                     delay(2500)
                     syncNow(manual = false)
@@ -1012,7 +1023,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         AppLog.action(
             "sync_setup_save",
-            "provider=${cleaned.provider} records=${cleaned.syncRecords} settings=${cleaned.syncSettings} apiKeys=${cleaned.syncApiKeys} auto=${cleaned.autoSync} " +
+            "provider=${cleaned.provider} records=${cleaned.syncRecords} settings=${cleaned.syncSettings} apiKeys=${cleaned.syncApiKeys} aiUsage=${cleaned.syncAiUsage} auto=${cleaned.autoSync} " +
                 "webdavPasswordProvided=${webdavPassword != null} s3AccessKeyProvided=${s3AccessKey != null} s3SecretKeyProvided=${s3SecretKey != null}",
         )
         _state.update {
@@ -1058,8 +1069,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (manual) _state.update { it.copy(syncError = "请先选择同步方式（WebDAV 或 S3）并保存") }
             return
         }
-        if (!config.syncRecords && !config.syncSettings) {
-            _state.update { it.copy(syncError = "请至少勾选「同步病历」或「同步设置」") }
+        if (!config.syncRecords && !config.syncSettings && !config.syncAiUsage) {
+            _state.update { it.copy(syncError = "请至少勾选「同步病历」「同步设置」或「同步 AI 用量」") }
             return
         }
         val localSettings = SyncService.currentSettings(
@@ -1067,7 +1078,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             syncApiKeys = config.syncApiKeys,
             aiApiKey = s.apiKey, ocrApiKey = s.ocrApiKey, voiceApiKey = s.voiceApiKey,
         )
-        AppLog.action("sync_start", "provider=${config.provider} manual=$manual records=${s.records.size} syncRecords=${config.syncRecords} syncSettings=${config.syncSettings}")
+        AppLog.action("sync_start", "provider=${config.provider} manual=$manual records=${s.records.size} syncRecords=${config.syncRecords} syncSettings=${config.syncSettings} syncAiUsage=${config.syncAiUsage} aiDevices=${s.aiUsage.devices.size}")
         _state.update { it.copy(syncBusy = true, syncError = "", syncMessage = if (manual) "正在同步…" else it.syncMessage) }
         viewModelScope.launch {
             val started = System.currentTimeMillis()
@@ -1075,14 +1086,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val secrets = store.loadSyncSecrets()
                     val updatedAt = store.loadSettingsUpdatedAt()
-                    SyncService.sync(config, secrets, s.records, localSettings, updatedAt, deletedRecords)
+                    SyncService.sync(config, secrets, s.records, localSettings, updatedAt, deletedRecords, s.aiUsage)
                 }
             }
             result.onSuccess { run ->
                 val merged = run.mergedRecords
                 val mergedDeleted = run.mergedDeleted
                 val applied = run.appliedSettings
+                val mergedAiUsage = run.mergedAiUsage
                 if (merged != null) runCatching { store.saveCases(merged) }
+                if (mergedAiUsage != null) runCatching { store.saveAiUsage(mergedAiUsage) }
                 if (mergedDeleted != null) {
                     deletedRecords = mergedDeleted
                     runCatching { store.saveDeletedRecords(mergedDeleted) }
@@ -1106,6 +1119,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         syncError = "",
                         syncMessage = run.outcome.message,
                         lastSyncAt = now,
+                        aiUsage = mergedAiUsage ?: st.aiUsage,
                         records = nextRecords,
                         current = st.current?.let { cur -> nextRecords.firstOrNull { it.id == cur.id } ?: cur },
                         aiSettings = if (applied != null) {
@@ -1124,6 +1138,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     "Sync",
                     "sync success provider=${config.provider} mergedRecords=${merged?.size} tombstones=${mergedDeleted?.size} " +
                         "deletedApplied=${run.outcome.deletedApplied} remoteDeletedRemoved=${run.outcome.remoteDeletedRemoved} appliedSettings=${applied != null} " +
+                        "aiDevices=${mergedAiUsage?.devices?.size ?: "-"} " +
                         "costMs=${System.currentTimeMillis() - started} message=${LogRedactor.sanitize(run.outcome.message, 200)}",
                 )
                 if (manual) showMessage(run.outcome.message)
@@ -1354,6 +1369,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 syncRecords = d.rr ?: cur.syncRecords,
                 syncSettings = d.rs ?: cur.syncSettings,
                 syncApiKeys = d.sk ?: cur.syncApiKeys,
+                syncAiUsage = d.ru ?: cur.syncAiUsage,
                 autoSync = d.ra ?: cur.autoSync,
             )
             runCatching { store.saveSyncConfig(next) }

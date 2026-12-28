@@ -52,6 +52,7 @@ data class QrSettingsData(
     val rs: Boolean? = null, // sync settings
     val ra: Boolean? = null, // auto sync
     val sk: Boolean? = null, // sync API keys toggle
+    val ru: Boolean? = null, // sync AI usage stats
     val ak: String = "", // AI API key (only when the PC user opted to include keys)
     val ok: String = "", // OCR API key
     val vk: String = "", // voice API key

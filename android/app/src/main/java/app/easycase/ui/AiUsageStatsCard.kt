@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.easycase.core.AiDeviceSummary
 import app.easycase.core.AiUsage
 import app.easycase.core.AiUsageDoc
 import app.easycase.core.AiUsageSummary
@@ -55,7 +56,7 @@ fun AiUsageStatsSection(doc: AiUsageDoc) {
     val summary = AiUsage.summarize(doc, LocalDate.now(), 14)
     SettingsCard(
         title = "AI 使用情况统计",
-        subtitle = "仅统计次数、字符量与耗时，不保存提问/回复正文；数据仅保存在本机",
+        subtitle = "仅统计次数、字符量与耗时，不保存提问/回复正文；开启「同步 AI 使用统计」后可跨设备汇总",
     ) {
         if (summary.totalCalls == 0L) {
             Surface(
@@ -67,6 +68,15 @@ fun AiUsageStatsSection(doc: AiUsageDoc) {
                     "暂无 AI 使用记录。完成一次 AI 审核、补全、润色、病历问答、拍照整理、智能问诊、在线 OCR 或在线语音转写后，会自动统计调用总量、输入/输出字符、请求命中率与建议采纳率。",
                     modifier = Modifier.padding(12.dp),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            summary.devices.firstOrNull()?.let { device ->
+                ChartTitle("使用设备情况")
+                DeviceUsageCard(device, totalCalls = 0L, colorIndex = 0)
+                Text(
+                    "当前设备：${device.name}（${device.platformLabel}）。开启「设置 → 同步与备份 → 同步 AI 使用统计」后，其他设备的用量会汇总显示在这里。",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -156,12 +166,110 @@ fun AiUsageStatsSection(doc: AiUsageDoc) {
                 }
             }
         }
+        // ----- Device breakdown -----
+        ChartTitle("使用设备情况（按调用次数，圆饼图）")
+        DevicePieChart(summary)
+        summary.devices.forEachIndexed { idx, device ->
+            DeviceUsageCard(device, totalCalls = summary.totalCalls, colorIndex = idx)
+        }
+        Text(
+            "设备说明：当前共汇总 ${summary.devices.size} 台设备；设备名称、平台、调用次数、字符量与耗时随 ai-usage.json 在开启「同步 AI 使用统计」的设备间同步（不含提问/回复正文或 API Key）。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Text(
             "统计说明：请求命中率 = 成功调用 / 总调用次数；建议采纳率 = 已应用 AI 修改建议 / AI 生成建议总数；输入/输出字符为请求与回复文本长度（在线 OCR/语音转写以输出识别文字字数计）。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun DevicePieChart(summary: AiUsageSummary) {
+    val devices = summary.devices
+    if (devices.isEmpty()) return
+    val total = summary.totalCalls.coerceAtLeast(1L)
+    val centerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Canvas(modifier = Modifier.size(132.dp)) {
+            var start = -90f
+            devices.forEachIndexed { idx, d ->
+                val sweep = (d.calls.toFloat() / total) * 360f
+                if (sweep > 0f) {
+                    drawArc(
+                        color = AI_STATS_COLORS[idx % AI_STATS_COLORS.size],
+                        startAngle = start,
+                        sweepAngle = sweep,
+                        useCenter = true,
+                    )
+                    start += sweep
+                }
+            }
+            drawCircle(color = centerColor, radius = size.minDimension * 0.22f)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            devices.forEachIndexed { idx, d ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(9.dp).background(AI_STATS_COLORS[idx % AI_STATS_COLORS.size], CircleShape))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${d.name}${if (d.isLocal) "（本机）" else ""}  ${d.calls} 次 (${formatPercent(d.calls.toDouble() / total)})",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceUsageCard(device: AiDeviceSummary, totalCalls: Long, colorIndex: Int) {
+    val color = AI_STATS_COLORS[colorIndex % AI_STATS_COLORS.size]
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(10.dp).background(color, RoundedCornerShape(5.dp)))
+                Text(device.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f, fill = false))
+                if (device.isLocal) StatusBadge("本机", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                StatusBadge(device.platformLabel, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            val share = if (totalCalls > 0) formatPercent(device.calls.toDouble() / totalCalls) else "0.0%"
+            Text(
+                "调用 ${device.calls} 次（占比 $share）· 成功 ${device.successCalls} · 失败 ${device.failedCalls}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "输入 ${formatNum(device.inputChars)} 字符 · 输出 ${formatNum(device.outputChars)} 字符 · 累计耗时 ${formatDuration(device.durationMs)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (device.suggestions > 0L) {
+                Text(
+                    "AI 建议：生成 ${device.suggestions} 条 · 采纳 ${device.applied} 条（${formatPercent(device.applied.toDouble() / device.suggestions)}）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "最近使用：${device.lastActiveDate.ifBlank { "—" }} · 最近同步：${formatDeviceTimestamp(device.updatedAt)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatDeviceTimestamp(iso: String): String {
+    val raw = iso.trim()
+    if (raw.isEmpty()) return "尚未同步"
+    return raw.take(19).replace('T', ' ') + if (raw.endsWith("Z")) " UTC" else ""
 }
 
 @Composable

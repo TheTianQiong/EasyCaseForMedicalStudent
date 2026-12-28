@@ -53,6 +53,7 @@ object SyncLogic {
     const val RECORDS_FILE = "records.json"
     const val SETTINGS_FILE = "settings.json"
     const val DELETED_FILE = "deleted.json"
+    const val AI_USAGE_FILE = "ai-usage.json"
 
     /** Merges local and remote records: newer `updatedAt` wins for the same id; nothing is deleted. */
     fun mergeRecords(local: List<CaseRecord>, remote: List<CaseRecord>): RecordMergeResult =
@@ -485,6 +486,7 @@ data class SyncRunResult(
     val mergedDeleted: List<DeletedRecord>? = null, // non-null when local tombstones must be replaced
     val appliedSettings: SyncableSettings? = null,
     val appliedSettingsUpdatedAt: String? = null,
+    val mergedAiUsage: AiUsageDoc? = null,
 )
 
 object SyncService {
@@ -551,6 +553,19 @@ object SyncService {
         }
     }
 
+    fun parseAiUsage(text: String?): AiUsageSyncEnvelope {
+        if (text.isNullOrBlank()) return AiUsageSyncEnvelope()
+        return try {
+            val doc = AppJson.decodeFromString(AiUsageSyncEnvelope.serializer(), text)
+            if (doc.kind != AiUsage.KIND_AI_USAGE) throw SyncException("远端 ai-usage.json 类型不正确（kind=${doc.kind}）")
+            doc.copy(devices = doc.devices.filter { it.id.isNotBlank() })
+        } catch (e: SyncException) {
+            throw e
+        } catch (e: Exception) {
+            throw SyncException("远端 ai-usage.json 解析失败：${e.message ?: "格式不正确"}")
+        }
+    }
+
     fun sync(
         config: SyncConfig,
         secrets: SyncSecrets,
@@ -558,9 +573,10 @@ object SyncService {
         localSettings: SyncableSettings,
         localSettingsUpdatedAt: String,
         localDeleted: List<DeletedRecord> = emptyList(),
+        localAiUsage: AiUsageDoc? = null,
     ): SyncRunResult {
-        if (!config.syncRecords && !config.syncSettings) {
-            throw SyncException("请至少勾选「同步病历」或「同步设置」")
+        if (!config.syncRecords && !config.syncSettings && !config.syncAiUsage) {
+            throw SyncException("请至少勾选「同步病历」「同步设置」或「同步 AI 用量」")
         }
         val remote = RemoteSyncClient(config, secrets)
         var merged: List<CaseRecord>? = null
@@ -627,6 +643,26 @@ object SyncService {
             }
         }
         if (config.syncSettings) parts += "设置：$action"
+        var mergedAiUsage: AiUsageDoc? = null
+        var aiUsagePushed = false
+        if (config.syncAiUsage && localAiUsage != null) {
+            val remoteUsageText = remote.getText(SyncLogic.AI_USAGE_FILE)
+            val remoteUsage = parseAiUsage(remoteUsageText)
+            val mergedUsage = AiUsage.mergeForSync(localAiUsage, remoteUsage.devices, RecordEngine.nowIso())
+            mergedAiUsage = mergedUsage
+            val remoteMap = remoteUsage.devices.filter { it.id.isNotBlank() }.associateBy { it.id }
+            if (remoteUsageText.isNullOrBlank() || remoteMap != mergedUsage.devices) {
+                val envelope = AiUsageSyncEnvelope(
+                    kind = AiUsage.KIND_AI_USAGE,
+                    updatedAt = RecordEngine.nowIso(),
+                    devices = mergedUsage.devices.values.sortedBy { it.id },
+                )
+                remote.putText(SyncLogic.AI_USAGE_FILE, AppJson.encodeToString(AiUsageSyncEnvelope.serializer(), envelope))
+                aiUsagePushed = true
+            }
+            parts += "AI 用量：汇总 ${mergedUsage.devices.size} 台设备" +
+                if (aiUsagePushed) "（已写入云端）" else "（云端已是最新）"
+        }
         return SyncRunResult(
             outcome = SyncOutcome(
                 ok = true,
@@ -643,6 +679,7 @@ object SyncService {
             mergedDeleted = mergedDeleted,
             appliedSettings = applySettings,
             appliedSettingsUpdatedAt = appliedAt,
+            mergedAiUsage = mergedAiUsage,
         )
     }
     // -------------------------------------------------- online record management

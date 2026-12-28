@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.3.9` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261228010` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.4.0` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261228011` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
-| `android/app/build.gradle.kts` | `versionCode` | `2026122810` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261228010` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.3.9` / `0.3.9(20261228010)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.3.9"` / `20261228010L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `versionCode` | `2026122811` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261228011` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.0` / `0.4.0(20261228011)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.0"` / `20261228011L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -326,3 +326,18 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - GitHub Release：`v0.3.9`（资产同名，tag 目标 `main`）。
 - Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.3.9` / build `20261228010`，`releaseDate: 2026-12-28`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
 - 校验值同时保存在 `release/checksums-0.3.9.json`。
+
+
+## 18. 0.4.0(20261228011) 发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.4.0-android.zip`（内含 `easycase-0.4.0.apk`，58,212,661 字节） | 33,408,315 | `bc9f0fdbe29e6cb71aac746a9fcaad088550d69a936226fed284b8eebbdfddee` | `886394d70b31a38a2b557994b524f2ee` |
+| `easycase-0.4.0-windows-x64.zip`（529 个文件，自包含 x64） | 95,713,850 | `453b8cfdc06668e25e815d2adebe2749f319e211b9ff386e0f894f84d3205090` | `ff0d70614d0f8cbbef4909c66198031a` |
+
+- 版本号：`0.4.0(20261228011)`；Android `versionCode=2026122811`；构建日期 2026-12-28（当日第 11 个版本）。
+- 主要变更：新增 AI 用量同步（云端 `ai-usage.json`，按设备快照合并，各设备仅更新自身条目并跨设备汇总）；AI 使用情况统计新增「使用设备情况」（按设备调用量圆饼图 + 设备卡片：名称/平台/本机标识/调用次数/占比/成功失败/输入输出字符/耗时/最近使用与同步时间）；「设置 → 关于」新增项目信息（GitHub 仓库、发布页、问题反馈）与作者信息（TheTianQiong / GitHub 主页）；同步与备份新增「同步 AI 使用统计」开关（默认开启），扫码同步码附带该开关（详见 `docs/release-notes-0.4.0.md`）。
+- S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.4.0-android.zip`、`.../easycase-0.4.0-windows-x64.zip`。
+- GitHub Release：`v0.4.0`（资产同名，tag 目标 `main`）。
+- Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.4.0` / build `20261228011`，`releaseDate: 2026-12-28`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
+- 校验值同时保存在 `release/checksums-0.4.0.json`。

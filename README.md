@@ -2,20 +2,20 @@
 
 面向医学生与规培医师的**病历采集、书写训练与 AI 质控工具**。先开发 Android 与 Windows 两端（未来可扩展到 iOS / macOS），共享同一套科室模板、病历数据格式、审核规则与 AI 协议。
 
-- 当前版本：`0.3.9(20261228010)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
+- 当前版本：`0.4.0(20261228011)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
 - 源码仓库：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent>
 - 发布页：<https://release.878624.xyz/easycase>
-- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.3.9>
+- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.4.0>
 - 应用 ID：`easycase`
 
 ## 下载
 
 | 平台 | 缤纷云（主源，推荐） | GitHub（镜像源） | 说明 |
 | --- | --- | --- | --- |
-| Android 8.0+ | [easycase-0.3.9-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.9-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.9/easycase-0.3.9-android.zip) | ZIP 内含 `easycase-0.3.9.apk`，解压后安装 |
-| Windows 10/11 x64 | [easycase-0.3.9-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.9-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.9/easycase-0.3.9-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
+| Android 8.0+ | [easycase-0.4.0-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.4.0-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.4.0/easycase-0.4.0-android.zip) | ZIP 内含 `easycase-0.4.0.apk`，解压后安装 |
+| Windows 10/11 x64 | [easycase-0.4.0-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.4.0-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.4.0/easycase-0.4.0-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
 
-校验值见 [`release/checksums-0.3.9.json`](release/checksums-0.3.9.json) 与发布说明 [`docs/release-notes-0.3.9.md`](docs/release-notes-0.3.9.md)（0.3.8 见 [`release/checksums-0.3.8.json`](release/checksums-0.3.8.json)，0.3.7 见 [`release/checksums-0.3.7.json`](release/checksums-0.3.7.json)，0.3.6 见 [`release/checksums-0.3.6.json`](release/checksums-0.3.6.json)，0.3.5 见 [`release/checksums-0.3.5.json`](release/checksums-0.3.5.json)，0.3.3 见 [`release/checksums-0.3.3.json`](release/checksums-0.3.3.json)，0.3.2 见 [`release/checksums-0.3.2.json`](release/checksums-0.3.2.json)，0.3.1 见 [`release/checksums-0.3.1.json`](release/checksums-0.3.1.json)，0.3.0 见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json)，0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
+校验值见 [`release/checksums-0.4.0.json`](release/checksums-0.4.0.json) 与发布说明 [`docs/release-notes-0.4.0.md`](docs/release-notes-0.4.0.md)（0.3.9 见 [`release/checksums-0.3.9.json`](release/checksums-0.3.9.json)，0.3.8 见 [`release/checksums-0.3.8.json`](release/checksums-0.3.8.json)，0.3.7 见 [`release/checksums-0.3.7.json`](release/checksums-0.3.7.json)，0.3.6 见 [`release/checksums-0.3.6.json`](release/checksums-0.3.6.json)，0.3.5 见 [`release/checksums-0.3.5.json`](release/checksums-0.3.5.json)，0.3.3 见 [`release/checksums-0.3.3.json`](release/checksums-0.3.3.json)，0.3.2 见 [`release/checksums-0.3.2.json`](release/checksums-0.3.2.json)，0.3.1 见 [`release/checksums-0.3.1.json`](release/checksums-0.3.1.json)，0.3.0 见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json)，0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
 
 > ⚠️ 本工具用于医学教学与病历书写训练，**不替代医院电子病历系统、上级医师诊疗决策及临床规范**。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒，危急情况请立即按临床规范处置。
 
@@ -35,15 +35,16 @@
 | 问诊清单 | 类似 Mini-CEX / OSCE 自查表，按分组勾选重点与常规条目；勾选状态仅本机保存、不进入病历正文，未确认的重点条目会进入自动检查提醒 |
 | 体格检查 | 生命体征（T/P/R/BP/SpO₂，身高体重自动计算 BMI）；全面系统查体：一般情况、皮肤黏膜、浅表淋巴结、头部（头颅、眼、耳、鼻、口腔）、颈部、胸廓、肺脏、心脏、腹部、腹部器官（肝胆脾肾膀胱）、肛门直肠、外生殖器、脊柱四肢、神经系统（各科模板按专科检查分工保留/省略对应项）；每个字段均有正常描述与快捷异常短语；**一键正常** + 快捷异常短语追加；清空本节二次确认；可在模板页按本院格式自定义查体模板 |
 | 离线自动检查 | 必填项/患者基本信息完成度、生命体征异常（参考范围）、主诉缺少持续时间、现病史过简、重点问诊未确认、**科室红旗规则**（支持否定词识别，如“无胸痛”不触发） |
-| AI 使用统计 | 两端「设置 → AI 助手」新增 AI 使用情况统计：AI 使用总量、成功/失败、请求命中率、输入/输出字符及输出输入比、建议采纳率、平均/累计耗时；柱状图（各 AI 项目调用次数）、折线图（最近 14 天趋势）、圆饼图（各功能占比）及按病历模板统计；仅记录次数/字符/耗时，不保存提问/回复正文或 Key，仅保存在本机 |
+| AI 使用统计与设备情况 | 两端「设置 → AI 助手」提供 AI 使用情况统计：AI 使用总量、成功/失败、请求命中率、输入/输出字符及输出输入比、建议采纳率、平均/累计耗时；柱状图（各 AI 项目调用次数）、折线图（最近 14 天趋势）、圆饼图（各功能占比）及按病历模板统计；**使用设备情况**：按设备调用量圆饼图 + 每台设备卡片（设备名称、平台、本机标识、调用次数/占比、成功/失败、输入/输出字符、耗时、建议采纳、最近使用日期与同步时间）；开启「同步 AI 使用统计」后通过云端 `ai-usage.json` 按设备汇总（各设备只更新自身条目，统计仅含次数/字符/耗时与设备名/平台，不保存提问/回复正文或 Key） |
 | AI 助手 | 自备 API Key（OpenAI 兼容接口）：**审核病历**、**补全空白**、**润色文字**、**病历问答**、**支持现病史智能问诊**；结果按字段给出可逐项/一键应用的修改建议（均需人工核对）；支持 DeepSeek、通义千问、智谱 GLM、Kimi、自定义 |
 | 拍照识病历 | 离线 OCR：Android ML Kit 中文 OCR / Windows 系统 OCR；**在线 AI OCR（手写/复杂版面）**：阿里云百炼 Qwen-VL-OCR / Qwen-VL、DeepSeek-OCR（第三方/自建 OpenAI 兼容）或自定义视觉模型；识别文字可校对后交给 **AI 整理并完善病历**，或一键填入现病史 |
 | 语音输入 | 病历文本字段、引导式采集与智能问诊回答旁均有「语音输入」：支持系统语音识别（Android 系统听写 / Windows 中文语音识别）与在线语音转写（硅基流动 SenseVoice / OpenAI 兼容 `/audio/transcriptions`），自动追加并补中文逗号 |
-| 同步与备份 | **WebDAV / S3 兼容存储**同步病历（`records.json` 按更新时间合并）与设置（`settings.json`：外观、AI 接口、OCR/语音、更新渠道、同步配置）；**删除墓碑同步**：本地删除病历记录 `{id, deletedAt}` 并同步到云端 `deleted.json`，自动/手动同步时清理其他设备旧副本、避免已删除病历被重新下载（删除后新建/编辑且更新时间更新者优先）；可选同步 API Key；测试连接、立即同步、启动自动同步；凭证加密保存在本机；**在线病历管理**：在「同步与备份」读取云端 `records.json`/`deleted.json` 与本机逐份对比，圆饼图区分仅本地/仅云端/本地云端一致/本地云端不一致并显示数量与占比，每份病历显示最近修改时间（两端不一致时同时显示本地与云端修改时间），支持按病历**上传**（覆盖云端副本并清除对应墓碑）、**拉取**（覆盖本机副本并清除本地墓碑）与**删除**（同时清理本机与云端并写入相同删除记录，其他设备同步后也不会恢复） |
+| 同步与备份 | **WebDAV / S3 兼容存储**同步病历（`records.json` 按更新时间合并）与设置（`settings.json`：外观、AI 接口、OCR/语音、更新渠道、同步配置）；**删除墓碑同步**：本地删除病历记录 `{id, deletedAt}` 并同步到云端 `deleted.json`，自动/手动同步时清理其他设备旧副本、避免已删除病历被重新下载（删除后新建/编辑且更新时间更新者优先）；可选同步 API Key；测试连接、立即同步、启动自动同步；凭证加密保存在本机；**在线病历管理**：在「同步与备份」读取云端 `records.json`/`deleted.json` 与本机逐份对比，圆饼图区分仅本地/仅云端/本地云端一致/本地云端不一致并显示数量与占比，每份病历显示最近修改时间（两端不一致时同时显示本地与云端修改时间），支持按病历**上传**（覆盖云端副本并清除对应墓碑）、**拉取**（覆盖本机副本并清除本地墓碑）与**删除**（同时清理本机与云端并写入相同删除记录，其他设备同步后也不会恢复）；**AI 用量同步**：开启「同步 AI 使用统计」（默认开启）后读写云端 `ai-usage.json`（`AiUsageSyncEnvelope`：`devices[]` 每台设备一条快照，本机始终以自身统计为准、其他设备取 `updatedAt` 较新者），跨设备汇总 AI 统计与设备情况 |
 | 扫码同步设置 | Windows「设置 → 扫码同步设置」生成二维码（**默认隐藏，点击「显示二维码」才生成**；默认可包含 API Key 与同步密码/密钥一次配好手机）；Android 拍摄/选择二维码图片或粘贴 `ECASE1:` 同步码即可应用 |
 | 标准病历导出 | **300 DPI 高清 PDF（A4 多页）** 与 **PNG 长图**：顶部基本信息**两栏无框排版**（左栏姓名/性别/年龄/民族/婚姻/出生地/职业/现住址，右栏入院日期/记录日期/病史陈述者/可靠程度/科室病区/床号/记录者；无中间竖线与下方横线），其后单栏；主诉、现病史、既往史等采用「**标题：**内容」行内加粗格式；「体格检查」「专科情况」「辅助检查」居中标题，「体格检查」生命体征以 **4 栏无框表格**分栏显示，每格为行内加粗格式「**体温（T）：**36.5℃」「**脉搏（P）：**82次/分」「**呼吸（R）：**18次/分」「**血压（BP）：**128/78mmHg」「**血氧饱和度（SpO₂）：**98%」「**身高：**165cm」「**体重：**60kg」「**BMI：**22.0kg/m²」，其后各系统查体均为「**字段名：**内容」行内加粗格式（含全面查体字段或用户自定义查体模板）；上方「初步诊断」与「诊断依据」左边缘平齐，并在「诊疗计划」后再补一个整体靠右的「初步诊断」（与「医师签名」左边缘平齐）；续页页眉「入院记录 + 姓名」、居中页码、首行缩进与行首避头点；**点击右上角分享/导出可先预览标准病历图片**（Android 预览后可一键分享 300 DPI 图片；Windows 预览后可保存 300 DPI PNG/PDF 或进入更多导出）；另支持纯文本复制/分享、结构化 `.json` 导出与全量备份/导入，可在 Android 与 Windows 间互导 |
 | 运行日志 | 两端均在「设置 → 运行日志」查看、复制、分享/导出、清空脱敏后的标准运行日志；自动记录设备与运行信息、页面与病历操作、AI/OCR/语音/同步/更新/导出等关键节点及崩溃堆栈；姓名、手机号、身份证号、API Key、密码、Token、病历正文等敏感信息自动脱敏；按天写入、2 MB 轮转、最多保留 7 个文件 |
 | 设置大项化 | 设置首页为 10 个大项（外观、AI 助手、OCR 与语音输入、扫码同步设置、同步与备份、数据管理、版本与更新、运行日志、使用条款、关于），点击进入详情、返回收起 |
+| 关于与项目/作者信息 | 「设置 → 关于」显示项目名称与简介、项目仓库、发布页、问题反馈地址，以及作者 TheTianQiong（天穹）与 GitHub 主页；提供「GitHub 仓库」「发布页」「问题反馈」「作者 GitHub 主页」按钮，点击用系统浏览器打开（Android `LocalUriHandler` / Windows 系统默认浏览器） |
 | Android 界面修复 | 修复病历内容页底部与首页导航栏等高的黑色遮挡条（全窗口主题背景 + 导航栏颜色统一）；AI 助手由 ModalBottomSheet 改为底部对齐 Dialog，解决滑到底部后持续抖动并补充系统栏/输入法 insets |
 | 版本与更新 | 稳定版（stable）/ 测试版（beta）渠道可切换；启动时自动检查更新可开关；下载 ZIP → 校验 SHA-256 → 安装（Android 解压 APK 调起安装器；Windows 自替换脚本重启）；同时提供 S3 主源与 GitHub 镜像源；**Windows 检查更新修复**：启动静默检查不再阻塞/吞掉手动点击，手动检查显示进度弹窗并可取消、完成后显示最新版本或错误原因；主更新源 10 秒超时后自动切换 GitHub Releases 备用源（读取资产 SHA-256 digest 校验），不再出现点击按钮无反应 |
 
@@ -142,14 +143,14 @@ rm -f publish/win-x64/EasyCase.pdb
 
 ## 版本号与更新
 
-- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.3.9(20261228010)`；版本源为 `version.properties`。
-- Android：`versionName=0.3.9`，`BuildConfig.BUILD_NUMBER=20261228010`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122810`，满足 Android ≤ 2,100,000,000 的限制）。
+- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.4.0(20261228011)`；版本源为 `version.properties`。
+- Android：`versionName=0.4.0`，`BuildConfig.BUILD_NUMBER=20261228011`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122811`，满足 Android ≤ 2,100,000,000 的限制）。
 - Windows：`UpdateService.CurrentVersion/CurrentBuild` 与 `.csproj` 的 `InformationalVersion` 保持一致。
-- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.3.9&currentBuild=20261228010`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
+- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.4.0&currentBuild=20261228011`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
 - 客户端行为：下载更新 ZIP → 校验 SHA-256 → Android 解压 APK 并调起系统安装器（需允许“安装未知应用”）；Windows 解压后由 PowerShell 脚本等待进程退出、robocopy 覆盖当前程序目录并重启（病历数据位于 `%LOCALAPPDATA%\EasyCase`，不受影响）。
 - 发布物（缤纷云禁止直接下载 APK，故 Android 以 ZIP 分发）：
-  - `release/easycase-0.3.9-android.zip`（内含 `easycase-0.3.9.apk`）
-  - `release/easycase-0.3.9-windows-x64.zip`（解压后运行 `EasyCase.exe`）
+  - `release/easycase-0.4.0-android.zip`（内含 `easycase-0.4.0.apk`）
+  - `release/easycase-0.4.0-windows-x64.zip`（解压后运行 `EasyCase.exe`）
 - 下载源：缤纷云 S3（`https://software-release.s3.bitiful.net/easycase/…`）为主源，GitHub Release 为镜像源，发布页 `/easycase` 同时展示。详见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ## 文档
@@ -159,7 +160,7 @@ rm -f publish/win-x64/EasyCase.pdb
 - [docs/AI_PROTOCOL.md](docs/AI_PROTOCOL.md) — AI 请求/JSON 响应协议、脱敏规则、各模式提示词、智能问诊、在线 OCR 与语音转写协议
 - [docs/RELEASE.md](docs/RELEASE.md) — 打包、校验值、S3/GitHub 发布与 Release-Pages 配置
 - [docs/TERMS.md](docs/TERMS.md) — 用户使用条款与隐私说明（与 `shared/legal/terms.json` 同步生成）
-- [docs/release-notes-0.3.9.md](docs/release-notes-0.3.9.md) / [docs/release-notes-0.3.8.md](docs/release-notes-0.3.8.md) / [docs/release-notes-0.3.7.md](docs/release-notes-0.3.7.md) / [docs/release-notes-0.3.6.md](docs/release-notes-0.3.6.md) / [docs/release-notes-0.3.5.md](docs/release-notes-0.3.5.md) / [docs/release-notes-0.3.3.md](docs/release-notes-0.3.3.md) / [docs/release-notes-0.3.2.md](docs/release-notes-0.3.2.md) / [docs/release-notes-0.3.1.md](docs/release-notes-0.3.1.md) / [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
+- [docs/release-notes-0.4.0.md](docs/release-notes-0.4.0.md) / [docs/release-notes-0.3.9.md](docs/release-notes-0.3.9.md) / [docs/release-notes-0.3.8.md](docs/release-notes-0.3.8.md) / [docs/release-notes-0.3.7.md](docs/release-notes-0.3.7.md) / [docs/release-notes-0.3.6.md](docs/release-notes-0.3.6.md) / [docs/release-notes-0.3.5.md](docs/release-notes-0.3.5.md) / [docs/release-notes-0.3.3.md](docs/release-notes-0.3.3.md) / [docs/release-notes-0.3.2.md](docs/release-notes-0.3.2.md) / [docs/release-notes-0.3.1.md](docs/release-notes-0.3.1.md) / [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
 
 ## 已知限制与后续方向
 
@@ -168,5 +169,5 @@ rm -f publish/win-x64/EasyCase.pdb
 - 语音输入：Windows 系统语音识别需要中文(简体)语音识别语言包；Android 系统语音识别依赖设备语音服务。不可用时可改用在线语音转写（需自备 Key）。
 - 同步采用「较新版本优先」合并（在线病历管理中的上传/拉取/删除为显式单条操作）；多设备同时离线编辑同一份病历可能覆盖较旧修改。API Key 仅在显式开启「包含 API Key」时写入远端同步文件或扫码同步码，请妥善保管远端存储与二维码。
 - 标准病历 PDF（Windows 版）为“版式化图像 PDF”（每页 300 dpi 图像，保证中文打印效果一致），Android 版为矢量文本 PDF；PNG 长图为 300 DPI（Android 在内存不足时自动回退 200 DPI）；搜索/复制正文请使用纯文本复制或源数据。
-- 自定义模块与自定义章节模板保存在本机（Android SharedPreferences / Windows `custom-modules.json`），不随 WebDAV/S3 同步或扫码同步码同步；跨设备请重新添加或复制同一模块配置。
+- AI 使用统计/设备统计仅含调用次数、字符量、耗时与设备名称/平台，通过 `ai-usage.json` 同步；不含提问/回复正文或 API Key。自定义模块与自定义章节模板保存在本机（Android SharedPreferences / Windows `custom-modules.json`），不随 WebDAV/S3 同步或扫码同步码同步；跨设备请重新添加或复制同一模块配置。
 - 未来 iOS / macOS 可复用 `shared/catalog/catalog.json`、`shared/legal/terms.json`、导入导出 JSON、同步文件格式与 AI/OCR/语音协议，原生实现 UI 与本地存储即可。

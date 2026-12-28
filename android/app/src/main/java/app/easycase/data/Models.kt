@@ -277,6 +277,7 @@ data class SyncConfig(
     val syncRecords: Boolean = true,
     val syncSettings: Boolean = false,
     val syncApiKeys: Boolean = false,
+    val syncAiUsage: Boolean = true,
     val autoSync: Boolean = false,
 )
 

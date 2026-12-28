@@ -80,12 +80,13 @@ public partial class App : Application
         {
             await Task.Delay(3000);
             var sync = Store.Sync;
-            if (!sync.AutoSync || sync.Provider == "none" || (!sync.SyncRecords && !sync.SyncSettings)) return;
+            if (!sync.AutoSync || sync.Provider == "none" || (!sync.SyncRecords && !sync.SyncSettings && !sync.SyncAiUsage)) return;
             var localSettings = SyncService.CurrentSettings(Store.Settings, sync.SyncApiKeys, Store.ApiKey, Store.OcrApiKey, Store.VoiceApiKey);
-            AppLog.Action("sync_start", $"provider={sync.Provider} manual=false records={Store.Records.Count} syncRecords={sync.SyncRecords} syncSettings={sync.SyncSettings}");
-            var result = await SyncService.SyncAsync(sync, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt, Store.DeletedRecords);
+            AppLog.Action("sync_start", $"provider={sync.Provider} manual=false records={Store.Records.Count} syncRecords={sync.SyncRecords} syncSettings={sync.SyncSettings} syncAiUsage={sync.SyncAiUsage} aiDevices={Store.AiStatistics.Devices.Count}");
+            var result = await SyncService.SyncAsync(sync, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt, Store.DeletedRecords, Store.AiStatistics);
             if (result.MergedRecords is not null) Store.ReplaceRecords(result.MergedRecords);
             if (result.MergedDeleted is not null) Store.ReplaceDeleted(result.MergedDeleted);
+            if (result.MergedAiUsage is not null) Store.ReplaceAiUsage(result.MergedAiUsage);
             if (result.AppliedSettings is not null)
             {
                 Store.ApplySyncedSettings(result.AppliedSettings, result.AppliedSettingsUpdatedAt);
@@ -94,7 +95,7 @@ public partial class App : Application
                 MainWindow?.RefreshCurrentPage();
             }
             Store.SaveLastSync(RecordEngine.NowIso());
-            AppLog.Info("Sync", $"startup sync success mergedRecords={result.MergedRecords?.Count} tombstones={result.MergedDeleted?.Count} deletedApplied={result.DeletedApplied} remoteDeletedRemoved={result.RemoteDeletedRemoved} appliedSettings={result.AppliedSettings is not null}");
+            AppLog.Info("Sync", $"startup sync success mergedRecords={result.MergedRecords?.Count} tombstones={result.MergedDeleted?.Count} deletedApplied={result.DeletedApplied} remoteDeletedRemoved={result.RemoteDeletedRemoved} appliedSettings={result.AppliedSettings is not null} aiDevices={result.MergedAiUsage?.Devices.Count ?? 0}");
         }
         catch (Exception e)
         {

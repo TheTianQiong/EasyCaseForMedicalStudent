@@ -242,6 +242,7 @@ public sealed class SyncConfig
     public bool SyncRecords { get; set; } = true;
     public bool SyncSettings { get; set; }
     public bool SyncApiKeys { get; set; }
+    public bool SyncAiUsage { get; set; } = true;
     public bool AutoSync { get; set; }
 }
 
@@ -292,6 +293,7 @@ public sealed class SyncRunResult
     public List<DeletedRecord>? MergedDeleted { get; set; }
     public SyncableSettings? AppliedSettings { get; set; }
     public string AppliedSettingsUpdatedAt { get; set; } = "";
+    public AiUsageDoc? MergedAiUsage { get; set; }
 }
 
 // ---------------------------------------------------------------------------

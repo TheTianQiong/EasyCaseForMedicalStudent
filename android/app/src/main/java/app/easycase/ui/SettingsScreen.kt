@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.easycase.core.AppLog
@@ -882,6 +883,7 @@ private fun SyncDetail(vm: AppViewModel, state: AppState) {
     var syncRecords by rememberSaveable { mutableStateOf(initial.syncRecords) }
     var syncSettings by rememberSaveable { mutableStateOf(initial.syncSettings) }
     var syncApiKeys by rememberSaveable { mutableStateOf(initial.syncApiKeys) }
+    var syncAiUsage by rememberSaveable { mutableStateOf(initial.syncAiUsage) }
     var autoSync by rememberSaveable { mutableStateOf(initial.autoSync) }
     var webdavPassword by remember { mutableStateOf("") }
     var s3AccessKey by remember { mutableStateOf("") }
@@ -901,6 +903,7 @@ private fun SyncDetail(vm: AppViewModel, state: AppState) {
         syncRecords = syncRecords,
         syncSettings = syncSettings,
         syncApiKeys = syncApiKeys,
+        syncAiUsage = syncAiUsage,
         autoSync = autoSync,
     )
 
@@ -927,8 +930,8 @@ private fun SyncDetail(vm: AppViewModel, state: AppState) {
             vm.showMessage(error)
             return false
         }
-        if (!syncRecords && !syncSettings) {
-            vm.showMessage("请至少勾选「同步病历」或「同步设置」")
+        if (!syncRecords && !syncSettings && !syncAiUsage) {
+            vm.showMessage("请至少勾选「同步病历」「同步设置」或「同步 AI 用量」")
             return false
         }
         vm.saveSyncSetup(
@@ -950,7 +953,7 @@ private fun SyncDetail(vm: AppViewModel, state: AppState) {
             SelectChip("S3 兼容存储", provider == "s3", onClick = { provider = "s3" })
         }
         Text(
-            "同步在远端保存 records.json（全部病历）与 settings.json（外观、AI 接口、OCR/语音、更新渠道、同步配置等）。同步采用「较新版本优先」合并：同一病历按更新时间保留较新版本，不会自动删除远端病历。同步密码/密钥只保存在本机；API Key 默认不同步，可在下方开启「同步 API Key」后随设置一起同步。",
+            "同步在远端保存 records.json（全部病历）、settings.json（外观、AI 接口、OCR/语音、更新渠道、同步配置等）与 ai-usage.json（AI 使用统计，按设备分别记录并跨设备汇总），以及删除墓碑 deleted.json。同步采用「较新版本优先」合并：同一病历按更新时间保留较新版本，不会自动删除远端病历。同步密码/密钥只保存在本机；API Key 默认不同步，可在下方开启「同步 API Key」后随设置一起同步。AI 使用统计仅含调用次数、字符量、耗时与设备名称/平台，不含提问/回复正文或 Key。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1020,6 +1023,13 @@ private fun SyncDetail(vm: AppViewModel, state: AppState) {
                     Text("外观主题、AI 接口配置（不含 Key）、更新渠道等（settings.json）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = syncSettings, onCheckedChange = { syncSettings = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("同步 AI 使用统计", style = MaterialTheme.typography.bodyMedium)
+                    Text("跨设备汇总 AI 调用次数、字符量、耗时与使用设备情况（ai-usage.json，不含提问/回复正文或 Key）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = syncAiUsage, onCheckedChange = { syncAiUsage = it })
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
@@ -1268,6 +1278,11 @@ private fun TermsDetail(state: AppState) {
 
 @Composable
 private fun AboutDetail(state: AppState, onOpenTerms: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    val repoUrl = "https://github.com/TheTianQiong/EasyCaseForMedicalStudent"
+    val releaseUrl = "https://release.878624.xyz/easycase"
+    val issuesUrl = "https://github.com/TheTianQiong/EasyCaseForMedicalStudent/issues"
+    val authorUrl = "https://github.com/TheTianQiong"
     SettingsCard(title = "关于易病历", subtitle = "EasyCase · Android v${AppVersion.display}") {
         Text(
             "面向医学生与规培医师的病历采集与质控训练工具：按科室模板采集病史、问诊清单与体格检查，内置规则自动检查，并可通过自备 API Key 使用 AI 审核、补全、润色、问答、智能问诊与现病史草拟。",
@@ -1278,6 +1293,24 @@ private fun AboutDetail(state: AppState, onOpenTerms: () -> Unit) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Text("项目信息", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "项目名称：易病历 EasyCase（Android / Windows）\n项目仓库：$repoUrl\n发布页面：$releaseUrl\n问题反馈：$issuesUrl",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { runCatching { uriHandler.openUri(repoUrl) } }, shape = RoundedCornerShape(12.dp)) { Text("GitHub 仓库") }
+            OutlinedButton(onClick = { runCatching { uriHandler.openUri(releaseUrl) } }, shape = RoundedCornerShape(12.dp)) { Text("发布页") }
+            OutlinedButton(onClick = { runCatching { uriHandler.openUri(issuesUrl) } }, shape = RoundedCornerShape(12.dp)) { Text("问题反馈") }
+        }
+        Text("作者信息", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "作者：TheTianQiong（天穹）\nGitHub 主页：$authorUrl",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(onClick = { runCatching { uriHandler.openUri(authorUrl) } }, shape = RoundedCornerShape(12.dp)) { Text("作者 GitHub 主页") }
         OutlinedButton(onClick = onOpenTerms, shape = RoundedCornerShape(12.dp)) { Text("查看用户使用条款（${state.termsDoc.version}）") }
         Text(
             "已同意条款版本：${state.termsDoc.version}",

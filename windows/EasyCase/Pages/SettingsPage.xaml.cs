@@ -61,7 +61,7 @@ public sealed partial class SettingsPage : Page
     private TextBox _s3Endpoint = null!, _s3Region = null!, _s3Bucket = null!, _s3Prefix = null!;
     private TextBox _s3Ak = null!;
     private PasswordBox _s3Sk = null!;
-    private ToggleSwitch _s3PathStyleSwitch = null!, _syncRecordsSwitch = null!, _syncSettingsSwitch = null!, _syncApiKeysSwitch = null!, _autoSyncSwitch = null!;
+    private ToggleSwitch _s3PathStyleSwitch = null!, _syncRecordsSwitch = null!, _syncSettingsSwitch = null!, _syncApiKeysSwitch = null!, _syncAiUsageSwitch = null!, _autoSyncSwitch = null!;
     private TextBlock _syncStatus = null!;
     private Button _syncTestButton = null!, _syncNowButton = null!;
 
@@ -765,7 +765,7 @@ public sealed partial class SettingsPage : Page
         var providerIndex = sync.Provider switch { "webdav" => 1, "s3" => 2, _ => 0 };
         _syncProviderBox.SelectedIndex = providerIndex;
         stack.Children.Add(_syncProviderBox);
-        stack.Children.Add(Ui.Caption("同步在远端保存 records.json（全部病历）与 settings.json（外观、AI 接口、OCR/语音、更新渠道、同步配置等）。采用「较新版本优先」合并：同一病历按更新时间保留较新版本，不会自动删除远端病历。同步密码/密钥只保存在本机；API Key 默认不同步，可在下方开启「同步设置时包含 API Key」后随设置一起同步。"));
+        stack.Children.Add(Ui.Caption("同步在远端保存 records.json（全部病历）、settings.json（外观、AI 接口、OCR/语音、更新渠道、同步配置等）与 ai-usage.json（AI 使用统计，按设备分别记录并跨设备汇总），以及删除墓碑 deleted.json。采用「较新版本优先」合并：同一病历按更新时间保留较新版本，不会自动删除远端病历。同步密码/密钥只保存在本机；API Key 默认不同步，可在下方开启「同步设置时包含 API Key」后随设置一起同步。AI 使用统计仅含调用次数、字符量、耗时与设备名称/平台，不含提问/回复正文或 Key。"));
 
         // WebDAV
         _webdavPanel = new StackPanel { Spacing = 6 };
@@ -837,6 +837,7 @@ public sealed partial class SettingsPage : Page
         _syncOptionsPanel = new StackPanel { Spacing = 6 };
         _syncRecordsSwitch = ToggleRow("同步病历", "上传并合并全部病历记录（records.json）", sync.SyncRecords, _syncOptionsPanel);
         _syncSettingsSwitch = ToggleRow("同步设置", "外观主题、AI 接口配置、OCR/语音、更新渠道等（settings.json）", sync.SyncSettings, _syncOptionsPanel);
+        _syncAiUsageSwitch = ToggleRow("同步 AI 使用统计", "跨设备汇总 AI 调用次数、字符量、耗时与使用设备情况（ai-usage.json，按设备分别记录；不含提问/回复正文或 Key）", sync.SyncAiUsage, _syncOptionsPanel);
         _syncApiKeysSwitch = ToggleRow("同步设置时包含 API Key", "开启后 AI / 在线 OCR / 语音转写的 API Key 会以明文写入远端 settings.json，方便其他设备拉取后直接可用；请确保远端存储空间私密。关闭时仅同步非密钥设置。", sync.SyncApiKeys, _syncOptionsPanel);
         _autoSyncSwitch = ToggleRow("启动时自动同步", "打开应用后自动执行一次双向同步（静默进行，不打断使用）", sync.AutoSync, _syncOptionsPanel);
         stack.Children.Add(_syncOptionsPanel);
@@ -900,9 +901,9 @@ public sealed partial class SettingsPage : Page
             if (_s3Ak.Text.Trim().Length == 0 && string.IsNullOrEmpty(Store.SyncCreds.S3AccessKey)) { ShowToast("请填写 S3 Access Key。", InfoBarSeverity.Error); return null; }
             if (_s3Sk.Password.Length == 0 && string.IsNullOrEmpty(Store.SyncCreds.S3SecretKey)) { ShowToast("请填写 S3 Secret Key。", InfoBarSeverity.Error); return null; }
         }
-        if (provider != "none" && _syncRecordsSwitch.IsOn == false && _syncSettingsSwitch.IsOn == false)
+        if (provider != "none" && _syncRecordsSwitch.IsOn == false && _syncSettingsSwitch.IsOn == false && _syncAiUsageSwitch.IsOn == false)
         {
-            ShowToast("请至少勾选「同步病历」或「同步设置」。", InfoBarSeverity.Error);
+            ShowToast("请至少勾选「同步病历」「同步设置」或「同步 AI 用量」。", InfoBarSeverity.Error);
             return null;
         }
         var config = new SyncConfig
@@ -919,6 +920,7 @@ public sealed partial class SettingsPage : Page
             SyncRecords = _syncRecordsSwitch.IsOn,
             SyncSettings = _syncSettingsSwitch.IsOn,
             SyncApiKeys = _syncApiKeysSwitch.IsOn,
+            SyncAiUsage = _syncAiUsageSwitch.IsOn,
             AutoSync = _autoSyncSwitch.IsOn,
         };
         var old = Store.SyncCreds;
@@ -981,14 +983,15 @@ public sealed partial class SettingsPage : Page
         var config = SaveSyncConfig();
         if (config is null || config.Provider == "none") return;
         SetSyncBusy(true, "正在同步…");
-        AppLog.Action("sync_start", $"provider={config.Provider} manual=true records={Store.Records.Count} syncRecords={config.SyncRecords} syncSettings={config.SyncSettings}");
+        AppLog.Action("sync_start", $"provider={config.Provider} manual=true records={Store.Records.Count} syncRecords={config.SyncRecords} syncSettings={config.SyncSettings} syncAiUsage={config.SyncAiUsage} aiDevices={Store.AiStatistics.Devices.Count}");
         var started = Environment.TickCount64;
         try
         {
             var localSettings = SyncService.CurrentSettings(Store.Settings, config.SyncApiKeys, Store.ApiKey, Store.OcrApiKey, Store.VoiceApiKey);
-            var result = await SyncService.SyncAsync(config, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt, Store.DeletedRecords);
+            var result = await SyncService.SyncAsync(config, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt, Store.DeletedRecords, Store.AiStatistics);
             if (result.MergedRecords is not null) Store.ReplaceRecords(result.MergedRecords);
             if (result.MergedDeleted is not null) Store.ReplaceDeleted(result.MergedDeleted);
+            if (result.MergedAiUsage is not null) Store.ReplaceAiUsage(result.MergedAiUsage);
             if (result.AppliedSettings is not null)
             {
                 Store.ApplySyncedSettings(result.AppliedSettings, result.AppliedSettingsUpdatedAt);
@@ -996,7 +999,7 @@ public sealed partial class SettingsPage : Page
                 App.MainWindow?.ApplyTheme(Store.Settings.Theme, Store.Settings.ThemeColor);
             }
             Store.SaveLastSync(RecordEngine.NowIso());
-            AppLog.Info("Sync", $"sync success provider={config.Provider} mergedRecords={result.MergedRecords?.Count} tombstones={result.MergedDeleted?.Count} deletedApplied={result.DeletedApplied} remoteDeletedRemoved={result.RemoteDeletedRemoved} appliedSettings={result.AppliedSettings is not null} costMs={Environment.TickCount64 - started}");
+            AppLog.Info("Sync", $"sync success provider={config.Provider} mergedRecords={result.MergedRecords?.Count} tombstones={result.MergedDeleted?.Count} deletedApplied={result.DeletedApplied} remoteDeletedRemoved={result.RemoteDeletedRemoved} appliedSettings={result.AppliedSettings is not null} aiDevices={result.MergedAiUsage?.Devices.Count ?? 0} costMs={Environment.TickCount64 - started}");
             ShowToast(result.Message, InfoBarSeverity.Success);
             Build();
         }
@@ -1179,11 +1182,49 @@ public sealed partial class SettingsPage : Page
         return stack;
     }
 
+    private static void OpenExternalUrl(string url)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception e)
+        {
+            AppLog.Error("About", "open external url failed", e);
+        }
+    }
+
     private UIElement BuildAboutCard()
     {
+        const string repoUrl = "https://github.com/TheTianQiong/EasyCaseForMedicalStudent";
+        const string releaseUrl = "https://release.878624.xyz/easycase";
+        const string issuesUrl = "https://github.com/TheTianQiong/EasyCaseForMedicalStudent/issues";
+        const string authorUrl = "https://github.com/TheTianQiong";
         var stack = new StackPanel { Spacing = 8 };
         stack.Children.Add(Ui.Caption($"Windows 桌面版 v{UpdateService.DisplayVersion} · 模板库 {Store.Catalog.UpdatedAt} · {Store.Catalog.Templates.Count} 个科室模板"));
         stack.Children.Add(Ui.Body("面向医学生与规培医师的病历采集与质控训练工具：按科室模板采集病史、问诊清单与体格检查，内置规则自动检查，并可通过自备 API Key 使用 AI 审核、补全、润色、问答与现病史智能问诊。"));
+        stack.Children.Add(Ui.Label("项目信息"));
+        stack.Children.Add(new TextBlock
+        {
+            Text = $"项目名称：易病历 EasyCase（Android / Windows）\n项目仓库：{repoUrl}\n发布页面：{releaseUrl}\n问题反馈：{issuesUrl}",
+            FontSize = 12.5, LineHeight = 20, Foreground = Ui.Brush("M3TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+        });
+        var projectButtons = new WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 6 };
+        projectButtons.Children.Add(Ui.SecondaryButton("GitHub 仓库", (_, _) => OpenExternalUrl(repoUrl), Ico.Share));
+        projectButtons.Children.Add(Ui.SecondaryButton("发布页", (_, _) => OpenExternalUrl(releaseUrl), Ico.Share));
+        projectButtons.Children.Add(Ui.SecondaryButton("问题反馈", (_, _) => OpenExternalUrl(issuesUrl), Ico.Share));
+        stack.Children.Add(projectButtons);
+        stack.Children.Add(Ui.Label("作者信息"));
+        stack.Children.Add(new TextBlock
+        {
+            Text = $"作者：TheTianQiong（天穹）\nGitHub 主页：{authorUrl}",
+            FontSize = 12.5, LineHeight = 20, Foreground = Ui.Brush("M3TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+        });
+        var authorButtons = new WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 6 };
+        authorButtons.Children.Add(Ui.SecondaryButton("作者 GitHub 主页", (_, _) => OpenExternalUrl(authorUrl), Ico.Person));
+        stack.Children.Add(authorButtons);
         stack.Children.Add(Ui.SecondaryButton("查看用户使用条款", (_, _) => OpenCategory(SettingsCategory.Terms), Ico.Document));
         stack.Children.Add(Ui.Caption($"已同意条款版本：{(Store.Settings.TermsAcceptedVersion.Length > 0 ? Store.Settings.TermsAcceptedVersion : "未同意")}"));
         stack.Children.Add(Ui.SoftPanel(

@@ -33,6 +33,7 @@ public static class SyncLogic
     public const string RecordsFile = "records.json";
     public const string SettingsFile = "settings.json";
     public const string DeletedFile = "deleted.json";
+    public const string AiUsageFile = "ai-usage.json";
 
     /// <summary>Merges local and remote records: newer updatedAt wins per id; nothing is deleted.</summary>
     public static RecordMergeResult MergeRecords(IReadOnlyList<CaseRecord> local, IReadOnlyList<CaseRecord> remote) =>
@@ -540,9 +541,22 @@ public static class SyncService
         return doc;
     }
 
-    public static async Task<SyncRunResult> SyncAsync(SyncConfig config, SyncSecrets secrets, List<CaseRecord> localRecords, SyncableSettings localSettings, string localSettingsUpdatedAt, List<DeletedRecord>? localDeleted = null)
+    public static AiUsageSyncEnvelope ParseAiUsage(string? text)
     {
-        if (!config.SyncRecords && !config.SyncSettings) throw new SyncException("请至少勾选「同步病历」或「同步设置」");
+        if (string.IsNullOrWhiteSpace(text)) return new AiUsageSyncEnvelope();
+        AiUsageSyncEnvelope? doc;
+        try { doc = AppJson.Deserialize<AiUsageSyncEnvelope>(text); }
+        catch (Exception e) { throw new SyncException($"远端 ai-usage.json 解析失败：{e.Message}"); }
+        if (doc is null) throw new SyncException("远端 ai-usage.json 解析失败：格式不正确");
+        if (!string.Equals(doc.Kind, AiUsage.KindAiUsage, StringComparison.Ordinal))
+            throw new SyncException($"远端 ai-usage.json 类型不正确（kind={doc.Kind}）");
+        doc.Devices = (doc.Devices ?? new List<AiUsageDevice>()).Where(d => d is not null && !string.IsNullOrWhiteSpace(d.Id)).ToList();
+        return doc;
+    }
+
+    public static async Task<SyncRunResult> SyncAsync(SyncConfig config, SyncSecrets secrets, List<CaseRecord> localRecords, SyncableSettings localSettings, string localSettingsUpdatedAt, List<DeletedRecord>? localDeleted = null, AiUsageDoc? localAiUsage = null)
+    {
+        if (!config.SyncRecords && !config.SyncSettings && !config.SyncAiUsage) throw new SyncException("请至少勾选「同步病历」「同步设置」或「同步 AI 用量」");
         var remote = new RemoteSyncClient(config, secrets);
         List<CaseRecord>? merged = null;
         List<DeletedRecord>? mergedDeleted = null;
@@ -609,6 +623,35 @@ public static class SyncService
                 parts.Add($"删除状态：清理本地 {deletedApplied}、清理云端 {remoteDeletedRemoved}" + (deletedPushedFile ? "（删除记录已写入云端）" : ""));
         }
         if (config.SyncSettings) parts.Add("设置：" + action);
+        AiUsageDoc? mergedAiUsage = null;
+        var aiUsagePushed = false;
+        if (config.SyncAiUsage && localAiUsage is not null)
+        {
+            var remoteUsageText = await remote.GetTextAsync(SyncLogic.AiUsageFile);
+            var remoteUsage = ParseAiUsage(remoteUsageText);
+            var mergedUsage = EasyCase.Core.AiUsage.MergeForSync(localAiUsage, remoteUsage.Devices, RecordEngine.NowIso());
+            mergedAiUsage = mergedUsage;
+            static Dictionary<string, AiUsageDevice> DeviceMap(IEnumerable<AiUsageDevice> list) =>
+                list.Where(d => d is not null && !string.IsNullOrWhiteSpace(d.Id))
+                    .GroupBy(d => d.Id, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal)
+                    .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+            var remoteMap = DeviceMap(remoteUsage.Devices);
+            var mergedMap = DeviceMap(mergedUsage.Devices.Values);
+            if (string.IsNullOrWhiteSpace(remoteUsageText) || AppJson.Serialize(remoteMap) != AppJson.Serialize(mergedMap))
+            {
+                var envelope = new AiUsageSyncEnvelope
+                {
+                    Kind = AiUsage.KindAiUsage,
+                    UpdatedAt = RecordEngine.NowIso(),
+                    Devices = mergedUsage.Devices.Values.OrderBy(d => d.Id, StringComparer.Ordinal).ToList(),
+                };
+                await remote.PutTextAsync(SyncLogic.AiUsageFile, AppJson.Serialize(envelope));
+                aiUsagePushed = true;
+            }
+            parts.Add($"AI 用量：汇总 {mergedUsage.Devices.Count} 台设备" + (aiUsagePushed ? "（已写入云端）" : "（云端已是最新）"));
+        }
         return new SyncRunResult
         {
             Ok = true,
@@ -625,6 +668,7 @@ public static class SyncService
             MergedDeleted = mergedDeleted,
             AppliedSettings = applied,
             AppliedSettingsUpdatedAt = appliedAt,
+            MergedAiUsage = mergedAiUsage,
         };
     }
     // -------------------------------------------------- online record management

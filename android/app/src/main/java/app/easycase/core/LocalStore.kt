@@ -303,6 +303,15 @@ class LocalStore(context: Context) {
         prefs.edit().putString("sync.deletedRecords", json).apply()
     }
 
+    /** Stable per-installation AI usage device id (random UUID, stored only on this device). */
+    fun loadOrCreateAiDeviceId(): String {
+        val existing = prefs.getString("ai.deviceId", "")?.trim().orEmpty()
+        if (existing.isNotEmpty()) return existing
+        val id = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString("ai.deviceId", id).apply()
+        return id
+    }
+
     fun loadAiUsage(): AiUsageDoc = try {
         val raw = prefs.getString("ai.usage", "") ?: ""
         if (raw.isBlank()) AiUsageDoc() else AppJson.decodeFromString(AiUsageDoc.serializer(), raw)

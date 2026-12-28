@@ -43,6 +43,7 @@ internal static class Program
         Run("customModulesMergeAndExport", CustomModulesTests);
         Run("comprehensivePhysicalExamAndUserOverride", PhysicalExamOverrideTests);
         Run("aiUsageRecordingAndSummary", AiUsageTests);
+        Run("aiUsageDeviceSyncAndSummarize", AiUsageDeviceSyncTests);
         Run("syncDeletionTombstones", SyncTombstoneTests);
         Run("consultTargetsDraftMergeAndFallback", ConsultTargetsTests);
         Run("genericSectionTemplateOverrides", GenericSectionOverrideTests);
@@ -1163,6 +1164,103 @@ internal static class Program
         Eq(0L, empty.TotalCalls);
         Eq(0.0, empty.HitRate);
         Eq(14, empty.Daily.Count);
+    }
+
+    private static void AiUsageDeviceSyncTests()
+    {
+        var doc = AiUsage.EnsureDevice(new AiUsageDoc(), "dev-win", "MyPC", "windows", "2026-12-28T10:00:00.000Z");
+        Eq("dev-win", doc.DeviceId);
+        Eq(1, doc.Devices.Count);
+        Eq(0L, doc.Devices["dev-win"].TotalCalls);
+        doc = AiUsage.Record(doc, AiUsage.ModeReview, "内科通用", 100, 50, true, 1000, 2, "2026-12-28", "2026-12-28T10:01:00.000Z");
+        doc = AiUsage.RecordApplied(doc, 1, "2026-12-28T10:02:00.000Z");
+        Eq(1L, doc.Devices["dev-win"].TotalCalls);
+        Eq(1L, doc.Devices["dev-win"].TotalApplied);
+        Eq("2026-12-28T10:02:00.000Z", doc.Devices["dev-win"].UpdatedAt);
+
+        var remoteAndroid = new AiUsageDevice
+        {
+            Id = "dev-android", Name = "Xiaomi 14", Platform = "android", UpdatedAt = "2026-12-28T11:00:00.000Z",
+            TotalCalls = 3, SuccessCalls = 2, FailedCalls = 1, TotalInputChars = 300, TotalOutputChars = 150,
+            TotalDurationMs = 3000, TotalSuggestions = 1, TotalApplied = 1,
+            ModeUsage = new() { [AiUsage.ModeConsult] = new AiModeUsage { Calls = 3, Success = 2, Failed = 1, InputChars = 300, OutputChars = 150, DurationMs = 3000, Suggestions = 1 } },
+            TemplateUsage = new() { ["心血管内科"] = 3 },
+            DailyCounts = new() { ["2026-12-28"] = 3 },
+        };
+        var merged = AiUsage.MergeForSync(doc, new[] { remoteAndroid }, "2026-12-28T12:00:00.000Z");
+        Eq(2, merged.Devices.Count);
+        Eq(1L, merged.Devices["dev-win"].TotalCalls);
+        Eq(3L, merged.Devices["dev-android"].TotalCalls);
+        Eq("dev-android", merged.Devices["dev-android"].Id);
+
+        var summary = AiUsage.Summarize(merged, new DateTime(2026, 12, 28), 14);
+        Eq(4L, summary.TotalCalls);
+        Eq(3L, summary.SuccessCalls);
+        Eq(1L, summary.FailedCalls);
+        Assert(Math.Abs(summary.HitRate - 0.75) < 1e-6, "hit rate aggregates devices");
+        Eq(400L, summary.TotalInputChars);
+        Eq(200L, summary.TotalOutputChars);
+        Assert(Math.Abs(summary.OutputInputRatio - 0.5) < 1e-6, "io ratio aggregates devices");
+        Eq(1000L, summary.AvgDurationMs);
+        Eq(4000L, summary.TotalDurationMs);
+        Eq(3L, summary.TotalSuggestions);
+        Eq(2L, summary.TotalApplied);
+        Eq(2, summary.Devices.Count);
+        Eq("dev-android", summary.Devices[0].Id);
+        Eq("Xiaomi 14", summary.Devices[0].Name);
+        Eq("Android", summary.Devices[0].PlatformLabel);
+        Assert(!summary.Devices[0].IsLocal, "peer device not local");
+        Eq(3L, summary.Devices[0].Calls);
+        Eq("2026-12-28", summary.Devices[0].LastActiveDate);
+        Eq("dev-win", summary.Devices[1].Id);
+        Eq("MyPC", summary.Devices[1].Name);
+        Eq("Windows", summary.Devices[1].PlatformLabel);
+        Assert(summary.Devices[1].IsLocal, "local device flagged");
+        Eq(1L, summary.Devices[1].Calls);
+        Assert(summary.Modes.Any(m => m.Mode == AiUsage.ModeReview && m.Calls == 1), "review mode aggregated");
+        Assert(summary.Modes.Any(m => m.Mode == AiUsage.ModeConsult && m.Calls == 3), "consult mode aggregated");
+        Assert(summary.Templates.Any(t => t.Name == "心血管内科" && t.Calls == 3), "templates aggregated");
+        Eq(4L, summary.Daily.Last().Count);
+
+        var staleOwn = new AiUsageDevice
+        {
+            Id = "dev-win", Name = "Old", Platform = "windows", UpdatedAt = "2026-12-28T13:00:00.000Z", TotalCalls = 99,
+        };
+        var mergedStaleOwn = AiUsage.MergeForSync(merged, new[] { staleOwn }, "2026-12-28T14:00:00.000Z");
+        Eq(1L, mergedStaleOwn.Devices["dev-win"].TotalCalls);
+        Eq("MyPC", mergedStaleOwn.Devices["dev-win"].Name);
+
+        var newerAndroid = new AiUsageDevice
+        {
+            Id = remoteAndroid.Id, Name = remoteAndroid.Name, Platform = remoteAndroid.Platform,
+            UpdatedAt = "2026-12-28T13:00:00.000Z", TotalCalls = 5,
+        };
+        var mergedNewer = AiUsage.MergeForSync(merged, new[] { newerAndroid }, "2026-12-28T14:00:00.000Z");
+        Eq(5L, mergedNewer.Devices["dev-android"].TotalCalls);
+        var olderAndroid = new AiUsageDevice
+        {
+            Id = remoteAndroid.Id, Name = remoteAndroid.Name, Platform = remoteAndroid.Platform,
+            UpdatedAt = "2026-12-28T09:00:00.000Z", TotalCalls = 1,
+        };
+        var mergedOlder = AiUsage.MergeForSync(mergedNewer, new[] { olderAndroid }, "2026-12-28T14:00:00.000Z");
+        Eq(5L, mergedOlder.Devices["dev-android"].TotalCalls);
+
+        var next = AiUsage.Record(merged, AiUsage.ModeChat, "内科通用", 10, 20, true, 500, 0, "2026-12-28", "2026-12-28T15:00:00.000Z");
+        Eq(2L, next.Devices["dev-win"].TotalCalls);
+        Eq("2026-12-28T15:00:00.000Z", next.Devices["dev-win"].UpdatedAt);
+        Eq(3L, next.Devices["dev-android"].TotalCalls);
+        Eq(5L, AiUsage.Summarize(next, new DateTime(2026, 12, 28), 14).TotalCalls);
+
+        var envelope = new AiUsageSyncEnvelope { UpdatedAt = "2026-12-28T16:00:00.000Z", Devices = merged.Devices.Values.ToList() };
+        var json = AppJson.Serialize(envelope);
+        var parsed = SyncService.ParseAiUsage(json);
+        Eq(2, parsed.Devices.Count);
+        Eq(AiUsage.KindAiUsage, parsed.Kind);
+        Eq(3L, parsed.Devices.First(d => d.Id == "dev-android").TotalCalls);
+        Eq(0, SyncService.ParseAiUsage("").Devices.Count);
+        var bad = false;
+        try { SyncService.ParseAiUsage("{\"kind\":\"other\",\"devices\":[]} "); } catch (SyncException) { bad = true; }
+        Assert(bad, "wrong ai-usage.json kind rejected");
     }
 
     private static void SyncTombstoneTests()

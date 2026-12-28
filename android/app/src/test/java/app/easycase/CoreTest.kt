@@ -2,8 +2,11 @@ package app.easycase
 
 import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
+import app.easycase.core.AiModeUsage
 import app.easycase.core.AiUsage
+import app.easycase.core.AiUsageDevice
 import app.easycase.core.AiUsageDoc
+import app.easycase.core.AiUsageSyncEnvelope
 import app.easycase.core.ConsultLog
 import app.easycase.core.ConsultTargets
 import app.easycase.core.CustomModules
@@ -1038,6 +1041,95 @@ class CoreTest {
         assertEquals(0L, empty.totalCalls)
         assertEquals(0.0, empty.hitRate, 1e-9)
         assertEquals(14, empty.daily.size)
+    }
+
+    @Test
+    fun aiUsageDeviceSyncAndSummarize() {
+        var doc = AiUsage.ensureDevice(AiUsageDoc(), "dev-win", "MyPC", "windows", "2026-12-28T10:00:00.000Z")
+        assertEquals("dev-win", doc.deviceId)
+        assertEquals(1, doc.devices.size)
+        assertEquals(0L, doc.devices["dev-win"]!!.totalCalls)
+        doc = AiUsage.record(doc, AiUsage.MODE_REVIEW, "内科通用", 100, 50, true, 1000, 2, "2026-12-28", "2026-12-28T10:01:00.000Z")
+        doc = AiUsage.recordApplied(doc, 1, "2026-12-28T10:02:00.000Z")
+        assertEquals(1L, doc.devices["dev-win"]!!.totalCalls)
+        assertEquals(1L, doc.devices["dev-win"]!!.totalApplied)
+        assertEquals("2026-12-28T10:02:00.000Z", doc.devices["dev-win"]!!.updatedAt)
+
+        val remoteAndroid = AiUsageDevice(
+            id = "dev-android", name = "Xiaomi 14", platform = "android", updatedAt = "2026-12-28T11:00:00.000Z",
+            totalCalls = 3, successCalls = 2, failedCalls = 1, totalInputChars = 300, totalOutputChars = 150,
+            totalDurationMs = 3000, totalSuggestions = 1, totalApplied = 1,
+            modeUsage = mapOf(AiUsage.MODE_CONSULT to AiModeUsage(calls = 3, success = 2, failed = 1, inputChars = 300, outputChars = 150, durationMs = 3000, suggestions = 1)),
+            templateUsage = mapOf("心血管内科" to 3L),
+            dailyCounts = mapOf("2026-12-28" to 3L),
+        )
+        val merged = AiUsage.mergeForSync(doc, listOf(remoteAndroid), "2026-12-28T12:00:00.000Z")
+        assertEquals(2, merged.devices.size)
+        assertEquals(1L, merged.devices["dev-win"]!!.totalCalls)
+        assertEquals(3L, merged.devices["dev-android"]!!.totalCalls)
+        assertEquals("dev-android", merged.devices["dev-android"]!!.id)
+
+        val summary = AiUsage.summarize(merged, LocalDate.of(2026, 12, 28), 14)
+        assertEquals(4L, summary.totalCalls)
+        assertEquals(3L, summary.successCalls)
+        assertEquals(1L, summary.failedCalls)
+        assertEquals(0.75, summary.hitRate, 1e-6)
+        assertEquals(400L, summary.totalInputChars)
+        assertEquals(200L, summary.totalOutputChars)
+        assertEquals(0.5, summary.outputInputRatio, 1e-6)
+        assertEquals(1000L, summary.avgDurationMs)
+        assertEquals(4000L, summary.totalDurationMs)
+        assertEquals(3L, summary.totalSuggestions)
+        assertEquals(2L, summary.totalApplied)
+        assertEquals(2, summary.devices.size)
+        assertEquals("dev-android", summary.devices[0].id)
+        assertEquals("Xiaomi 14", summary.devices[0].name)
+        assertEquals("Android", summary.devices[0].platformLabel)
+        assertFalse(summary.devices[0].isLocal)
+        assertEquals(3L, summary.devices[0].calls)
+        assertEquals("2026-12-28", summary.devices[0].lastActiveDate)
+        assertEquals("dev-win", summary.devices[1].id)
+        assertEquals("MyPC", summary.devices[1].name)
+        assertEquals("Windows", summary.devices[1].platformLabel)
+        assertTrue(summary.devices[1].isLocal)
+        assertEquals(1L, summary.devices[1].calls)
+        assertTrue(summary.modes.any { it.mode == AiUsage.MODE_REVIEW && it.calls == 1L })
+        assertTrue(summary.modes.any { it.mode == AiUsage.MODE_CONSULT && it.calls == 3L })
+        assertTrue(summary.templates.any { it.name == "心血管内科" && it.calls == 3L })
+        assertEquals(4L, summary.daily.last().count)
+
+        // Local device entry always wins over a stale remote copy of the same device id.
+        val staleOwn = remoteAndroid.copy(id = "dev-win", name = "Old", platform = "windows", totalCalls = 99, updatedAt = "2026-12-28T13:00:00.000Z")
+        val mergedStaleOwn = AiUsage.mergeForSync(merged, listOf(staleOwn), "2026-12-28T14:00:00.000Z")
+        assertEquals(1L, mergedStaleOwn.devices["dev-win"]!!.totalCalls)
+        assertEquals("MyPC", mergedStaleOwn.devices["dev-win"]!!.name)
+
+        // Peer entry keeps the newer updatedAt; older remote data does not downgrade cached peer stats.
+        val newerAndroid = remoteAndroid.copy(totalCalls = 5, updatedAt = "2026-12-28T13:00:00.000Z")
+        val mergedNewer = AiUsage.mergeForSync(merged, listOf(newerAndroid), "2026-12-28T14:00:00.000Z")
+        assertEquals(5L, mergedNewer.devices["dev-android"]!!.totalCalls)
+        val olderAndroid = remoteAndroid.copy(totalCalls = 1, updatedAt = "2026-12-28T09:00:00.000Z")
+        val mergedOlder = AiUsage.mergeForSync(mergedNewer, listOf(olderAndroid), "2026-12-28T14:00:00.000Z")
+        assertEquals(5L, mergedOlder.devices["dev-android"]!!.totalCalls)
+
+        // Recording after sync updates only the local entry and keeps peer snapshots.
+        val next = AiUsage.record(merged, AiUsage.MODE_CHAT, "内科通用", 10, 20, true, 500, 0, "2026-12-28", "2026-12-28T15:00:00.000Z")
+        assertEquals(2L, next.devices["dev-win"]!!.totalCalls)
+        assertEquals("2026-12-28T15:00:00.000Z", next.devices["dev-win"]!!.updatedAt)
+        assertEquals(3L, next.devices["dev-android"]!!.totalCalls)
+        assertEquals(5L, AiUsage.summarize(next, LocalDate.of(2026, 12, 28), 14).totalCalls)
+
+        // ai-usage.json envelope round-trip and wrong-kind rejection.
+        val envelope = AiUsageSyncEnvelope(updatedAt = "2026-12-28T16:00:00.000Z", devices = merged.devices.values.toList())
+        val json = AppJson.encodeToString(AiUsageSyncEnvelope.serializer(), envelope)
+        val parsed = SyncService.parseAiUsage(json)
+        assertEquals(2, parsed.devices.size)
+        assertEquals(AiUsage.KIND_AI_USAGE, parsed.kind)
+        assertEquals(3L, parsed.devices.first { it.id == "dev-android" }.totalCalls)
+        assertTrue(SyncService.parseAiUsage("").devices.isEmpty())
+        var bad = false
+        try { SyncService.parseAiUsage("""{"kind":"other","devices":[]}""") } catch (e: app.easycase.core.SyncException) { bad = true }
+        assertTrue(bad)
     }
 
     @Test
