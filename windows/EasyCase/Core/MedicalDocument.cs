@@ -349,7 +349,8 @@ public static class MedicalDocumentBuilder
             }
         }
 
-        // 诊断：初步诊断整体靠右；诊断依据、鉴别诊断行内标题
+        // 诊断：上方「初步诊断」与诊断依据同一左对齐；下方在诊疗计划后再补一个右侧「初步诊断」（与医师签名左对齐）
+        var primaryText = "";
         if (byId.TryGetValue("diagnosis", out var diagnosis))
         {
             var fields = Applicable(diagnosis, p);
@@ -359,7 +360,10 @@ public static class MedicalDocumentBuilder
             {
                 var v = ValueOf(record, primary.Id);
                 if (v.Length > 0 || primary.Required)
-                    blocks.Add(new DocRight { Prefix = "初步诊断", Text = v.Length > 0 ? v : "（未填写）" });
+                {
+                    primaryText = v.Length > 0 ? v : "（未填写）";
+                    blocks.Add(new DocInline { Title = "初步诊断", Text = primaryText });
+                }
             }
             if (byField.TryGetValue("diag.basis", out var basis))
             {
@@ -410,6 +414,9 @@ public static class MedicalDocumentBuilder
             blocks.Add(new DocInline { Title = customTitle, Text = text });
         }
 
+        // 末尾再补一个「初步诊断」：在诊疗计划（及自定义模块）之后，整体靠右，与「医师签名」左边缘平齐
+        if (primaryText.Length > 0)
+            blocks.Add(new DocRight { Prefix = "初步诊断", Text = primaryText });
         blocks.Add(new DocSpacer { Height = 18 });
         blocks.Add(new DocSign { Text = "医师签名：" + (p.Recorder.Trim().Length > 0 ? p.Recorder.Trim() : "________________") });
         blocks.Add(new DocSign { Text = "日期：" + FormatDate(p.RecordDate) });

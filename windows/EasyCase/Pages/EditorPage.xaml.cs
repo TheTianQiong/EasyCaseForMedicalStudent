@@ -241,7 +241,7 @@ public sealed partial class EditorPage : Page
         Grid.SetColumn(progressStack, 2);
         bar.Children.Add(progressStack);
 
-        var exportBtn = Ui.SecondaryButton("导出 / 复制", async (_, _) => await ShowExportDialogAsync(), Ico.Share);
+        var exportBtn = Ui.SecondaryButton("分享 / 导出", async (_, _) => await ShowPreviewDialogAsync(), Ico.Share);
         exportBtn.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(exportBtn, 3);
         bar.Children.Add(exportBtn);

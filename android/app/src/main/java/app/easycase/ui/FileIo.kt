@@ -75,4 +75,19 @@ object FileIo {
         }
         context.startActivity(Intent.createChooser(send, title))
     }
+
+    /** Writes the image into app-private files/share and opens the system share sheet. */
+    fun shareImage(context: Context, title: String, fileName: String, bytes: ByteArray) {
+        val dir = File(context.filesDir, "share").apply { mkdirs() }
+        val file = File(dir, fileName)
+        file.writeBytes(bytes)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(context.contentResolver, "标准病历", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, title).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
 }

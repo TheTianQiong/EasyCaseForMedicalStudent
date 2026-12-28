@@ -398,11 +398,19 @@ class CoreTest {
         assertTrue(cells.any { it.first == "BMI" && it.second == "22.0kg/m²" })
         assertTrue(inlines.any { it.title == "现病史" })
         assertTrue(inlines.any { it.title == "既往史" })
+        val inlineTitles = inlines.map { it.title }
+        val primaryInlineIdx = inlineTitles.indexOf("初步诊断")
+        val basisInlineIdx = inlineTitles.indexOf("诊断依据")
+        assertTrue(primaryInlineIdx >= 0 && basisInlineIdx > primaryInlineIdx)
         assertTrue(inlines.any { it.title == "诊断依据" && it.text == "（未填写）" })
         assertTrue(inlines.any { it.title == "诊疗计划" })
         val right = doc.blocks.filterIsInstance<DocBlock.Right>().single()
         assertEquals("初步诊断", right.prefix)
         assertTrue(right.text.contains("急性冠脉综合征"))
+        val planBlockIdx = doc.blocks.indexOfFirst { it is DocBlock.Inline && it.title == "诊疗计划" }
+        val rightIdx = doc.blocks.indexOfFirst { it is DocBlock.Right }
+        val signIdx = doc.blocks.indexOfFirst { it is DocBlock.Sign }
+        assertTrue(planBlockIdx >= 0 && rightIdx > planBlockIdx && signIdx > rightIdx)
         assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "心脏听诊：" })
         assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.text == "（未填写）" })
         val signs = doc.blocks.filterIsInstance<DocBlock.Sign>()
@@ -705,8 +713,9 @@ class CoreTest {
         val doc = MedicalDocumentBuilder.build(rec, mergedCardio, merged)
         val planIdx = doc.blocks.indexOfFirst { it is DocBlock.Inline && it.title == "诊疗计划" }
         val customIdx = doc.blocks.indexOfFirst { it is DocBlock.Inline && it.title == "案例摘要" }
+        val lowerPrimaryIdx = doc.blocks.indexOfFirst { it is DocBlock.Right && it.prefix == "初步诊断" }
         val signIdx = doc.blocks.indexOfFirst { it is DocBlock.Sign }
-        assertTrue(planIdx >= 0 && customIdx > planIdx && signIdx > customIdx)
+        assertTrue(planIdx >= 0 && customIdx > planIdx && lowerPrimaryIdx > customIdx && signIdx > lowerPrimaryIdx)
         val customInline = doc.blocks[customIdx] as DocBlock.Inline
         assertTrue(customInline.text.contains("STEMI") && customInline.text.contains("难度：中等"))
         assertTrue(doc.blocks.filterIsInstance<DocBlock.Section>().all { it.title in setOf("体格检查", "专科情况", "辅助检查") })

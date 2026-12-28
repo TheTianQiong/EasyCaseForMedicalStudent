@@ -132,6 +132,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     var uiTab by rememberSaveable(record.id) { mutableStateOf(0) }
     var showAi by rememberSaveable(record.id) { mutableStateOf(false) }
     var showExport by rememberSaveable(record.id) { mutableStateOf(false) }
+    var showPreview by rememberSaveable(record.id) { mutableStateOf(false) }
     var patientExpanded by rememberSaveable(record.id) { mutableStateOf(true) }
     var guideOpen by remember(record.id) { mutableStateOf(record.values["hpi.story"].isNullOrBlank()) }
     var pendingHpi by remember { mutableStateOf<String?>(null) }
@@ -304,8 +305,8 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 }
             },
             actions = {
-                IconButton(onClick = { showExport = true }) {
-                    Icon(Icons.Rounded.Share, contentDescription = "导出或复制")
+                IconButton(onClick = { showPreview = true }) {
+                    Icon(Icons.Rounded.Share, contentDescription = "预览与分享")
                 }
                 val criticalCount = localReport.issues.count { it.severity == "critical" }
                 IconButton(onClick = { showAi = true }) {
@@ -411,6 +412,20 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 }) { Text("替换") }
             },
             dismissButton = { TextButton(onClick = { pendingHpi = null }) { Text("取消") } },
+        )
+    }
+
+    if (showPreview) {
+        StandardRecordPreviewDialog(
+            vm = vm,
+            record = record,
+            template = template,
+            catalog = state.catalog,
+            onDismiss = { showPreview = false },
+            onMoreExport = {
+                showPreview = false
+                showExport = true
+            },
         )
     }
 

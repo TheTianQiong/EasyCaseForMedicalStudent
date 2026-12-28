@@ -136,3 +136,12 @@
      - 已问 < 4 题 → 由 `ConsultRules.NextFallbackQuestion` 从内置 9 个现病史维度问题（诱因/部位/性质/程度/持续时间/加重缓解/伴随/本次诊治经过/一般情况）中选择一个尚未覆盖的题目与选项，保证流程继续推进；
   3. 若问诊记录已达 `MaxQuestions=8` 且模型仍未结束 → 同样自动结束并保留草稿。
 - 所有分支都保留当前/AI 返回的最新 `draft`，结束后草稿仍可编辑并写入 `hpi.story`。
+
+### 0.3.4 版式微调与分享预览
+
+- **基本信息无框两栏**：`RenderInfoGrid` 移除中间竖线与底部横线，仍按左 46% / 右 54% 两栏对齐。
+- **生命体征无框分栏**：`RenderVitals` 不再添加 `RectOp`/`AddRect` 单元格边框，4 栏标签 + 数值直接按列对齐。
+- **初步诊断双份布局**：`diag.primary` 上方输出 `DocInline`「初步诊断：」（与诊断依据同列左对齐）；在诊疗计划/自定义模块之后、签名空行之前再输出 `DocRight`「初步诊断：」，与 `DocSign` 同样起始于 `RightX≈300 pt`，左边缘与医师签名平齐。
+- **分享前预览**：
+  - Android：`MedicalDocumentRenderer.renderPreviewPng(doc, 144f)` 生成轻量预览图，新 `ui/RecordPreviewDialog.kt` 在 `Dialog` 内滚动显示（`BitmapFactory` 解码 + `Image`），并可通过新增 `FileIo.shareImage` 将通过 `renderPng` 生成的 300 DPI PNG 写入 `filesDir/share`，经 FileProvider 调起系统分享；预览内可进入原有导出/保存/复制 sheet。病历页右上角分享图标改为打开预览。
+  - Windows：新增 `Pages/EditorPage.Preview.cs`（`ShowPreviewDialogAsync`），`MedicalDocumentRenderer.RenderPng` 生成 300 DPI PNG 后通过 `InMemoryRandomAccessStream` + `BitmapImage` 在 `ContentDialog` 内滚动预览，可直接保存 300 DPI PNG、保存 PDF，或点击「更多导出 / 复制 / JSON」进入原导出对话框；病历页顶部按钮改为「分享 / 导出」并打开预览。

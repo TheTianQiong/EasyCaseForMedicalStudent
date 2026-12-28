@@ -276,7 +276,6 @@ public static class MedicalDocumentRenderer
             var leftW = available * 0.46f;
             var rightW = available - leftW;
             var rightX = Left + leftW + InfoGap;
-            var gridTop = _y;
             foreach (var (leftText, rightText) in rows)
             {
                 var leftLines = Wrap(leftText, InfoFont, leftW, leftW);
@@ -292,8 +291,7 @@ public static class MedicalDocumentRenderer
                 }
                 _y += rowH;
             }
-            AddLine(Left + leftW + InfoGap / 2f, gridTop - 2f, Left + leftW + InfoGap / 2f, _y - 2f, 0.5f, LightRuleColor);
-            AddLine(Left, _y + 1f, PageWidth - Right, _y + 1f, 0.6f, RuleColor);
+            // 基本信息两栏之间与下方不加分割线（保持简洁无框样式）
             _y += 10f;
         }
 
@@ -310,11 +308,11 @@ public static class MedicalDocumentRenderer
                 for (var i = 0; i < MedicalDocumentBuilder.VitalsColumns; i++)
                 {
                     var cell = i < row.Count ? row[i] : ("", "");
-                    AddRect(x, top, x + colW, top + VitalsRowH, 0.5f, LightRuleColor);
+                    // 无框样式：不绘制内外表格线，仅按 4 栏对齐显示标签与数值
                     if (cell.Item1.Length > 0)
                     {
-                        AddText(x + 5f, top + 2.5f, cell.Item1, CellLabelFont, MutedBrush);
-                        AddText(x + 5f, top + 14.5f, cell.Item2, CellValueFont, TextBrush);
+                        AddText(x + 2f, top + 2.5f, cell.Item1, CellLabelFont, MutedBrush);
+                        AddText(x + 2f, top + 14.5f, cell.Item2, CellValueFont, TextBrush);
                     }
                     x += colW;
                 }

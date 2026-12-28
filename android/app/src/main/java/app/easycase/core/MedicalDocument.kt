@@ -292,7 +292,8 @@ object MedicalDocumentBuilder {
             }
         }
 
-        // 诊断：初步诊断整体靠右；诊断依据、鉴别诊断行内标题
+        // 诊断：上方「初步诊断」与诊断依据同一左对齐；下方在诊疗计划后再补一个右侧「初步诊断」（与医师签名左对齐）
+        var primaryText = ""
         byId["diagnosis"]?.let { sec ->
             val fields = applicable(sec, p)
             val byField = fields.associateBy { it.id }
@@ -301,7 +302,8 @@ object MedicalDocumentBuilder {
             if (primary != null) {
                 val v = valueOf(record, primary.id)
                 if (v.isNotEmpty() || primary.required) {
-                    blocks.add(DocBlock.Right("初步诊断", v.ifEmpty { "（未填写）" }))
+                    primaryText = v.ifEmpty { "（未填写）" }
+                    blocks.add(DocBlock.Inline("初步诊断", primaryText))
                 }
             }
             val basis = byField["diag.basis"]
@@ -355,6 +357,10 @@ object MedicalDocumentBuilder {
             blocks.add(DocBlock.Inline(sec.title.ifBlank { "自定义模块" }, text))
         }
 
+        // 末尾再补一个「初步诊断」：在诊疗计划（及自定义模块）之后，整体靠右，与「医师签名」左边缘平齐
+        if (primaryText.isNotEmpty()) {
+            blocks.add(DocBlock.Right("初步诊断", primaryText))
+        }
         blocks.add(DocBlock.Spacer(18f))
         blocks.add(DocBlock.Sign("医师签名：" + p.recorder.trim().ifEmpty { "________________" }))
         blocks.add(DocBlock.Sign("日期：" + formatDate(p.recordDate)))
@@ -569,7 +575,6 @@ object MedicalDocumentRenderer {
             val leftW = available * 0.46f
             val rightW = available - leftW
             val rightX = LEFT + leftW + INFO_GAP
-            val gridTop = y
             for ((leftText, rightText) in rows) {
                 val leftLines = wrap(leftText, Style.INFO, leftW)
                 val rightLines = wrap(rightText, Style.INFO, rightW)
@@ -583,9 +588,7 @@ object MedicalDocumentRenderer {
                 }
                 y += rowH
             }
-            // 两栏之间的竖线 + 基本信息区底部横线
-            addLine(LEFT + leftW + INFO_GAP / 2f, gridTop - 2f, LEFT + leftW + INFO_GAP / 2f, y - 2f, 0.5f, styles.lightRule)
-            addLine(LEFT, y + 1f, PAGE_W - RIGHT, y + 1f, 0.6f, styles.rule)
+            // 基本信息两栏之间与下方不加分割线（保持简洁无框样式）
             y += 10f
         }
 
@@ -598,10 +601,10 @@ object MedicalDocumentRenderer {
                 var x = LEFT
                 for (i in 0 until MedicalDocumentBuilder.VITALS_COLUMNS) {
                     val cell = row.getOrNull(i) ?: ("" to "")
-                    addRect(x, top, x + colW, top + VITALS_ROW_H, 0.5f, styles.lightRule)
+                    // 无框样式：不绘制内外表格线，仅按 4 栏对齐显示标签与数值
                     if (cell.first.isNotEmpty()) {
-                        addText(x + 5f, top + 2.2f, 11.2f, cell.first, Style.CELL_LABEL)
-                        addText(x + 5f, top + 14.6f, 13.2f, cell.second, Style.CELL_VALUE)
+                        addText(x + 2f, top + 2.2f, 11.2f, cell.first, Style.CELL_LABEL)
+                        addText(x + 2f, top + 14.6f, 13.2f, cell.second, Style.CELL_VALUE)
                     }
                     x += colW
                 }
@@ -748,6 +751,10 @@ object MedicalDocumentRenderer {
             renderPngScaled(layout, 200f, 24)
         }
     }
+
+    /** Lower-resolution preview PNG (144 dpi) for on-screen preview without large memory use. */
+    fun renderPreviewPng(doc: MedicalDocument, dpi: Float = 144f): ByteArray =
+        renderPngScaled(layoutOf(doc), dpi, 16)
 
     fun pageCount(doc: MedicalDocument): Int = layoutOf(doc).pages.size
 }
