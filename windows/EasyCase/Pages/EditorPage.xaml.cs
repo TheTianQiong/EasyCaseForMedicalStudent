@@ -635,7 +635,7 @@ public sealed partial class EditorPage : Page
                 _guideOpen = !_guideOpen;
                 RebuildFormPreservingScroll();
             }, Ico.Edit));
-            actions.Children.Add(Ui.ActionChip(_consultOpen ? "收起智能问诊" : "AI 智能问诊", async (_, _) => await ToggleConsultAsync(), Ico.Sparkle));
+            actions.Children.Add(Ui.ActionChip("AI 智能问诊", (_, _) => App.MainWindow?.OpenConsult(), Ico.Sparkle));
         }
         if (normalFields.Count > 0)
         {
@@ -657,7 +657,6 @@ public sealed partial class EditorPage : Page
         stack.Children.Add(actions);
 
         if (section.Id == "hpi" && _guideOpen) stack.Children.Add(BuildGuidePanel());
-        if (section.Id == "hpi" && _consultOpen) stack.Children.Add(BuildConsultPanel());
 
         foreach (var field in section.Fields)
         {

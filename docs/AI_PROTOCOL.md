@@ -94,18 +94,21 @@
 
 ## 6. 现病史智能问诊（`consult`）
 
-- 入口条件：已配置 AI API Key 且已填写主诉（`chief.complaint`）。若主诉为空，两端提示“请先填写主诉，再开始 AI 智能问诊”，不发起请求。
-- 上下文：`buildContext(template, record, catalog)`（已隐去身份） + `【主诉】…` + `【问诊记录】`（每条形如 `1. 方向：<question>\n   医学生填写：<answer>`，来自 `record.values["_consult.log"]`）。患者姓名、地址、医院、床号、记录者不发送。
-- system 提示要求：每次只推进一个问诊方向；给出 3–6 个可点击选项（`label` 2–10 字、`hint`、`placeholder`、`inputType`、`unit`），选项分两类：
-  - `inputType="choice"`：可直接作为回答、无需补充输入的选项（如“受凉后”“情绪激动后”“无明显诱因”“是”“否”“无”“否认”等），`placeholder` 留空，点击后直接把 label 作为回答提交并进入下一问；
-  - `inputType="text|number|decimal"`：需要补充具体内容的选项；数值类 `inputType` 为 `number/decimal` 并给单位；"其他" 等需文字说明的选项必须给 `hint`，保证不会被误判为 `choice`。
-  覆盖起病与诱因、主要症状特点、伴随症状及有鉴别意义的阴性症状、诊治经过、一般情况；已问过的不重复；通常 5–10 个方向后 `finished=true`、`options=[]`、`summary` 小结、`draft` 给出从“患者……”开头的规范现病史草稿，未问及信息用 `【待核实】` 注明，不得编造。
-- 输出 JSON：
+- 入口条件：已配置 AI API Key 且已填写主诉（`chief.complaint`）。在病历编辑页点击「AI 智能问诊」进入**独立问诊页面**（Android `ConsultScreen` / Windows `ConsultPage`）；若主诉为空或未配置 Key 则在页面内提示。
+- 上下文：`buildContext(template, record, catalog)`（已隐去身份） + `【主诉】…` + `【当前现病史草稿】`（`record.values["_consult.draft"]`，医学生可手动修改） + `【问诊记录】`（每条形如 `1. 问题：<question>\n   回答：<answer>`，来自 `record.values["_consult.log"]`） + `【已问过的问题】` + 非现病史范围提示。患者姓名、民族、地址、医院、床号、记录者不发送。
+- system 提示要求：
+  1. **一次只问一个现病史问题**：`question` 最多一个问号，禁止“是否……以及……”“有没有……同时……”或一次抛出多个症状/维度；`options` 只是同一问题的回答候选；
+  2. **严格限定现病史**：仅起病时间与诱因、主要症状特点、伴随症状、本次发病后诊治经过、发病以来一般情况；严禁询问或写入既往史（疾病/手术外伤/输血/传染病/过敏/预防接种/长期用药）、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断、鉴别诊断、诊疗计划；回答夹带非现病史信息至多在 `summary` 提醒归入其他章节；
+  3. **避免重复**：对照问诊记录、已问过的问题与草稿，已覆盖要素不得再次询问（含同义改写），每个要素只问一次；“无/否认”后转入下一要素；通常 5–8 个有效问题覆盖主要要素；
+  4. **选项两类**：`inputType="choice"` 可直接作为回答（`placeholder` 留空，点击即提交 label）；`inputType="text|number|decimal"` 需补充内容（必须给 `hint`/`placeholder`；数值给 `unit`）；“其他”必须给 `hint`；
+  5. **每轮都输出 `draft`**（即使 `finished=false`）：在【当前现病史草稿】基础上增量更新，尽量保留医学生手动修改的措辞；只写现病史范围内已确认事实，以“患者……”开头，按起病→主要症状→伴随→本次诊治经过→一般情况组织；不得编造，不得写入既往史等非现病史内容；未核实项可标 `【待核实】`；
+  6. 要素基本覆盖或已问 5–8 个有效问题后 `finished=true`、`options=[]`、`question` 简短结束语、`summary` 总结已覆盖/仍待核实及建议在其他章节补充的内容（不写入草稿）。
+- 输出 JSON（每轮均带更新后的 `draft`）：
 
 ```json
 {
   "stage": "起病与诱因",
-  "question": "当前问诊方向或问题（1-2 句）",
+  "question": "这一个问题的完整表述（只含一个问号）",
   "options": [
     {"label": "受凉后", "hint": "受凉后起病", "placeholder": "", "inputType": "choice", "unit": ""},
     {"label": "持续时间", "hint": "填写症状已持续多久", "placeholder": "3", "inputType": "number", "unit": "天"},
@@ -113,15 +116,20 @@
   ],
   "finished": false,
   "summary": "",
-  "draft": ""
+  "draft": "基于当前草稿更新后的现病史草稿（每轮都要输出，仅限现病史）"
 }
 ```
 
-- 解析（`AiParser.parseConsult` / `AiParser.ParseConsult`）：剥离 ``` 围栏并截取首个 `{` 到最后一个 `}`；`finished` 接受布尔或 `"true"`；`options` 兼容 `label/text/title`、`hint/description`、`placeholder/example`、`inputType/input`；`inputType` 归一化为 `choice`（choice/quick/direct/select/boolean/yesno 或含“直接/选择”）/`number`（number/int/integer/含“整数”）/`decimal`（decimal/float/double/含“小数”）/`textarea`/`text`；**兼容启发式**：若选项为未识别的 `text` 且 `hint` 与 `placeholder` 均为空，则视为可直接提交的 `choice`；去重并最多 8 个；非法 JSON 时返回 `plainText` 步骤，UI 提供“重试（要求返回选项）”。
-- 交互：
-  - `choice` 选项带「直接下一步」标记，单击即把 `{"question": 当前问题, "answer": option.label}` 追加到 `_consult.log` 并请求下一步，无需等待输入；
-  - 其余选项点击后下方出现填写区（数值型使用数字键盘并过滤字符，自动追加单位）→「提交并继续」提交回答并再次请求；
-  - `finished=true` 时展示小结与草稿，点击「写入现病史」写入 `hpi.story`（已有内容二次确认）。「重新开始」清空 `_consult.log` 并重新请求。历史记录可折叠查看。
+- 解析（`AiParser.parseConsult` / `AiParser.ParseConsult`）：剥离 ``` 围栏并截取首个 `{` 到最后一个 `}`；`finished` 接受布尔或 `"true"`；读取每轮 `draft`；`options` 兼容 `label/text/title`、`hint/description`、`placeholder/example`、`inputType/input`；`inputType` 归一化为 `choice`（choice/quick/direct/select/boolean/yesno 或含“直接/选择”）/`number`（number/int/integer/含“整数”）/`decimal`（decimal/float/double/含“小数”）/`textarea`/`text`；**兼容启发式**：若选项为未识别的 `text` 且 `hint` 与 `placeholder` 均为空，则视为可直接提交的 `choice`；去重并最多 8 个；非法 JSON 时返回 `plainText` 步骤，UI 提供“重试（要求返回选项）”。
+- 本地质量兜底（`ConsultRules`，Android `ConsultRules` / Windows `ConsultRules`，有单元测试）：
+  - `isCompoundQuestion`：问号数量 > 1 或疑问词（是否/有无/有没有/什么/多久/多少/怎样/哪里…）出现 ≥ 2 次即视为一次多问；
+  - `isDuplicateQuestion`：去标点/常见虚词后比较问题签名，相同或包含且长度比 ≥ 60% 视为重复；
+  - 新问题命中上述任一情况时，客户端自动携带【额外要求】重试一次（仍只问一个未问过的现病史单一问题并更新草稿），最多重试 1 次。
+- 交互与草稿：
+  - `choice` 选项带「直接下一步」标记，单击即把 `{"question": 当前问题, "answer": option.label}` 追加到 `_consult.log` 并请求下一步；
+  - 其余选项点击后出现填写区（数值型数字键盘并过滤字符、自动追加单位）→「提交并继续」提交回答并再次请求；
+  - 独立页面在右侧（Windows）/下方（Android）提供**可编辑现病史草稿**：每轮 AI 返回非空 `draft` 且请求期间用户未手动改动时自动替换并保存到 `_consult.draft`；若用户在请求期间修改草稿则保留用户版本不覆盖；下一轮把当前草稿（含手动修改）作为基础传给模型；
+  - 草稿可手动编辑或语音补充，随时点击「写入现病史并返回病历」写入 `hpi.story`（已有不同内容时二次确认）；「重新问诊」清空 `_consult.log` 与 `_consult.draft` 并重新开始；问诊记录可折叠查看。
 
 ## 7. 在线 OCR（手写识别）
 

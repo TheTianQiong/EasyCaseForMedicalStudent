@@ -114,7 +114,7 @@ fun EasyCaseRoot(vm: AppViewModel) {
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                if (state.screen != Screen.EDITOR) {
+                if (state.screen != Screen.EDITOR && state.screen != Screen.CONSULT) {
                     NavigationBar {
                         tabs.forEach { tab ->
                             val selected = state.screen == tab.screen
@@ -141,6 +141,7 @@ fun EasyCaseRoot(vm: AppViewModel) {
                     Screen.TEMPLATES -> TemplatesScreen(vm, state)
                     Screen.SETTINGS -> SettingsScreen(vm, state)
                     Screen.EDITOR -> EditorScreen(vm, state)
+                    Screen.CONSULT -> ConsultScreen(vm, state)
                 }
             }
         }

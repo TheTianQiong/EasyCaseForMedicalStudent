@@ -134,7 +134,6 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     var showExport by rememberSaveable(record.id) { mutableStateOf(false) }
     var patientExpanded by rememberSaveable(record.id) { mutableStateOf(true) }
     var guideOpen by remember(record.id) { mutableStateOf(record.values["hpi.story"].isNullOrBlank()) }
-    var consultOpen by rememberSaveable(record.id) { mutableStateOf(false) }
     var pendingHpi by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val checklistState = rememberLazyListState()
@@ -381,15 +380,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                         guideOpen = guideOpen,
                         onToggleGuide = { guideOpen = !guideOpen },
                         onGenerateHpi = { generateHpi() },
-                        consultOpen = consultOpen,
-                        onToggleConsult = {
-                            if (!consultOpen) {
-                                consultOpen = true
-                                if (state.consultStep == null && !state.consultBusy) vm.consultStart()
-                            } else {
-                                consultOpen = false
-                            }
-                        },
+                        onOpenConsult = { vm.openConsult() },
                     )
                 }
                 item(key = "editor-footer") {
@@ -840,8 +831,7 @@ private fun SectionCard(
     guideOpen: Boolean,
     onToggleGuide: () -> Unit,
     onGenerateHpi: () -> Unit,
-    consultOpen: Boolean,
-    onToggleConsult: () -> Unit,
+    onOpenConsult: () -> Unit,
 ) {
     val done = progress.sectionDone[section.id] ?: 0
     val total = progress.sectionTotal[section.id] ?: 0
@@ -910,7 +900,7 @@ private fun SectionCard(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (section.id == "hpi") {
                         ActionChip(if (guideOpen) "收起引导式采集" else "引导式采集", onClick = onToggleGuide)
-                        ActionChip(if (consultOpen) "收起智能问诊" else "AI 智能问诊", onClick = onToggleConsult)
+                        ActionChip("AI 智能问诊", onClick = onOpenConsult)
                     }
                     if (normalCount > 0) {
                         ActionChip("一键正常", onClick = {
@@ -924,9 +914,6 @@ private fun SectionCard(
             }
             if (section.id == "hpi" && guideOpen) {
                 HpiGuidePanel(vm, state.catalog, record, onGenerate = onGenerateHpi)
-            }
-            if (section.id == "hpi" && consultOpen) {
-                HpiConsultPanel(vm, state, record)
             }
             section.fields.forEach { field ->
                 FieldBlock(vm, record, field)

@@ -118,3 +118,9 @@
 - 基本信息两栏内容：左栏姓名/性别/年龄/民族/婚姻/出生地/职业/现住址；右栏入院日期/记录日期/病史陈述者/可靠程度/科室·病区/床号/记录者。其后主诉、现病史（含 `*_focus`）、既往史、个人史、婚育史/月经史、家族史、诊断依据、鉴别诊断、诊疗计划、自定义模块均为单栏行内加粗标题段落；多字段值以 `；` 连接、去除重复句末标点后以 `。` 结束。
 - 生命体征表（`VitalsCells/VitalsRows`）：保留模板中存在的体温(T)、脉搏(P)、呼吸(R)、血压(BP)、血氧(SpO₂)、身高、体重、BMI、头围等项，未填 `—`，每行 4 格（标签 + 数值两行，细边框），末行补空单元格。
 - 初步诊断与签名块起始 x≈300 pt（右栏宽≈239 pt），标题与内容在块内左对齐并按栏宽换行/多条诊断换行，不逐行右对齐；签名两行不拆页。
+
+### 0.3.2 引导式问诊独立页面与实时草稿
+
+- **独立页面**：Android 新增 `Screen.CONSULT` 与 `ui/ConsultScreen.kt`（`AppRoot` 隐藏底栏、`BackHandler` 返回 `closeConsult()`），病历编辑页「AI 智能问诊」按钮改为 `AppViewModel.openConsult()`；`AppState` 增加 `consultDraft`，`AppViewModel` 增加 `openConsult/closeConsult/consultUpdateDraft`，草稿更新 450ms 防抖保存到 `record.values["_consult.draft"]`，`_consult.log` 与 `_consult.draft` 均以 `_` 开头不参与导出/AI 字段/进度。Windows 新增 `Pages/ConsultPage.xaml(.cs)`，`MainWindow.OpenConsult()` / `BackToEditor()` 在编辑页与问诊页间切换（保留 `Store.Current`），左右分栏：左侧当前单一问题与选项，右侧常驻可编辑草稿 `TextBox`（TextChanged 同步 store，仅 `RefreshQuestion()` 重建左侧避免草稿输入框重建/光标跳动）。
+- **一问一答与现病史范围**：两端 `AiPrompts.consultMessages/ConsultMessages` 重写 system 提示（一次只问一个现病史单一问题、禁止既往史/个人史/婚育史/家族史/查体/辅助检查/诊断/计划、禁止重复、每轮输出更新后的 `draft`），user 消息新增【当前现病史草稿】【已问过的问题】与非现病史范围提示，并支持 `retryHint`。新增纯逻辑 `ConsultRules`（Android `core/AiPrompts.kt`、Windows `Core/AiPrompts.cs`，CoreCheck 覆盖）：疑问词/多问号检测 `isCompoundQuestion`、问题签名重复检测 `isDuplicateQuestion`、`needsRetry`；两端请求函数解析新步骤后若命中重复或多问，自动带【额外要求】重试一次。
+- **草稿同步策略**：请求前记录 `draftAtRequest`；响应后若 AI 返回非空 `draft` 且当前草稿仍等于 `draftAtRequest`（用户未在请求期间手动修改）则替换并保存；否则保留用户手动修改，不覆盖输入。应用草稿（`consultApplyDraft` / `ApplyDraftAsync`）写入 `hpi.story` 并同步 `_consult.draft`，已有不同内容时二次确认；Android 应用后 `closeConsult()` 返回编辑页，Windows `BackToEditor()` 重建编辑页读取更新后的病历。

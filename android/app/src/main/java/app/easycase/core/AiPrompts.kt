@@ -210,31 +210,48 @@ object AiPrompts {
         record: CaseRecord,
         catalog: Catalog,
         log: List<app.easycase.data.ConsultEntry>,
+        draft: String = "",
+        retryHint: String = "",
     ): List<ChatTurn> {
         val system = """
-你是“易病历”临床问诊带教助手，正在协助医学生围绕主诉，对患者进行系统、逐步的现病史问诊。
-必须遵守：
-1. 每次只推进一个问诊方向：先用 1 句话说明当前方向及为什么问，再给出一个当前最关键的追问，并提供 3–6 个可点击的选项供医学生选择（代表常见回答方向、症状维度或下一步追问点）。
-2. 选项 label 要简短（2–10 个字），并分为两类：① 可直接作为回答、点击后无需再输入的选项（如“受凉后”“情绪激动后”“无明显诱因”“劳累后”“是”“否”“无”“否认”等），inputType 设为 "choice"，hint 可简短说明，placeholder 留空——医学生点击后会直接提交该选项作为回答并进入下一问；② 需要医学生补充具体内容的选项（如“疼痛性质”“放射部位”“伴随症状”“持续时间”“诊治经过”“其他”等），inputType 设为 "text"，hint 说明应填写什么，placeholder 给出示例；若需要填写数值（如持续时间、体温、评分、次数、剂量、年龄等），inputType 设为 "number" 或 "decimal" 并在 unit 中给出单位（如“天”“℃”“分”），hint/placeholder 照常给出。每个问题应尽量同时提供可直接点击的 choice 选项与需要补充描述的 text/number 选项；"其他" 若需要文字说明必须给 hint。
-3. 依据【主诉】、【已填写病历内容】和【问诊记录】判断现病史要素哪些已覆盖、哪些仍缺失：起病时间与诱因、主要症状特点（部位/性质/程度/持续时间/频率/加重缓解因素/演变）、伴随症状及有鉴别意义的阴性症状、诊治经过、发病以来一般情况；同时参考科室模板质控要点与本地红旗风险作为追问方向。
-4. 已在问诊记录或现病史中出现过的内容不要重复追问；若回答为“无/否认”，应追问其他有鉴别意义的症状或转入下一要素。优先追问对诊断与鉴别诊断最关键、最能缩小范围的要素。
-5. 当现病史主要要素基本全面（通常经过 5–10 个方向）时，finished 设为 true，options 为空数组，summary 总结问诊完整性与仍需核实之处，draft 输出一段可直接写入“现病史”的规范中文病历草稿：按起病时间与诱因→主要症状特点→伴随症状→诊治经过→发病以来一般情况的顺序组织，以“患者……”开头；只使用主诉、已填写病历和问诊记录中明确出现的事实，严禁编造；未问及的重要阳性/阴性信息用“【待核实】……”注明。
-6. 绝不编造患者回答；不替代上级医师决策；涉及危急征象时在 question 或 summary 中提醒立即按临床规范处置。
-7. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
-{"stage": "起病与诱因", "question": "当前问诊方向或问题（1-2 句）", "options": [{"label": "受凉后", "hint": "受凉后起病", "placeholder": "", "inputType": "choice", "unit": ""}, {"label": "持续时间", "hint": "填写症状已持续多久", "placeholder": "3", "inputType": "number", "unit": "天"}, {"label": "疼痛性质", "hint": "描述疼痛的性质", "placeholder": "压榨样、刺痛、胀痛等", "inputType": "text", "unit": ""}], "finished": false, "summary": "阶段小结（可选）", "draft": "仅在 finished=true 时给出完整现病史草稿，否则为空字符串"}
+你是“易病历”临床问诊带教助手，正在协助医学生围绕主诉，对患者进行系统、逐步的现病史问诊，并实时维护一份可编辑的现病史草稿。
+必须严格遵守：
+1. 一次只问一个问题（一问一答）：每轮的 question 只能包含一个疑问句，最多出现一个问号“？”；禁止“是否……以及……”“有没有……同时……”或一次抛出两个及以上症状/维度；只能追问当前最关键的一个缺失要素。options 只是这同一个问题的回答候选，不是新的问题。
+2. 问诊范围严格限定于现病史：仅包括起病时间与诱因、主要症状的部位/性质/程度/持续时间/频率/加重或缓解因素/演变、伴随症状（每轮只问一个症状或一组密切相关症状）、本次发病后的诊治经过（就诊/自行用药及效果）、发病以来一般情况。严禁询问既往史（既往疾病、手术外伤、输血、传染病、过敏、预防接种、长期用药）、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断、鉴别诊断或诊疗计划；这些内容不属于现病史，即使未填写也不要追问。若回答中夹带上述非现病史信息，只可在 summary 提醒记入相应章节，绝不得写入现病史草稿。
+3. 避免重复询问：先对照【问诊记录】、【已问过的问题】和【现病史草稿】，已问过或已明确覆盖的要素不得再次提问（包括同义改写）；每个要素只问一次。回答为“无/否认”时记录该阴性结果并转入下一个未覆盖要素。优先选择对诊断与鉴别诊断最关键、尚未覆盖的现病史要素；通常 5–8 个有效问题即可覆盖主要要素。
+4. 选项 label 要简短（2–10 个字），分两类：① 可直接作为回答、无需再输入（如“受凉后”“情绪激动后”“无明显诱因”“是”“否”“无”“否认”等），inputType 设为 "choice"，hint 可简短说明，placeholder 留空，点击后直接提交该选项并进入下一问；② 需要医学生补充描述（如“疼痛性质”“放射部位”“本次诊治经过”“其他”等），inputType 设为 "text"，必须给 hint 与 placeholder；需要填写数值（持续时间、次数、剂量、体温等）时 inputType 为 "number" 或 "decimal" 并在 unit 给出单位（如“天”“℃”“分”）。每个问题尽量同时包含 choice 选项与需要补充的 text/number 选项；"其他" 必须给 hint。
+5. 每轮都必须更新并输出 draft（现病史草稿），即使尚未 finished：
+   - 在【当前现病史草稿】基础上增量更新；若医学生已手动修改草稿，必须尽量保留其措辞并只补充/修正新获得的事实，不要整段推翻重写；
+   - draft 只写现病史范围内的已确认事实，以“患者……”开头，按起病时间与诱因→主要症状特点→伴随症状→本次诊治经过→发病以来一般情况组织；不得写入既往史、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断、长期用药等非现病史内容；严禁编造或把问句当作事实；
+   - 尚未问及的重要阳性/阴性信息可暂不写入，或用“【待核实】……”简短标注；finished=true 时给出完整定稿（仍未核实者保留【待核实】标注）。
+6. 当现病史核心要素已基本覆盖或已问 5–8 个有效问题后：finished 设为 true，options 为空数组，question 为简短结束语，summary 总结已覆盖内容、仍需核实之处及建议在其他章节补充的内容（不要写进现病史草稿）。
+7. 绝不编造患者回答；不替代上级医师决策；涉及危急征象时在 question 或 summary 中提醒立即按临床规范处置。
+8. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
+{"stage": "起病与诱因", "question": "这一个问题的完整表述（只含一个问号）", "options": [{"label": "受凉后", "hint": "受凉后起病", "placeholder": "", "inputType": "choice", "unit": ""}, {"label": "持续时间", "hint": "填写症状已持续多久", "placeholder": "3", "inputType": "number", "unit": "天"}, {"label": "疼痛性质", "hint": "描述疼痛的性质", "placeholder": "压榨样、刺痛、胀痛等", "inputType": "text", "unit": ""}], "finished": false, "summary": "阶段小结（可选）", "draft": "基于当前草稿更新后的现病史草稿（每轮都要输出，仅限现病史）"}
         """.trim()
         val logText = if (log.isEmpty()) "（尚无问诊记录）" else log.mapIndexed { i, e ->
-            "${i + 1}. 方向：${e.question.replace("\n", " ")}\n   医学生填写：${e.answer.replace("\n", " ")}"
+            "${i + 1}. 问题：${e.question.replace("\n", " ")}\n   回答：${e.answer.replace("\n", " ")}"
+        }.joinToString("\n")
+        val askedText = if (log.isEmpty()) "（尚未提问）" else log.mapIndexed { i, e ->
+            "${i + 1}. ${e.question.replace("\n", " ")}"
         }.joinToString("\n")
         val user = buildString {
             append(buildContext(template, record, catalog))
             appendLine()
             appendLine()
             appendLine("【主诉】${record.values["chief.complaint"]?.trim().orEmpty().ifEmpty { "（未填写）" }}")
+            appendLine("【当前现病史草稿（医学生可手动修改；请在此基础上更新并尽量保留其措辞）】")
+            appendLine(draft.trim().ifEmpty { "（尚无草稿）" })
             appendLine("【问诊记录】")
             appendLine(logText)
+            appendLine("【已问过的问题（禁止重复或同义改写再次询问）】")
+            appendLine(askedText)
+            appendLine("【注意】既往史、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断与诊疗计划不属于现病史问诊范围，即使未填写也不要询问，也不要写入现病史草稿。")
+            if (retryHint.isNotBlank()) {
+                appendLine("【额外要求】$retryHint")
+            }
             appendLine()
-            append("请按要求给出下一个问诊方向（或 finished=true 与现病史草稿），只输出 JSON。")
+            append("请按要求只提出一个尚未问过的现病史单一问题，并同时输出更新后的现病史草稿；若已较全面则输出 finished=true 与定稿草稿。只输出 JSON。")
         }
         return listOf(ChatTurn("system", system), ChatTurn("user", user))
     }
@@ -262,6 +279,7 @@ ${buildContext(template, record, catalog)}
 /** Persists the guided consultation Q&A inside `record.values["_consult.log"]` (never exported or sent as a field). */
 object ConsultLog {
     const val KEY = "_consult.log"
+    const val DRAFT_KEY = "_consult.draft"
 
     fun parse(raw: String?): List<app.easycase.data.ConsultEntry> {
         if (raw.isNullOrBlank()) return emptyList()
@@ -280,6 +298,60 @@ object ConsultLog {
             kotlinx.serialization.builtins.ListSerializer(app.easycase.data.ConsultEntry.serializer()),
             entries,
         )
+}
+
+/** Pure heuristics for keeping AI consultation to one non-repeated HPI question at a time. */
+object ConsultRules {
+    private val INTERROGATIVES = listOf(
+        "为什么", "为何", "多久", "多长时间", "几天", "多少", "什么", "怎样", "怎么", "如何",
+        "哪些", "哪个", "哪里", "哪儿", "是否", "有没有", "有无", "能否", "可否", "吗",
+    )
+    private val FILLER = listOf("请问", "患者", "目前", "具体", "一下", "情况", "现在", "那么", "呢", "吗", "的")
+
+    fun questionSignature(question: String): String {
+        var s = question.lowercase().filter { it.isLetterOrDigit() }
+        for (f in FILLER) s = s.replace(f, "")
+        return s
+    }
+
+    fun isCompoundQuestion(question: String): Boolean {
+        val q = question.trim()
+        if (q.isEmpty()) return false
+        val marks = q.count { it == '？' || it == '?' }
+        if (marks > 1) return true
+        var hits = 0
+        var index = 0
+        while (index < q.length) {
+            var matched = false
+            for (word in INTERROGATIVES) {
+                if (q.startsWith(word, index)) {
+                    hits++
+                    index += word.length
+                    matched = true
+                    break
+                }
+            }
+            if (!matched) index++
+        }
+        return hits >= 2
+    }
+
+    fun isDuplicateQuestion(question: String, asked: List<String>): Boolean {
+        val sig = questionSignature(question)
+        if (sig.length < 4) return false
+        for (old in asked) {
+            val other = questionSignature(old)
+            if (other.length < 4) continue
+            if (sig == other) return true
+            val shorter = if (sig.length <= other.length) sig else other
+            val longer = if (sig.length <= other.length) other else sig
+            if (shorter.length >= 6 && longer.contains(shorter) && shorter.length * 10 >= longer.length * 6) return true
+        }
+        return false
+    }
+
+    fun needsRetry(question: String, asked: List<String>): Boolean =
+        isCompoundQuestion(question) || isDuplicateQuestion(question, asked)
 }
 
 object AiParser {

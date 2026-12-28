@@ -483,13 +483,25 @@ class CoreTest {
         val record = baseRecord("cardiology").copy(
             values = mapOf("chief.complaint" to "胸痛2小时", "_consult.log" to ConsultLog.encode(log))
         )
-        val messages = AiPrompts.consultMessages(cardio, record, catalog, log)
+        val messages = AiPrompts.consultMessages(cardio, record, catalog, log, draft = "患者2小时前情绪激动后突发胸痛，持续约30分钟。")
         assertEquals(2, messages.size)
         val userMsg = messages.last().content
         assertTrue(userMsg.contains("【主诉】胸痛2小时"))
         assertTrue(userMsg.contains("情绪激动后"))
+        assertTrue(userMsg.contains("【当前现病史草稿") && userMsg.contains("患者2小时前情绪激动后突发胸痛"))
+        assertTrue(userMsg.contains("【已问过的问题") && userMsg.contains("【注意】既往史"))
         assertFalse(messages.joinToString(" | ") { it.content }.contains("测试患者"))
-        assertTrue(messages.first().content.contains("finished"))
+        assertTrue(messages.first().content.contains("一次只问一个问题"))
+        assertTrue(messages.first().content.contains("严禁询问既往史"))
+        assertTrue(messages.first().content.contains("每轮都必须更新并输出 draft"))
+        val retryMsgs = AiPrompts.consultMessages(cardio, record, catalog, log, draft = "", retryHint = "只问一个未问过的问题")
+        assertTrue(retryMsgs[1].content.contains("【额外要求】只问一个未问过的问题"))
+        assertTrue(app.easycase.core.ConsultRules.isCompoundQuestion("胸痛是什么性质，是否伴有恶心？"))
+        assertFalse(app.easycase.core.ConsultRules.isCompoundQuestion("胸痛的起病诱因是什么？"))
+        assertTrue(app.easycase.core.ConsultRules.isDuplicateQuestion("胸痛的起病诱因是什么？", listOf("胸痛起病诱因？")))
+        assertFalse(app.easycase.core.ConsultRules.isDuplicateQuestion("疼痛的部位在哪里？", listOf("疼痛的性质是什么？")))
+        assertTrue(app.easycase.core.ConsultRules.needsRetry("胸痛持续多久，是否伴大汗？", emptyList()))
+        assertEquals("_consult.draft", ConsultLog.DRAFT_KEY)
 
         val step = AiParser.parseConsult(
             """{"stage":"伴随症状","question":"胸痛时是否伴有大汗、恶心或放射痛？","options":[

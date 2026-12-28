@@ -70,6 +70,26 @@ public sealed partial class MainWindow : Window
         Navigate("home");
     }
 
+    /// <summary>Opens the dedicated AI guided HPI consultation page (keeping the editor's current record open).</summary>
+    public void OpenConsult()
+    {
+        Nav.PaneDisplayMode = NavigationViewPaneDisplayMode.LeftMinimal;
+        Nav.IsPaneToggleButtonVisible = false;
+        if (ContentFrame.CurrentSourcePageType != typeof(Pages.ConsultPage))
+            ContentFrame.Navigate(typeof(Pages.ConsultPage));
+        Nav.SelectedItem = null;
+    }
+
+    public void BackToEditor()
+    {
+        if (App.Store.Current is null)
+        {
+            BackToHome();
+            return;
+        }
+        OpenEditor();
+    }
+
     public void RefreshCurrentPage()
     {
         if (ContentFrame.Content is IRefreshable refreshable)

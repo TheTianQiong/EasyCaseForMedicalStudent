@@ -134,6 +134,7 @@
 | `_guide.onsetUnit` | 病程单位：`分钟/小时/天/周/月/年`，空视为 `天` |
 | `_guide.onset` | 起病诱因与具体情况自由文本（兼容 0.1.0 旧数据，如“3天前受凉后”） |
 | `_consult.log` | 智能问诊问答记录的 JSON 数组字符串：`[{"question":"…","answer":"…","topic":"…"}]` |
+| `_consult.draft` | AI 引导式问诊的实时现病史草稿（可手动修改；每轮 AI 更新后同步保存，作为下一轮提问与生成草稿的基础；写入现病史时同步覆盖 `hpi.story`） |
 
 - `composeHpi` 规则：`onset = (onsetNum 非空 ? onsetNum + (onsetUnit 或 天) + "前" : "") + (onset 原文非空 ? "，" + onset原文 : "")`，整体前加“患者”。
 - 所有以 `_` 开头的键均不参与进度统计、红旗证据文本（`evidenceText` 过滤 `_` 前缀）、AI 病历上下文、文本导出与标准病历版式；仅随本地 `cases.json` 与备份/同步 `records.json` 一起保存。

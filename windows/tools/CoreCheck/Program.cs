@@ -558,13 +558,23 @@ internal static class Program
         var record = BaseRecord("cardiology");
         record.Values["chief.complaint"] = "胸痛2小时";
         record.Values[ConsultLog.Key] = ConsultLog.Encode(log);
-        var messages = AiPrompts.ConsultMessages(cardio, record, _catalog, log);
+        var messages = AiPrompts.ConsultMessages(cardio, record, _catalog, log, draft: "患者2小时前情绪激动后突发胸痛，持续约30分钟。");
         Eq(2, messages.Count);
         var user = messages[1].Content;
         Assert(user.Contains("【主诉】胸痛2小时"), "prompt includes chief complaint");
         Assert(user.Contains("情绪激动后") && user.Contains("30分钟"), "prompt includes log answers");
+        Assert(user.Contains("【当前现病史草稿") && user.Contains("患者2小时前情绪激动后突发胸痛"), "prompt includes editable draft");
+        Assert(user.Contains("【已问过的问题") && user.Contains("【注意】既往史"), "prompt lists asked questions and HPI-only scope");
         Assert(!string.Join(" | ", messages.Select(m => m.Content)).Contains("测试患者"), "patient name must not be sent");
-        Assert(messages[0].Content.Contains("finished"), "system prompt explains protocol");
+        Assert(messages[0].Content.Contains("一次只问一个问题") && messages[0].Content.Contains("严禁询问既往史") && messages[0].Content.Contains("每轮都必须更新并输出 draft"), "system prompt enforces single HPI question and draft every turn");
+        var retryMsgs = AiPrompts.ConsultMessages(cardio, record, _catalog, log, draft: "", retryHint: "只问一个未问过的问题");
+        Assert(retryMsgs[1].Content.Contains("【额外要求】只问一个未问过的问题"), "retry hint appended");
+        Assert(ConsultRules.IsCompoundQuestion("胸痛是什么性质，是否伴有恶心？"), "compound question detected");
+        Assert(!ConsultRules.IsCompoundQuestion("胸痛的起病诱因是什么？"), "single question accepted");
+        Assert(ConsultRules.IsDuplicateQuestion("胸痛的起病诱因是什么？", new[] { "胸痛起病诱因？" }), "duplicate question detected");
+        Assert(!ConsultRules.IsDuplicateQuestion("疼痛的部位在哪里？", new[] { "疼痛的性质是什么？" }), "different question accepted");
+        Assert(ConsultRules.NeedsRetry("胸痛持续多久，是否伴大汗？", Array.Empty<string>()), "needs retry for compound");
+        Eq("_consult.draft", ConsultLog.DraftKey);
 
         var step = AiParser.ParseConsult("{\"stage\":\"伴随症状\",\"question\":\"胸痛时是否伴有大汗、恶心或放射痛？\",\"options\":[{\"label\":\"伴大汗\",\"hint\":\"请描述出汗程度\",\"placeholder\":\"大汗淋漓\",\"inputType\":\"text\",\"unit\":\"\"},{\"label\":\"持续时间\",\"hint\":\"填写持续了多少分钟\",\"placeholder\":\"30\",\"inputType\":\"number\",\"unit\":\"分钟\"},{\"label\":\"无明显诱因\",\"hint\":\"无明确诱因\",\"placeholder\":\"\",\"inputType\":\"choice\",\"unit\":\"\"},{\"label\":\"否认\",\"hint\":\"\",\"placeholder\":\"\",\"inputType\":\"text\",\"unit\":\"\"}],\"finished\":false,\"summary\":\"\",\"draft\":\"\"}");
         Assert(!step.Finished, "not finished");

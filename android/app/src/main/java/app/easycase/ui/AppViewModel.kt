@@ -11,6 +11,7 @@ import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
 import app.easycase.core.AppVersion
 import app.easycase.core.ConsultLog
+import app.easycase.core.ConsultRules
 import app.easycase.core.CustomModules
 import app.easycase.core.LocalStore
 import app.easycase.core.OnlineOcrClient
@@ -48,7 +49,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Screen { HOME, TEMPLATES, SETTINGS, EDITOR }
+enum class Screen { HOME, TEMPLATES, SETTINGS, EDITOR, CONSULT }
 
 data class AppState(
     val loading: Boolean = true,
@@ -82,6 +83,7 @@ data class AppState(
     val consultStep: ConsultStep? = null,
     val consultBusy: Boolean = false,
     val consultError: String = "",
+    val consultDraft: String = "",
     // Online OCR (handwriting) & voice input
     val ocrSettings: ToolSettings = ToolSettings(),
     val ocrApiKey: String = "",
@@ -106,6 +108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
     private var saveJob: Job? = null
+    private var consultDraftJob: Job? = null
     private var baseCatalog: Catalog = Catalog()
     private var customModules: Map<String, List<SectionDef>> = emptyMap()
 
@@ -208,15 +211,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- navigation
 
     fun navigateTab(screen: Screen) {
-        if (screen == Screen.EDITOR) return
+        if (screen == Screen.EDITOR || screen == Screen.CONSULT) return
         saveJob?.cancel()
-        if (_state.value.screen == Screen.EDITOR) {
+        if (_state.value.screen == Screen.EDITOR || _state.value.screen == Screen.CONSULT) {
+            if (_state.value.screen == Screen.CONSULT) {
+                consultDraftJob?.cancel()
+                persistConsultDraft(_state.value.consultDraft)
+            }
             flushSave()
             _state.update {
                 it.copy(
                     screen = screen, current = null, aiReport = null, aiStale = false,
                     aiChat = emptyList(), aiError = "", aiBusy = "",
-                    consultStep = null, consultBusy = false, consultError = "",
+                    consultStep = null, consultBusy = false, consultError = "", consultDraft = "",
                     records = it.records.sortedByDescending { r -> r.updatedAt },
                 )
             }
@@ -227,10 +234,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun goBack() {
         when (_state.value.screen) {
+            Screen.CONSULT -> closeConsult()
             Screen.EDITOR -> navigateTab(Screen.HOME)
             Screen.TEMPLATES, Screen.SETTINGS -> _state.update { it.copy(screen = Screen.HOME) }
             Screen.HOME -> Unit
         }
+    }
+
+    fun openConsult() {
+        val s = _state.value
+        if (s.screen != Screen.EDITOR) return
+        val record = s.current ?: return
+        _state.update {
+            it.copy(
+                screen = Screen.CONSULT,
+                consultDraft = record.values[ConsultLog.DRAFT_KEY].orEmpty(),
+                consultError = "",
+            )
+        }
+        if (_state.value.consultStep == null && !_state.value.consultBusy) consultStart()
+    }
+
+    fun closeConsult() {
+        if (_state.value.screen != Screen.CONSULT) return
+        consultDraftJob?.cancel()
+        persistConsultDraft(_state.value.consultDraft)
+        flushSave()
+        _state.update { it.copy(screen = Screen.EDITOR, consultError = "") }
     }
 
     fun createRecord(templateId: String) {
@@ -985,20 +1015,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // -------------------------------------------------------- AI guided consultation
 
-    private fun requestConsultNext(log: List<ConsultEntry>) {
+    private fun persistConsultDraft(draft: String) {
+        val current = _state.value.current ?: return
+        if (current.values[ConsultLog.DRAFT_KEY].orEmpty() == draft) return
+        mutateCurrent { it.copy(values = it.values + (ConsultLog.DRAFT_KEY to draft)) }
+    }
+
+    fun consultUpdateDraft(text: String) {
+        if (_state.value.screen != Screen.CONSULT) return
+        _state.update { it.copy(consultDraft = text) }
+        consultDraftJob?.cancel()
+        consultDraftJob = viewModelScope.launch {
+            delay(450)
+            persistConsultDraft(_state.value.consultDraft)
+        }
+    }
+
+    private fun requestConsultNext(log: List<ConsultEntry>, retryHint: String = "") {
         val s = _state.value
         val record = s.current ?: return
         val template = templateFor(record.templateId) ?: return
-        val messages = AiPrompts.consultMessages(template, record, s.catalog, log)
+        val draftAtRequest = s.consultDraft
+        val messages = AiPrompts.consultMessages(template, record, s.catalog, log, draftAtRequest, retryHint)
         val settings = s.aiSettings
         val key = s.apiKey
         _state.update { it.copy(consultBusy = true, consultError = "") }
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { AiClient.chat(settings, key, messages) } }
-            result.onSuccess { content ->
-                val step = withContext(Dispatchers.Default) { AiParser.parseConsult(content) }
-                if (_state.value.current?.id == record.id) {
-                    _state.update { it.copy(consultBusy = false, consultError = "", consultStep = step) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    var content = AiClient.chat(settings, key, messages)
+                    var step = AiParser.parseConsult(content)
+                    if (!step.finished && ConsultRules.needsRetry(step.question, log.map { it.question })) {
+                        // 模型重复提问或一次问了多个问题时，自动要求重试一次（仅一问、且不重复）。
+                        val retryMessages = AiPrompts.consultMessages(
+                            template, record, s.catalog, log, draftAtRequest,
+                            "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿。",
+                        )
+                        content = AiClient.chat(settings, key, retryMessages)
+                        step = AiParser.parseConsult(content)
+                    }
+                    step
+                }
+            }
+            result.onSuccess { step ->
+                val currentState = _state.value
+                if (currentState.current?.id == record.id) {
+                    val currentDraft = currentState.consultDraft
+                    val aiDraft = step.draft.trim()
+                    // 若用户未在请求期间手动修改草稿，则采用 AI 返回的最新草稿；否则保留用户修改，避免覆盖输入。
+                    val nextDraft = if (aiDraft.isNotEmpty() && currentDraft == draftAtRequest) aiDraft else currentDraft
+                    _state.update {
+                        it.copy(
+                            consultBusy = false,
+                            consultError = "",
+                            consultStep = step,
+                            consultDraft = nextDraft,
+                        )
+                    }
+                    if (nextDraft != currentDraft) persistConsultDraft(nextDraft)
                 } else {
                     _state.update { it.copy(consultBusy = false) }
                 }
@@ -1026,6 +1100,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(consultError = "请先填写主诉，再开始 AI 智能问诊。") }
             return
         }
+        val storedDraft = record.values[ConsultLog.DRAFT_KEY].orEmpty()
+        if (s.consultDraft.isEmpty() && storedDraft.isNotEmpty()) {
+            _state.update { it.copy(consultDraft = storedDraft) }
+        }
         requestConsultNext(ConsultLog.parse(record.values[ConsultLog.KEY]))
     }
 
@@ -1038,6 +1116,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             answer = text,
             topic = _state.value.consultStep?.stage.orEmpty(),
         )
+        persistConsultDraft(_state.value.consultDraft)
         mutateCurrent { it.copy(values = it.values + (ConsultLog.KEY to ConsultLog.encode(log))) }
         requestConsultNext(log)
     }
@@ -1050,19 +1129,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun consultRestart() {
         if (_state.value.consultBusy) return
-        mutateCurrent { it.copy(values = it.values - ConsultLog.KEY) }
-        _state.update { it.copy(consultStep = null, consultError = "") }
+        consultDraftJob?.cancel()
+        mutateCurrent { it.copy(values = it.values - ConsultLog.KEY - ConsultLog.DRAFT_KEY) }
+        _state.update { it.copy(consultStep = null, consultError = "", consultDraft = "") }
         consultStart()
     }
 
-    fun consultApplyDraft(draft: String) {
+    fun consultApplyDraft(draft: String, closeAfter: Boolean = false) {
         val text = draft.trim()
         if (text.isEmpty()) {
-            showMessage("AI 未返回现病史草稿，请重试或使用「引导式采集」")
+            showMessage("现病史草稿为空，请先填写或等待 AI 生成草稿")
             return
         }
-        mutateCurrent { it.copy(values = it.values + ("hpi.story" to text)) }
-        showMessage("已写入现病史草稿，请结合病情逐项核对修改")
+        consultDraftJob?.cancel()
+        mutateCurrent {
+            it.copy(values = it.values + ("hpi.story" to text) + (ConsultLog.DRAFT_KEY to text))
+        }
+        _state.update { it.copy(consultDraft = text) }
+        flushSave()
+        if (closeAfter) {
+            _state.update { it.copy(screen = Screen.EDITOR, consultError = "") }
+            showMessage("已写入现病史，可在病历编辑页继续核对修改")
+        } else {
+            showMessage("已写入现病史，可返回病历编辑页继续核对修改")
+        }
     }
 
     // ----------------------------------------------------------------- messaging
