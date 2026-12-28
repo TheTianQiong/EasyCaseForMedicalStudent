@@ -142,9 +142,10 @@
 
 ## 7. 同步文件（WebDAV / S3）
 
-远端目录（WebDAV `remoteDir` 或 S3 `prefix`，默认 `easycase-sync`）下两个文件：
+远端目录（WebDAV `remoteDir` 或 S3 `prefix`，默认 `easycase-sync`）下三个文件：
 
-- `records.json`：`BackupEnvelope`（`{"kind":"easycase.backup","schemaVersion":1,"exportedAt":"…","records":[…全部病历…]}`）。合并规则：按 `id` 去重，`updatedAt` 字符串较新者保留；任一侧独有记录保留；不执行远端删除。
+- `records.json`：`BackupEnvelope`（`{"kind":"easycase.backup","schemaVersion":1,"exportedAt":"…","records":[…未删除病历…]}`）。合并规则：按 `id` 去重，`updatedAt` 字符串较新者保留；任一侧独有记录保留；已删除病历由 `deleted.json` 墓碑阻止重新出现（全部病历删除时可为空数组）。
+- `deleted.json`（0.3.8+）：删除墓碑 `DeletedEnvelope`（`{"kind":"easycase.deleted","schemaVersion":1,"updatedAt":"…","deleted":[{"id":"…","deletedAt":"2026-12-28T12:00:00.000Z"}]}`）。合并规则：同 id 保留较新的 `deletedAt`；`deletedAt >= record.updatedAt` 时记录被删除（云端/本地副本均清理，墓碑保留防止再次下载）；`record.updatedAt > deletedAt` 时保留更新后的记录并清除墓碑。远端无 `deleted.json` 视为无墓碑。
 - `settings.json`：`SyncSettingsDoc`：
 
 ```json
@@ -211,9 +212,11 @@
 | `settings.json` | AI 非密钥设置、`theme`、`themeColor`、`updateChannel`、`autoCheckUpdate`、`syncSettingsUpdatedAt`、`termsAcceptedVersion`、`lastSyncAt`、`ocrPresetId/ocrBaseUrl/ocrModel`、`voicePresetId/voiceBaseUrl/voiceModel` |
 | `secrets.dat` / `ocr-secret.dat` / `voice-secret.dat` | DPAPI 加密的 AI / OCR / 语音 API Key |
 | `sync.json` / `sync-secrets.dat` | 同步配置（`provider`、WebDAV/S3 地址与开关、`syncApiKeys`）/ DPAPI 加密的 WebDAV 密码与 S3 AK/SK |
-| `custom-modules.json` | 每模板自定义模块：`{"<templateId>": [SectionDef, …]}`，与内置 catalog 合并后作为有效模板使用 |
+| `custom-modules.json` | 每模板自定义模块与体格检查模板覆盖：`{"<templateId>": [SectionDef, …]}`，其中 `custom.*` 为扩展模块、`override.pe` 为自定义体格检查模板，与内置 catalog 合并后作为有效模板使用 |
+| `deleted-records.json` | 本机病历删除墓碑：`[{"id":"…","deletedAt":"…"}]`，同步时与云端 `deleted.json` 合并，防止已删除病历被重新下载 |
+| `ai-usage.json` | 本机 AI 使用统计：`AiUsageDoc`（总调用/成功/失败/输入输出字符/耗时/建议生成与应用数、`modeUsage`、`templateUsage`、`dailyCounts`）；不含任何提问/回复正文或密钥 |
 
-Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）；自定义模块保存在 `catalog.customModules`（JSON：`{"<templateId>": [SectionDef, …]}`，与 Windows `custom-modules.json` 结构一致）。
+Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）；自定义模块/体格检查覆盖保存在 `catalog.customModules`（JSON：`{"<templateId>": [SectionDef, …]}`，与 Windows `custom-modules.json` 结构一致）；删除墓碑保存在 `sync.deletedRecords`（`List<DeletedRecord>` JSON），AI 使用统计保存在 `ai.usage`（`AiUsageDoc` JSON）。
 
 ## 10. 自定义模块（模板扩展）
 

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,6 +66,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.easycase.core.AiPrompts
 import app.easycase.data.AiPatch
 import app.easycase.data.AiReport
@@ -83,22 +87,30 @@ fun AiSheet(
     onJumpToField: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    // Use a bottom-aligned Dialog instead of ModalBottomSheet: complex LazyColumn content inside
+    // ModalBottomSheet could bounce/jitter forever when the inner list reached its bottom edge.
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        AiSheetContent(
-            vm = vm,
-            state = state,
-            template = template,
-            record = record,
-            localReport = localReport,
-            onDismiss = onDismiss,
-            onJumpToField = onJumpToField,
-            onOpenSettings = onOpenSettings,
-        )
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f),
+            ) {
+                AiSheetContent(
+                    vm = vm,
+                    state = state,
+                    template = template,
+                    record = record,
+                    localReport = localReport,
+                    onDismiss = onDismiss,
+                    onJumpToField = onJumpToField,
+                    onOpenSettings = onOpenSettings,
+                )
+            }
+        }
     }
 }
 
@@ -123,7 +135,9 @@ private fun AiSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.92f)
+            .fillMaxHeight()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .imePadding()
     ) {
         Column(Modifier.padding(horizontal = 16.dp)) {

@@ -11,6 +11,8 @@ import app.easycase.core.LogRedactor
 import app.easycase.core.AiException
 import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
+import app.easycase.core.AiUsage
+import app.easycase.core.AiUsageDoc
 import app.easycase.core.AppVersion
 import app.easycase.core.ConsultLog
 import app.easycase.core.ConsultRules
@@ -32,6 +34,7 @@ import app.easycase.data.Catalog
 import app.easycase.data.ChatTurn
 import app.easycase.data.ConsultEntry
 import app.easycase.data.ConsultStep
+import app.easycase.data.DeletedRecord
 import app.easycase.data.PatientInfo
 import app.easycase.data.SectionDef
 import app.easycase.data.SyncConfig
@@ -67,6 +70,7 @@ data class AppState(
     val aiReport: AiReport? = null,
     val aiStale: Boolean = false,
     val aiChat: List<ChatTurn> = emptyList(),
+    val aiUsage: AiUsageDoc = AiUsageDoc(),
     // Appearance
     val themeMode: String = "system", // system | light | dark
     val themeColor: String = "teal",  // preset id or "system"
@@ -113,12 +117,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var consultDraftJob: Job? = null
     private var baseCatalog: Catalog = Catalog()
     private var customModules: Map<String, List<SectionDef>> = emptyMap()
+    private var deletedRecords: List<DeletedRecord> = emptyList()
 
     init {
         try {
             val catalogText = app.assets.open("catalog.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
             baseCatalog = AppJson.decodeFromString(Catalog.serializer(), catalogText)
             customModules = store.loadCustomModules()
+            deletedRecords = store.loadDeletedRecords()
             val catalog = CustomModules.merge(baseCatalog, customModules)
             val termsText = runCatching {
                 app.assets.open("terms.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -150,6 +156,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 lastSyncAt = store.loadLastSyncAt(),
                 updateChannel = store.loadUpdateChannel(),
                 autoCheckUpdate = store.loadAutoCheck(),
+                aiUsage = store.loadAiUsage(),
             )
             val st = _state.value
             AppLog.info(
@@ -375,7 +382,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(records = remaining) }
             persistNow(remaining)
         }
-        AppLog.action("record_delete", "record=${LogRedactor.shortId(record.id)} template=${record.templateId}")
+        // Record a local tombstone; it is pushed as cloud deleted.json so the next sync will not pull this record back.
+        deletedRecords = deletedRecords.filter { it.id != id } + DeletedRecord(id = id, deletedAt = RecordEngine.nowIso())
+        runCatching { store.saveDeletedRecords(deletedRecords) }
+        AppLog.action("record_delete", "record=${LogRedactor.shortId(record.id)} template=${record.templateId} tombstone=true")
         showMessage("已删除「${record.patient.name.ifBlank { record.templateName }}」的病历")
     }
 
@@ -493,6 +503,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------------- AI
 
+    private fun recordAiUsage(
+        mode: String,
+        templateName: String = "",
+        inputChars: Int = 0,
+        outputChars: Int = 0,
+        success: Boolean = true,
+        durationMs: Long = 0L,
+        suggestions: Int = 0,
+    ) {
+        val doc = AiUsage.record(
+            _state.value.aiUsage, mode, templateName, inputChars, outputChars, success, durationMs, suggestions,
+        )
+        _state.update { it.copy(aiUsage = doc) }
+        runCatching { store.saveAiUsage(doc) }
+    }
+
+    private fun recordAiApplied(count: Int) {
+        val doc = AiUsage.recordApplied(_state.value.aiUsage, count)
+        if (doc != _state.value.aiUsage) {
+            _state.update { it.copy(aiUsage = doc) }
+            runCatching { store.saveAiUsage(doc) }
+        }
+    }
+
     fun runAi(mode: String, extraText: String = "") {
         val s = _state.value
         val record = s.current ?: return
@@ -511,6 +545,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val settings = s.aiSettings
         val key = s.apiKey
+        val inputChars = messages.sumOf { it.content.length }
         AppLog.action("ai_run", "mode=$mode model=${settings.model} record=${LogRedactor.shortId(record.id)} extraLen=${extraText.length} messages=${messages.size}")
         _state.update { it.copy(aiBusy = mode, aiError = "") }
         viewModelScope.launch {
@@ -519,6 +554,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val content = withContext(Dispatchers.IO) { AiClient.chat(settings, key, messages) }
                 val report = withContext(Dispatchers.Default) { AiParser.parse(content, mode, template) }
                 AppLog.info("AI", "run success mode=$mode chars=${content.length} patches=${report.patches.size} costMs=${System.currentTimeMillis() - started}")
+                recordAiUsage(mode, template.name, inputChars, content.length, true, System.currentTimeMillis() - started, report.patches.size)
                 if (_state.value.current?.id == record.id) {
                     _state.update { it.copy(aiBusy = "", aiError = "", aiReport = report, aiStale = false) }
                 } else {
@@ -526,6 +562,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 AppLog.error("AI", "run failed mode=$mode costMs=${System.currentTimeMillis() - started}", e)
+                recordAiUsage(mode, template.name, inputChars, 0, false, System.currentTimeMillis() - started)
                 if (_state.value.current?.id == record.id) {
                     _state.update { it.copy(aiBusy = "", aiError = e.message ?: "AI 请求失败，请稍后重试。") }
                 } else {
@@ -548,6 +585,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val history = s.aiChat + ChatTurn("user", question)
         val messages = AiPrompts.chatMessages(template, record, s.catalog, history)
+        val inputChars = messages.sumOf { it.content.length }
         AppLog.action("ai_chat_send", "model=${s.aiSettings.model} questionLen=${question.length} turns=${history.size}")
         _state.update { it.copy(aiChat = history, aiBusy = "chat", aiError = "") }
         viewModelScope.launch {
@@ -555,6 +593,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val reply = withContext(Dispatchers.IO) { AiClient.chat(s.aiSettings, s.apiKey, messages) }
                 AppLog.info("AI", "chat success chars=${reply.length} costMs=${System.currentTimeMillis() - started}")
+                recordAiUsage(AiUsage.MODE_CHAT, template.name, inputChars, reply.trim().length, true, System.currentTimeMillis() - started)
                 if (_state.value.current?.id == record.id) {
                     _state.update {
                         it.copy(aiChat = it.aiChat + ChatTurn("assistant", reply.trim()), aiBusy = "", aiError = "")
@@ -564,6 +603,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 AppLog.error("AI", "chat failed costMs=${System.currentTimeMillis() - started}", e)
+                recordAiUsage(AiUsage.MODE_CHAT, template.name, inputChars, 0, false, System.currentTimeMillis() - started)
                 if (_state.value.current?.id == record.id) {
                     _state.update {
                         it.copy(
@@ -593,6 +633,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val patch = report.patches.firstOrNull { it.fieldId == fieldId } ?: return
         mutateCurrent { it.copy(values = it.values + (fieldId to patch.value)) }
         AppLog.action("ai_apply_patch", "field=$fieldId valueLen=${patch.value.length}")
+        recordAiApplied(1)
         _state.update {
             it.copy(aiReport = report.copy(patches = report.patches.filter { p -> p.fieldId != fieldId }), aiStale = true)
         }
@@ -610,6 +651,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             rec.copy(values = values)
         }
         AppLog.action("ai_apply_all_patches", "count=$count")
+        recordAiApplied(count)
         _state.update { it.copy(aiReport = report.copy(patches = emptyList()), aiStale = true) }
         showMessage("已应用 $count 条 AI 建议，请逐项核对并修改为真实内容")
     }
@@ -634,10 +676,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val started = System.currentTimeMillis()
         return try {
             val result = withContext(Dispatchers.IO) { AiClient.test(settings, apiKey) }
-            AppLog.info("AI", "test success model=${settings.model} costMs=${System.currentTimeMillis() - started}")
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.info("AI", "test success model=${settings.model} costMs=$elapsed")
+            recordAiUsage(AiUsage.MODE_TEST, "", 0, result.length, true, elapsed)
             result
         } catch (e: Exception) {
-            AppLog.error("AI", "test failed model=${settings.model} costMs=${System.currentTimeMillis() - started}", e)
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.error("AI", "test failed model=${settings.model} costMs=$elapsed", e)
+            recordAiUsage(AiUsage.MODE_TEST, "", 0, 0, false, elapsed)
             throw e
         }
     }
@@ -672,10 +718,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 AppLog.debug("OCR", "image prepared bytes=${jpeg.size}")
                 OnlineOcrClient.recognize(settings, key, jpeg)
             }
-            AppLog.info("OCR", "online success chars=${result.length} costMs=${System.currentTimeMillis() - started}")
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.info("OCR", "online success chars=${result.length} costMs=$elapsed")
+            recordAiUsage(AiUsage.MODE_OCR_ONLINE, "", 0, result.length, true, elapsed)
             result
         } catch (e: Exception) {
-            AppLog.error("OCR", "online failed costMs=${System.currentTimeMillis() - started}", e)
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.error("OCR", "online failed costMs=$elapsed", e)
+            recordAiUsage(AiUsage.MODE_OCR_ONLINE, "", 0, 0, false, elapsed)
             throw e
         }
     }
@@ -686,10 +736,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val started = System.currentTimeMillis()
         return try {
             val result = withContext(Dispatchers.IO) { VoiceClient.transcribe(s.voiceSettings, s.voiceApiKey, audio) }
-            AppLog.info("Voice", "transcribe success chars=${result.length} costMs=${System.currentTimeMillis() - started}")
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.info("Voice", "transcribe success chars=${result.length} costMs=$elapsed")
+            recordAiUsage(AiUsage.MODE_VOICE_ONLINE, "", 0, result.length, true, elapsed)
             result
         } catch (e: Exception) {
-            AppLog.error("Voice", "transcribe failed costMs=${System.currentTimeMillis() - started}", e)
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.error("Voice", "transcribe failed costMs=$elapsed", e)
+            recordAiUsage(AiUsage.MODE_VOICE_ONLINE, "", 0, 0, false, elapsed)
             throw e
         }
     }
@@ -998,13 +1052,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val secrets = store.loadSyncSecrets()
                     val updatedAt = store.loadSettingsUpdatedAt()
-                    SyncService.sync(config, secrets, s.records, localSettings, updatedAt)
+                    SyncService.sync(config, secrets, s.records, localSettings, updatedAt, deletedRecords)
                 }
             }
             result.onSuccess { run ->
                 val merged = run.mergedRecords
+                val mergedDeleted = run.mergedDeleted
                 val applied = run.appliedSettings
                 if (merged != null) runCatching { store.saveCases(merged) }
+                if (mergedDeleted != null) {
+                    deletedRecords = mergedDeleted
+                    runCatching { store.saveDeletedRecords(mergedDeleted) }
+                }
                 if (applied != null) {
                     runCatching { store.applySyncedSettings(applied, run.appliedSettingsUpdatedAt ?: RecordEngine.nowIso()) }
                 }
@@ -1040,7 +1099,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 AppLog.info(
                     "Sync",
-                    "sync success provider=${config.provider} mergedRecords=${merged?.size} appliedSettings=${applied != null} " +
+                    "sync success provider=${config.provider} mergedRecords=${merged?.size} tombstones=${mergedDeleted?.size} " +
+                        "deletedApplied=${run.outcome.deletedApplied} remoteDeletedRemoved=${run.outcome.remoteDeletedRemoved} appliedSettings=${applied != null} " +
                         "costMs=${System.currentTimeMillis() - started} message=${LogRedactor.sanitize(run.outcome.message, 200)}",
                 )
                 if (manual) showMessage(run.outcome.message)
@@ -1194,9 +1254,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(consultBusy = true, consultError = "") }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
+                fun consultChat(msgs: List<ChatTurn>): String {
+                    val callStarted = System.currentTimeMillis()
+                    val inputChars = msgs.sumOf { it.content.length }
+                    return try {
+                        val content = AiClient.chat(settings, key, msgs)
+                        recordAiUsage(AiUsage.MODE_CONSULT, template.name, inputChars, content.length, true, System.currentTimeMillis() - callStarted)
+                        content
+                    } catch (e: Exception) {
+                        recordAiUsage(AiUsage.MODE_CONSULT, template.name, inputChars, 0, false, System.currentTimeMillis() - callStarted)
+                        throw e
+                    }
+                }
                 runCatching {
                     val asked = log.map { it.question }
-                    var content = AiClient.chat(settings, key, messages)
+                    var content = consultChat(messages)
                     var step = AiParser.parseConsult(content)
                     if (!step.finished && ConsultRules.needsRetry(step.question, asked)) {
                         // 模型重复提问或一次问了多个问题时，自动要求重试一次（仅一问、且不重复）。
@@ -1204,7 +1276,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             template, record, s.catalog, log, draftAtRequest,
                             "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿；如果现病史要素已基本覆盖，请直接 finished=true，不要继续重复提问。",
                         )
-                        content = AiClient.chat(settings, key, retryMessages)
+                        content = consultChat(retryMessages)
                         step = AiParser.parseConsult(content)
                     }
                     if (!step.finished) {

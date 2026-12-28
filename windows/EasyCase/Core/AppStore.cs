@@ -11,6 +11,8 @@ public sealed class AppStore
     public string DataDir { get; }
     public Catalog Catalog { get; private set; } = new();
     public List<CaseRecord> Records { get; private set; } = new();
+    public List<DeletedRecord> DeletedRecords { get; private set; } = new();
+    public AiUsageDoc AiStatistics { get; private set; } = new();
     public CaseRecord? Current { get; private set; }
     public AppSettings Settings { get; private set; } = new();
     public string ApiKey { get; private set; } = "";
@@ -28,6 +30,8 @@ public sealed class AppStore
     private readonly string _ocrSecretFile;
     private readonly string _voiceSecretFile;
     private readonly string _customModulesFile;
+    private readonly string _deletedFile;
+    private readonly string _aiUsageFile;
     private Catalog _baseCatalog = new();
     private Dictionary<string, List<SectionDef>> _customTemplateModules = new();
     private readonly DispatcherQueueTimer? _saveTimer;
@@ -87,6 +91,8 @@ public sealed class AppStore
         _ocrSecretFile = Path.Combine(DataDir, "ocr-secret.dat");
         _voiceSecretFile = Path.Combine(DataDir, "voice-secret.dat");
         _customModulesFile = Path.Combine(DataDir, "custom-modules.json");
+        _deletedFile = Path.Combine(DataDir, "deleted-records.json");
+        _aiUsageFile = Path.Combine(DataDir, "ai-usage.json");
 
         try
         {
@@ -107,6 +113,8 @@ public sealed class AppStore
         LoadCatalog();
         LoadTerms();
         LoadCases();
+        LoadDeleted();
+        LoadAiUsage();
         LoadSettings();
         LoadSync();
         AppLog.Info(
@@ -218,6 +226,61 @@ public sealed class AppStore
             try { File.Copy(_casesFile, Path.Combine(DataDir, $"cases.corrupt-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}.json"), true); } catch { }
             Records = new List<CaseRecord>();
         }
+    }
+
+    private void LoadDeleted()
+    {
+        if (!File.Exists(_deletedFile)) return;
+        try
+        {
+            DeletedRecords = AppJson.Deserialize<List<DeletedRecord>>(File.ReadAllText(_deletedFile)) ?? new List<DeletedRecord>();
+        }
+        catch
+        {
+            DeletedRecords = new List<DeletedRecord>();
+        }
+    }
+
+    private void SaveDeleted()
+    {
+        try { File.WriteAllText(_deletedFile, AppJson.Serialize(DeletedRecords)); }
+        catch (Exception e) { AppLog.Error("Store", "save deleted tombstones failed", e); }
+    }
+
+    private void LoadAiUsage()
+    {
+        if (!File.Exists(_aiUsageFile)) return;
+        try { AiStatistics = AppJson.Deserialize<AiUsageDoc>(File.ReadAllText(_aiUsageFile)) ?? new AiUsageDoc(); }
+        catch { AiStatistics = new AiUsageDoc(); }
+    }
+
+    private void SaveAiUsage()
+    {
+        try { File.WriteAllText(_aiUsageFile, AppJson.Serialize(AiStatistics)); }
+        catch (Exception e) { AppLog.Error("Store", "save AI usage stats failed", e); }
+    }
+
+    public void RecordAiUsage(string mode, string templateName = "", int inputChars = 0, int outputChars = 0,
+        bool success = true, long durationMs = 0, int suggestions = 0)
+    {
+        AiStatistics = EasyCase.Core.AiUsage.Record(AiStatistics, mode, templateName, inputChars, outputChars, success, durationMs, suggestions);
+        SaveAiUsage();
+    }
+
+    public void RecordAiApplied(int count)
+    {
+        if (count <= 0) return;
+        AiStatistics = EasyCase.Core.AiUsage.RecordApplied(AiStatistics, count);
+        SaveAiUsage();
+    }
+
+    public void ReplaceDeleted(List<DeletedRecord> records)
+    {
+        DeletedRecords = (records ?? new List<DeletedRecord>())
+            .Where(d => d is not null && !string.IsNullOrWhiteSpace(d.Id))
+            .OrderByDescending(d => d.DeletedAt, StringComparer.Ordinal)
+            .ToList();
+        SaveDeleted();
     }
 
     private static CaseRecord NormalizeStored(CaseRecord rec)
@@ -402,7 +465,11 @@ public sealed class AppStore
         Records.Remove(record);
         if (Current?.Id == id) Current = null;
         SaveRecordsNow();
-        AppLog.Action("record_delete", $"record={LogRedactor.ShortId(record.Id)} template={record.TemplateId}");
+        // Record a local tombstone; it is pushed as cloud deleted.json so the next sync will not pull this record back.
+        DeletedRecords.RemoveAll(d => d is not null && d.Id == id);
+        DeletedRecords.Add(new DeletedRecord { Id = id, DeletedAt = RecordEngine.NowIso() });
+        SaveDeleted();
+        AppLog.Action("record_delete", $"record={LogRedactor.ShortId(record.Id)} template={record.TemplateId} tombstone=true");
     }
 
     // ------------------------------------------------------------ import/export

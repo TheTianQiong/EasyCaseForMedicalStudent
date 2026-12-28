@@ -258,10 +258,26 @@ public sealed partial class ConsultPage : Page
         _answerBox = null;
         RefreshQuestion();
         UpdateApplyEnabled();
+        async Task<string> ConsultChatAsync(List<ChatTurn> msgs)
+        {
+            var callStarted = Environment.TickCount64;
+            var inputChars = msgs.Sum(m => (m.Content ?? "").Length);
+            try
+            {
+                var result = await AiClient.ChatAsync(Store.Settings, Store.ApiKey, msgs);
+                Store.RecordAiUsage(AiUsage.ModeConsult, _template?.Name ?? "", inputChars, result.Length, true, Environment.TickCount64 - callStarted);
+                return result;
+            }
+            catch
+            {
+                Store.RecordAiUsage(AiUsage.ModeConsult, _template?.Name ?? "", inputChars, 0, false, Environment.TickCount64 - callStarted);
+                throw;
+            }
+        }
         try
         {
             var asked = log.Select(e => e.Question).ToList();
-            var content = await AiClient.ChatAsync(Store.Settings, Store.ApiKey, messages);
+            var content = await ConsultChatAsync(messages);
             var step = AiParser.ParseConsult(content);
             if (!step.Finished && ConsultRules.NeedsRetry(step.Question, asked))
             {
@@ -269,7 +285,7 @@ public sealed partial class ConsultPage : Page
                 var retryMessages = AiPrompts.ConsultMessages(
                     _template, _record, Store.Catalog, log, draftAtRequest,
                     "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿；如果现病史要素已基本覆盖，请直接 finished=true，不要继续重复提问。");
-                content = await AiClient.ChatAsync(Store.Settings, Store.ApiKey, retryMessages);
+                content = await ConsultChatAsync(retryMessages);
                 step = AiParser.ParseConsult(content);
             }
             if (!step.Finished)

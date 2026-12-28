@@ -475,14 +475,19 @@ public sealed partial class EditorPage
             _aiBusy = "";
             return;
         }
+        var templateName = _template?.Name ?? "";
+        var inputChars = messages.Sum(m => (m.Content ?? "").Length);
         AppLog.Action("ai_run", $"mode={mode} model={Store.Settings.Model} record={LogRedactor.ShortId(_record.Id)} extraLen={ocrText.Length} messages={messages.Count}");
         var started = Environment.TickCount64;
         try
         {
             var content = await AiClient.ChatAsync(Store.Settings, Store.ApiKey, messages);
+            var elapsed = Environment.TickCount64 - started;
+            var parsed = AiParser.Parse(content, mode, _template!);
+            Store.RecordAiUsage(mode, templateName, inputChars, content.Length, true, elapsed, parsed.Patches.Count);
             if (!IsLoaded || _aiBusy != mode) return;
-            _aiReport = AiParser.Parse(content, mode, _template);
-            AppLog.Info("AI", $"run success mode={mode} chars={content.Length} patches={_aiReport.Patches.Count} costMs={Environment.TickCount64 - started}");
+            _aiReport = parsed;
+            AppLog.Info("AI", $"run success mode={mode} chars={content.Length} patches={_aiReport.Patches.Count} costMs={elapsed}");
             _aiStale = false;
             _aiBusy = "";
             _aiError = "";
@@ -491,7 +496,9 @@ public sealed partial class EditorPage
         }
         catch (Exception e)
         {
-            AppLog.Error("AI", $"run failed mode={mode} costMs={Environment.TickCount64 - started}", e);
+            var elapsed = Environment.TickCount64 - started;
+            Store.RecordAiUsage(mode, templateName, inputChars, 0, false, elapsed);
+            AppLog.Error("AI", $"run failed mode={mode} costMs={elapsed}", e);
             if (!IsLoaded) return;
             _aiBusy = "";
             _aiError = e.Message;
@@ -511,6 +518,7 @@ public sealed partial class EditorPage
         }
         _aiReport?.Patches.RemoveAll(p => p.FieldId == patch.FieldId);
         AppLog.Action("ai_apply_patch", $"field={patch.FieldId} valueLen={patch.Value.Length}");
+        Store.RecordAiApplied(1);
         _aiStale = true;
         RefreshProgress();
         RefreshQuickActions();
@@ -538,6 +546,7 @@ public sealed partial class EditorPage
         }
         _suppressEdits = false;
         AppLog.Action("ai_apply_all_patches", $"count={patches.Count}");
+        Store.RecordAiApplied(patches.Count);
         _aiReport.Patches.Clear();
         _aiStale = true;
         RefreshAllUi();
@@ -743,12 +752,17 @@ public sealed partial class EditorPage
         _aiError = "";
         RefreshAiPanel();
         AppLog.Action("ai_chat_send", $"model={Store.Settings.Model} questionLen={question.Length} turns={_chat.Count}");
+        var templateName = _template.Name;
         var started = Environment.TickCount64;
+        var inputChars = 0;
         try
         {
             var messages = AiPrompts.ChatMessages(_template, _record, Store.Catalog, _chat);
+            inputChars = messages.Sum(m => (m.Content ?? "").Length);
             var reply = await AiClient.ChatAsync(Store.Settings, Store.ApiKey, messages);
-            AppLog.Info("AI", $"chat success chars={reply.Length} costMs={Environment.TickCount64 - started}");
+            var elapsed = Environment.TickCount64 - started;
+            Store.RecordAiUsage(AiUsage.ModeChat, templateName, inputChars, reply.Trim().Length, true, elapsed);
+            AppLog.Info("AI", $"chat success chars={reply.Length} costMs={elapsed}");
             if (!IsLoaded) return;
             _chat.Add(new ChatTurn("assistant", reply.Trim()));
             _aiBusy = "";
@@ -756,7 +770,9 @@ public sealed partial class EditorPage
         }
         catch (Exception e)
         {
-            AppLog.Error("AI", $"chat failed costMs={Environment.TickCount64 - started}", e);
+            var elapsed = Environment.TickCount64 - started;
+            Store.RecordAiUsage(AiUsage.ModeChat, templateName, inputChars, 0, false, elapsed);
+            AppLog.Error("AI", $"chat failed costMs={elapsed}", e);
             if (!IsLoaded) return;
             _chat.Add(new ChatTurn("assistant", "请求失败：" + e.Message));
             _aiBusy = "";

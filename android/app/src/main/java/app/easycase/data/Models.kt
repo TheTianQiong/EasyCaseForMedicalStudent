@@ -168,6 +168,18 @@ data class BackupEnvelope(
     val records: List<CaseRecord> = emptyList(),
 )
 
+/** Deletion tombstone synced in cloud `deleted.json` so deleted records are not downloaded back. */
+@Serializable
+data class DeletedRecord(val id: String = "", val deletedAt: String = "")
+
+@Serializable
+data class DeletedEnvelope(
+    val kind: String = "easycase.deleted",
+    val schemaVersion: Int = 1,
+    val updatedAt: String = "",
+    val deleted: List<DeletedRecord> = emptyList(),
+)
+
 @Serializable
 data class AiSettings(
     val presetId: String = "deepseek",
@@ -307,6 +319,8 @@ data class SyncOutcome(
     val pulledUpdated: Int = 0,
     val pushedNew: Int = 0,
     val pushedUpdated: Int = 0,
+    val deletedApplied: Int = 0,
+    val remoteDeletedRemoved: Int = 0,
     val settingsAction: String = "", // 上传 | 下载 | 一致 | 跳过
 )
 

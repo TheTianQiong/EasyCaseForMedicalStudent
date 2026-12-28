@@ -42,6 +42,8 @@ internal static class Program
         Run("onlineToolsPresetsAndDictation", OnlineToolsTests);
         Run("customModulesMergeAndExport", CustomModulesTests);
         Run("comprehensivePhysicalExamAndUserOverride", PhysicalExamOverrideTests);
+        Run("aiUsageRecordingAndSummary", AiUsageTests);
+        Run("syncDeletionTombstones", SyncTombstoneTests);
         Run("logRedactorMasksSensitiveValues", LogRedactorTests);
 
         Console.WriteLine();
@@ -910,6 +912,89 @@ internal static class Program
         var restored = CustomModules.Merge(_catalog, new Dictionary<string, List<SectionDef>>()).Templates.First(t => t.Id == "general_internal").Sections.First(s => s.Id == "pe");
         Eq("体格检查", restored.Title);
         Eq(pe.Fields.Count, restored.Fields.Count);
+    }
+
+    private static void AiUsageTests()
+    {
+        var doc = new AiUsageDoc();
+        doc = AiUsage.Record(doc, AiUsage.ModeReview, "内科通用", 120, 60, true, 800, 2, "2026-12-27");
+        doc = AiUsage.Record(doc, AiUsage.ModePolish, "内科通用", 40, 0, false, 300, 0, "2026-12-28");
+        doc = AiUsage.Record(doc, AiUsage.ModeChat, "外科", 80, 120, true, 1200, 0, "2026-12-28");
+        doc = AiUsage.RecordApplied(doc, 1);
+        var s = AiUsage.Summarize(doc, new DateTime(2026, 12, 28), 14);
+        Eq(3L, s.TotalCalls);
+        Eq(2L, s.SuccessCalls);
+        Eq(1L, s.FailedCalls);
+        Assert(Math.Abs(s.HitRate - 2.0 / 3.0) < 1e-6, "hit rate = success / total");
+        Eq(240L, s.TotalInputChars);
+        Eq(180L, s.TotalOutputChars);
+        Assert(Math.Abs(s.OutputInputRatio - 0.75) < 1e-6, "output/input ratio");
+        Eq(2300L / 3, s.AvgDurationMs);
+        Eq(2L, s.TotalSuggestions);
+        Eq(1L, s.TotalApplied);
+        Assert(Math.Abs(s.AdoptionRate - 0.5) < 1e-6, "adoption rate");
+        Eq(3, s.Modes.Count);
+        Assert(s.Modes.Any(m => m.Mode == AiUsage.ModeReview && m.Label == "审核病历" && m.Calls == 1), "review mode stat");
+        Assert(s.Modes.Any(m => m.Mode == AiUsage.ModeChat && m.Label == "病历问答" && m.Calls == 1), "chat mode stat");
+        Eq(14, s.Daily.Count);
+        Eq(1L, s.Daily[12].Count);
+        Eq(2L, s.Daily[13].Count);
+        Eq("12/28", s.Daily[13].Label);
+        Eq(2, s.Templates.Count);
+        Eq("内科通用", s.Templates[0].Name);
+        Eq(2L, s.Templates[0].Calls);
+        var empty = AiUsage.Summarize(new AiUsageDoc(), new DateTime(2026, 12, 28), 14);
+        Eq(0L, empty.TotalCalls);
+        Eq(0.0, empty.HitRate);
+        Eq(14, empty.Daily.Count);
+    }
+
+    private static void SyncTombstoneTests()
+    {
+        var recA = BaseRecord("general_internal");
+        recA.Id = "a"; recA.UpdatedAt = "2026-12-27T01:00:00.000Z";
+        var tombA = new DeletedRecord { Id = "a", DeletedAt = "2026-12-27T03:00:00.000Z" };
+
+        // Local deletion uploads tombstone and removes the stale remote record from records.json.
+        var m1 = SyncLogic.MergeRecordsWithDeletions(new List<CaseRecord>(), new[] { recA }, new[] { tombA }, Array.Empty<DeletedRecord>());
+        Eq(0, m1.Merged.Count);
+        Eq(1, m1.RemoteDeletedRemoved);
+        Eq(1, m1.MergedDeleted.Count);
+        Assert(m1.Changed && m1.TombstonesChanged, "local deletion marks records + deleted files changed");
+
+        // Another device syncs: cloud tombstone removes its local old copy and is not downloaded back.
+        var m2 = SyncLogic.MergeRecordsWithDeletions(new[] { recA }, Array.Empty<CaseRecord>(), Array.Empty<DeletedRecord>(), new[] { tombA });
+        Eq(0, m2.Merged.Count);
+        Eq(1, m2.DeletedApplied);
+        Eq(1, m2.MergedDeleted.Count);
+        Assert(!m2.TombstonesChanged, "remote tombstone already up to date");
+
+        // Sync again on the deleting device: old cloud record cannot resurrect.
+        var m2b = SyncLogic.MergeRecordsWithDeletions(new List<CaseRecord>(), new[] { recA }, new[] { tombA }, new[] { tombA });
+        Eq(0, m2b.Merged.Count);
+        Eq(1, m2b.RemoteDeletedRemoved);
+        Eq(1, m2b.MergedDeleted.Count);
+
+        // A record newer than the deletion wins and clears the tombstone.
+        var newer = BaseRecord("general_internal");
+        newer.Id = "a"; newer.UpdatedAt = "2026-12-27T04:00:00.000Z";
+        var m3 = SyncLogic.MergeRecordsWithDeletions(new[] { newer }, Array.Empty<CaseRecord>(), new[] { tombA }, new[] { tombA });
+        Eq(1, m3.Merged.Count);
+        Eq(0, m3.MergedDeleted.Count);
+        Eq(0, m3.DeletedApplied);
+        Assert(m3.TombstonesChanged, "newer record clears tombstone");
+
+        // DeletedEnvelope JSON round-trip and wrong-kind rejection.
+        var json = AppJson.Serialize(new DeletedEnvelope { UpdatedAt = "2026-12-27T03:00:00.000Z", Deleted = new List<DeletedRecord> { tombA } });
+        var parsed = SyncService.ParseDeleted(json);
+        Eq(1, parsed.Count);
+        Eq("a", parsed[0].Id);
+        Eq("2026-12-27T03:00:00.000Z", parsed[0].DeletedAt);
+        Eq(0, SyncService.ParseDeleted("").Count);
+        var bad = false;
+        try { SyncService.ParseDeleted("{\"kind\":\"other\",\"deleted\":[]}"); } catch (SyncException) { bad = true; }
+        Assert(bad, "wrong deleted.json kind rejected");
+        Eq(0, SyncService.ParseRecords("{\"kind\":\"easycase.backup\",\"schemaVersion\":1,\"records\":[]}").Count);
     }
 
     private static void LogRedactorTests()

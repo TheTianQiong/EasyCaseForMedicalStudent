@@ -131,11 +131,14 @@ public sealed partial class EditorPage
         try
         {
             var text = await OnlineOcrClient.RecognizeAsync(Store.Settings.OcrBaseUrl, Store.Settings.OcrModel, Store.OcrApiKey, jpeg);
-            AppLog.Info("OCR", $"online success originalBytes={original.Length} jpegBytes={jpeg.Length} chars={text.Length} costMs={Environment.TickCount64 - started}");
+            var elapsed = Environment.TickCount64 - started;
+            Store.RecordAiUsage(AiUsage.ModeOcrOnline, "", 0, text.Length, true, elapsed);
+            AppLog.Info("OCR", $"online success originalBytes={original.Length} jpegBytes={jpeg.Length} chars={text.Length} costMs={elapsed}");
             return text;
         }
         catch (Exception e)
         {
+            Store.RecordAiUsage(AiUsage.ModeOcrOnline, "", 0, 0, false, Environment.TickCount64 - started);
             AppLog.Error("OCR", $"online failed jpegBytes={jpeg.Length} costMs={Environment.TickCount64 - started}", e);
             throw;
         }

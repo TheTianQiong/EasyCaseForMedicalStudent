@@ -112,8 +112,19 @@ public sealed partial class EditorPage
             var bytes = await File.ReadAllBytesAsync(path);
             AppLog.Action("voice_record_stop", $"bytes={bytes.Length} preset={Store.Settings.VoicePresetId}");
             var started = Environment.TickCount64;
-            var text = await VoiceClient.TranscribeAsync(Store.Settings.VoiceBaseUrl, Store.Settings.VoiceModel, Store.VoiceApiKey, bytes, "voice.wav", "audio/wav");
-            AppLog.Info("Voice", $"transcribe success chars={text.Length} costMs={Environment.TickCount64 - started}");
+            string text;
+            try
+            {
+                text = await VoiceClient.TranscribeAsync(Store.Settings.VoiceBaseUrl, Store.Settings.VoiceModel, Store.VoiceApiKey, bytes, "voice.wav", "audio/wav");
+            }
+            catch
+            {
+                Store.RecordAiUsage(AiUsage.ModeVoiceOnline, "", 0, 0, false, Environment.TickCount64 - started);
+                throw;
+            }
+            var elapsed = Environment.TickCount64 - started;
+            Store.RecordAiUsage(AiUsage.ModeVoiceOnline, "", 0, text.Length, true, elapsed);
+            AppLog.Info("Voice", $"transcribe success chars={text.Length} costMs={elapsed}");
             if (string.IsNullOrWhiteSpace(text)) ShowToast("未识别到语音内容，请重试", InfoBarSeverity.Warning);
             else apply(Dictation.Append(getCurrent(), text));
         }

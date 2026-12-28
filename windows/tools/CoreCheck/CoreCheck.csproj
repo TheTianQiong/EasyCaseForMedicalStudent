@@ -27,5 +27,6 @@
     <Compile Include="../../EasyCase/Core/MedicalDocument.cs" Link="Core/MedicalDocument.cs" />
     <Compile Include="../../EasyCase/Core/MedicalDocumentRenderer.cs" Link="Core/MedicalDocumentRenderer.cs" />
     <Compile Include="../../EasyCase/Core/LogRedactor.cs" Link="Core/LogRedactor.cs" />
+    <Compile Include="../../EasyCase/Core/AiUsage.cs" Link="Core/AiUsage.cs" />
   </ItemGroup>
 </Project>

@@ -605,6 +605,7 @@ private fun AiSettingsDetail(vm: AppViewModel, state: AppState) {
             }
         }
     }
+    AiUsageStatsSection(state.aiUsage)
 }
 
 // ---------------------------------------------------------------------------
@@ -1297,7 +1298,7 @@ private fun AboutDetail(state: AppState, onOpenTerms: () -> Unit) {
 }
 
 @Composable
-private fun SettingsCard(title: String, subtitle: String, content: @Composable () -> Unit) {
+fun SettingsCard(title: String, subtitle: String, content: @Composable () -> Unit) {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),

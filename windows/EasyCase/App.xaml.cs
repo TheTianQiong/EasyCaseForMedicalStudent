@@ -83,8 +83,9 @@ public partial class App : Application
             if (!sync.AutoSync || sync.Provider == "none" || (!sync.SyncRecords && !sync.SyncSettings)) return;
             var localSettings = SyncService.CurrentSettings(Store.Settings, sync.SyncApiKeys, Store.ApiKey, Store.OcrApiKey, Store.VoiceApiKey);
             AppLog.Action("sync_start", $"provider={sync.Provider} manual=false records={Store.Records.Count} syncRecords={sync.SyncRecords} syncSettings={sync.SyncSettings}");
-            var result = await SyncService.SyncAsync(sync, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt);
+            var result = await SyncService.SyncAsync(sync, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt, Store.DeletedRecords);
             if (result.MergedRecords is not null) Store.ReplaceRecords(result.MergedRecords);
+            if (result.MergedDeleted is not null) Store.ReplaceDeleted(result.MergedDeleted);
             if (result.AppliedSettings is not null)
             {
                 Store.ApplySyncedSettings(result.AppliedSettings, result.AppliedSettingsUpdatedAt);
@@ -93,7 +94,7 @@ public partial class App : Application
                 MainWindow?.RefreshCurrentPage();
             }
             Store.SaveLastSync(RecordEngine.NowIso());
-            AppLog.Info("Sync", $"startup sync success mergedRecords={result.MergedRecords?.Count} appliedSettings={result.AppliedSettings is not null}");
+            AppLog.Info("Sync", $"startup sync success mergedRecords={result.MergedRecords?.Count} tombstones={result.MergedDeleted?.Count} deletedApplied={result.DeletedApplied} remoteDeletedRemoved={result.RemoteDeletedRemoved} appliedSettings={result.AppliedSettings is not null}");
         }
         catch (Exception e)
         {

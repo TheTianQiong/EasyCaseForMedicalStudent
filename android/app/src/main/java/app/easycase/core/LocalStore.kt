@@ -7,6 +7,7 @@ import android.util.Base64
 import app.easycase.data.AiSettings
 import app.easycase.data.AppJson
 import app.easycase.data.CaseRecord
+import app.easycase.data.DeletedRecord
 import app.easycase.data.SectionDef
 import app.easycase.data.SyncConfig
 import app.easycase.data.SyncSecrets
@@ -286,6 +287,32 @@ class LocalStore(context: Context) {
             modules,
         )
         prefs.edit().putString("catalog.customModules", json).apply()
+    }
+
+    /** Local deletion tombstones; synced as cloud deleted.json to prevent deleted records being downloaded back. */
+    fun loadDeletedRecords(): List<DeletedRecord> = try {
+        val raw = prefs.getString("sync.deletedRecords", "") ?: ""
+        if (raw.isBlank()) emptyList()
+        else AppJson.decodeFromString(ListSerializer(DeletedRecord.serializer()), raw)
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    fun saveDeletedRecords(list: List<DeletedRecord>) {
+        val json = AppJson.encodeToString(ListSerializer(DeletedRecord.serializer()), list)
+        prefs.edit().putString("sync.deletedRecords", json).apply()
+    }
+
+    fun loadAiUsage(): AiUsageDoc = try {
+        val raw = prefs.getString("ai.usage", "") ?: ""
+        if (raw.isBlank()) AiUsageDoc() else AppJson.decodeFromString(AiUsageDoc.serializer(), raw)
+    } catch (_: Exception) {
+        AiUsageDoc()
+    }
+
+    fun saveAiUsage(doc: AiUsageDoc) {
+        val json = AppJson.encodeToString(AiUsageDoc.serializer(), doc)
+        prefs.edit().putString("ai.usage", json).apply()
     }
 
     /** Applies settings pulled from a remote device without bumping the local change timestamp. */

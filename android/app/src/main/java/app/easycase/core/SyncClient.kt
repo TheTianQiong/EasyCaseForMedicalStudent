@@ -4,6 +4,8 @@ import app.easycase.data.AiSettings
 import app.easycase.data.AppJson
 import app.easycase.data.BackupEnvelope
 import app.easycase.data.CaseRecord
+import app.easycase.data.DeletedEnvelope
+import app.easycase.data.DeletedRecord
 import app.easycase.data.SyncConfig
 import app.easycase.data.SyncOutcome
 import app.easycase.data.SyncSecrets
@@ -35,19 +37,91 @@ data class RecordMergeResult(
     val pulledUpdated: Int,
     val pushedNew: Int,
     val pushedUpdated: Int,
+    val mergedDeleted: List<DeletedRecord> = emptyList(),
+    val deletedApplied: Int = 0,
+    val remoteDeletedRemoved: Int = 0,
+    val tombstonesChanged: Boolean = false,
 ) {
     val remoteChanged: Boolean get() = pulledNew + pulledUpdated > 0
     val localChanged: Boolean get() = pushedNew + pushedUpdated > 0
-    val changed: Boolean get() = remoteChanged || localChanged
+    val changed: Boolean get() = remoteChanged || localChanged || deletedApplied > 0 || remoteDeletedRemoved > 0
 }
 
 object SyncLogic {
     const val KIND_SETTINGS = "easycase.sync.settings"
+    const val KIND_DELETED = "easycase.deleted"
     const val RECORDS_FILE = "records.json"
     const val SETTINGS_FILE = "settings.json"
+    const val DELETED_FILE = "deleted.json"
 
     /** Merges local and remote records: newer `updatedAt` wins for the same id; nothing is deleted. */
-    fun mergeRecords(local: List<CaseRecord>, remote: List<CaseRecord>): RecordMergeResult {
+    fun mergeRecords(local: List<CaseRecord>, remote: List<CaseRecord>): RecordMergeResult =
+        mergeRecordsWithDeletions(local, remote, emptyList(), emptyList())
+
+    /**
+     * Merges records together with deletion tombstones. A tombstone with `deletedAt >= record.updatedAt`
+     * removes the record (and stays in the cloud so it is not downloaded again); a record edited/imported
+     * with `updatedAt > deletedAt` wins and clears its tombstone.
+     */
+    fun mergeRecordsWithDeletions(
+        local: List<CaseRecord>,
+        remote: List<CaseRecord>,
+        localDeleted: List<DeletedRecord>,
+        remoteDeleted: List<DeletedRecord>,
+    ): RecordMergeResult {
+        val tombstones = linkedMapOf<String, DeletedRecord>()
+        fun addTombstones(list: List<DeletedRecord>) {
+            for (t in list) {
+                if (t.id.isBlank()) continue
+                val old = tombstones[t.id]
+                if (old == null || t.deletedAt > old.deletedAt) tombstones[t.id] = t
+            }
+        }
+        addTombstones(localDeleted)
+        addTombstones(remoteDeleted)
+        var deletedApplied = 0
+        var remoteDeletedRemoved = 0
+        fun filterRecords(source: List<CaseRecord>, isLocal: Boolean): List<CaseRecord> {
+            val out = mutableListOf<CaseRecord>()
+            val seen = mutableSetOf<String>()
+            for (rec in source) {
+                if (rec.id.isBlank() || !seen.add(rec.id)) continue
+                val tomb = tombstones[rec.id]
+                if (tomb != null) {
+                    if (tomb.deletedAt >= rec.updatedAt) {
+                        if (isLocal) deletedApplied++ else remoteDeletedRemoved++
+                        continue
+                    }
+                    // Record was created/edited/imported after the deletion -> newer record wins.
+                    tombstones.remove(rec.id)
+                }
+                out.add(rec)
+            }
+            return out
+        }
+        val left = filterRecords(local, true)
+        val right = filterRecords(remote, false)
+        val base = mergeRecordsNoTombstones(left, right)
+        for (rec in base.merged) tombstones.remove(rec.id)
+        val mergedDeleted = tombstones.values.sortedByDescending { it.deletedAt }
+        fun canonical(list: List<DeletedRecord>): Map<String, String> {
+            val map = linkedMapOf<String, String>()
+            for (t in list) if (t.id.isNotBlank()) {
+                val old = map[t.id]
+                if (old == null || t.deletedAt > old) map[t.id] = t.deletedAt
+            }
+            return map
+        }
+        val tombstonesChanged = canonical(remoteDeleted) != canonical(mergedDeleted)
+        return base.copy(
+            mergedDeleted = mergedDeleted,
+            deletedApplied = deletedApplied,
+            remoteDeletedRemoved = remoteDeletedRemoved,
+            tombstonesChanged = tombstonesChanged,
+        )
+    }
+
+    private fun mergeRecordsNoTombstones(local: List<CaseRecord>, remote: List<CaseRecord>): RecordMergeResult {
         val localMap = local.filter { it.id.isNotBlank() }.associateBy { it.id }
         val remoteMap = remote.filter { it.id.isNotBlank() }.associateBy { it.id }
         var pulledNew = 0
@@ -408,6 +482,7 @@ class RemoteSyncClient(private val config: SyncConfig, private val secrets: Sync
 data class SyncRunResult(
     val outcome: SyncOutcome,
     val mergedRecords: List<CaseRecord>? = null, // non-null when local records must be replaced
+    val mergedDeleted: List<DeletedRecord>? = null, // non-null when local tombstones must be replaced
     val appliedSettings: SyncableSettings? = null,
     val appliedSettingsUpdatedAt: String? = null,
 )
@@ -441,9 +516,26 @@ object SyncService {
 
     fun parseRecords(text: String?): List<CaseRecord> {
         if (text.isNullOrBlank()) return emptyList()
-        val parsed = RecordEngine.parseImport(text)
-        if (parsed.isEmpty()) throw SyncException("远端 records.json 为空或没有可识别的病历")
-        return parsed
+        return try {
+            RecordEngine.parseImport(text)
+        } catch (e: SyncException) {
+            throw e
+        } catch (e: Exception) {
+            throw SyncException("远端 records.json 解析失败：${e.message ?: "格式不正确"}")
+        }
+    }
+
+    fun parseDeleted(text: String?): List<DeletedRecord> {
+        if (text.isNullOrBlank()) return emptyList()
+        return try {
+            val doc = AppJson.decodeFromString(DeletedEnvelope.serializer(), text)
+            if (doc.kind != SyncLogic.KIND_DELETED) throw SyncException("远端 deleted.json 类型不正确（kind=${doc.kind}）")
+            doc.deleted.filter { it.id.isNotBlank() }
+        } catch (e: SyncException) {
+            throw e
+        } catch (e: Exception) {
+            throw SyncException("远端 deleted.json 解析失败：${e.message ?: "格式不正确"}")
+        }
     }
 
     fun parseSettings(text: String?): SyncSettingsDoc? {
@@ -465,33 +557,50 @@ object SyncService {
         localRecords: List<CaseRecord>,
         localSettings: SyncableSettings,
         localSettingsUpdatedAt: String,
+        localDeleted: List<DeletedRecord> = emptyList(),
     ): SyncRunResult {
         if (!config.syncRecords && !config.syncSettings) {
             throw SyncException("请至少勾选「同步病历」或「同步设置」")
         }
         val remote = RemoteSyncClient(config, secrets)
         var merged: List<CaseRecord>? = null
+        var mergedDeleted: List<DeletedRecord>? = null
         var pulledNew = 0
         var pulledUpdated = 0
         var pushedNew = 0
         var pushedUpdated = 0
+        var deletedApplied = 0
+        var remoteDeletedRemoved = 0
         var recordsPushedFile = false
+        var deletedPushedFile = false
         if (config.syncRecords) {
             val remoteText = remote.getText(SyncLogic.RECORDS_FILE)
             val remoteRecords = parseRecords(remoteText)
-            val merge = SyncLogic.mergeRecords(localRecords, remoteRecords)
+            val remoteDeletedText = remote.getText(SyncLogic.DELETED_FILE)
+            val remoteDeleted = parseDeleted(remoteDeletedText)
+            val merge = SyncLogic.mergeRecordsWithDeletions(localRecords, remoteRecords, localDeleted, remoteDeleted)
             pulledNew = merge.pulledNew
             pulledUpdated = merge.pulledUpdated
             pushedNew = merge.pushedNew
             pushedUpdated = merge.pushedUpdated
+            deletedApplied = merge.deletedApplied
+            remoteDeletedRemoved = merge.remoteDeletedRemoved
+            merged = merge.merged
+            mergedDeleted = merge.mergedDeleted
             if (remoteRecords.isEmpty() || merge.changed || remoteText.isNullOrBlank()) {
                 // Upload first; only apply the merged set locally after the remote write succeeded.
                 val envelope = BackupEnvelope(records = merge.merged, exportedAt = RecordEngine.nowIso())
                 remote.putText(SyncLogic.RECORDS_FILE, AppJson.encodeToString(BackupEnvelope.serializer(), envelope))
                 recordsPushedFile = true
-                merged = merge.merged
-            } else {
-                merged = merge.merged
+            }
+            if (merge.tombstonesChanged || (remoteDeletedText.isNullOrBlank() && merge.mergedDeleted.isNotEmpty())) {
+                val doc = DeletedEnvelope(
+                    kind = SyncLogic.KIND_DELETED,
+                    updatedAt = RecordEngine.nowIso(),
+                    deleted = merge.mergedDeleted,
+                )
+                remote.putText(SyncLogic.DELETED_FILE, AppJson.encodeToString(DeletedEnvelope.serializer(), doc))
+                deletedPushedFile = true
             }
         }
         var action = "跳过"
@@ -512,6 +621,10 @@ object SyncService {
         if (config.syncRecords) {
             parts += "病历：拉取新增 $pulledNew、更新 $pulledUpdated；上传新增 $pushedNew、更新 $pushedUpdated" +
                 if (recordsPushedFile) "（已写入远端）" else "（远端已是最新）"
+            if (deletedApplied > 0 || remoteDeletedRemoved > 0 || deletedPushedFile) {
+                parts += "删除状态：清理本地 $deletedApplied、清理云端 $remoteDeletedRemoved" +
+                    if (deletedPushedFile) "（删除记录已写入云端）" else ""
+            }
         }
         if (config.syncSettings) parts += "设置：$action"
         return SyncRunResult(
@@ -522,9 +635,12 @@ object SyncService {
                 pulledUpdated = pulledUpdated,
                 pushedNew = pushedNew,
                 pushedUpdated = pushedUpdated,
+                deletedApplied = deletedApplied,
+                remoteDeletedRemoved = remoteDeletedRemoved,
                 settingsAction = action,
             ),
             mergedRecords = merged,
+            mergedDeleted = mergedDeleted,
             appliedSettings = applySettings,
             appliedSettingsUpdatedAt = appliedAt,
         )

@@ -165,6 +165,21 @@ public sealed class BackupEnvelope
     public List<CaseRecord> Records { get; set; } = new();
 }
 
+/// <summary>Deletion tombstone synced in cloud deleted.json so deleted records are not downloaded back.</summary>
+public sealed class DeletedRecord
+{
+    public string Id { get; set; } = "";
+    public string DeletedAt { get; set; } = "";
+}
+
+public sealed class DeletedEnvelope
+{
+    public string Kind { get; set; } = "easycase.deleted";
+    public int SchemaVersion { get; set; } = 1;
+    public string UpdatedAt { get; set; } = "";
+    public List<DeletedRecord> Deleted { get; set; } = new();
+}
+
 public sealed class AppSettings
 {
     public string PresetId { get; set; } = "deepseek";
@@ -269,8 +284,12 @@ public sealed class SyncRunResult
     public int PulledUpdated { get; set; }
     public int PushedNew { get; set; }
     public int PushedUpdated { get; set; }
+    public int DeletedApplied { get; set; }
+    public int RemoteDeletedRemoved { get; set; }
+    public bool TombstonesChanged { get; set; }
     public string SettingsAction { get; set; } = "";
     public List<CaseRecord>? MergedRecords { get; set; }
+    public List<DeletedRecord>? MergedDeleted { get; set; }
     public SyncableSettings? AppliedSettings { get; set; }
     public string AppliedSettingsUpdatedAt { get; set; } = "";
 }

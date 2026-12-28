@@ -236,7 +236,7 @@ public sealed partial class SettingsPage : Page
         UIElement content = cat switch
         {
             SettingsCategory.Appearance => BuildAppearanceDetail(),
-            SettingsCategory.Ai => BuildAiCard(Store.Settings, Store.ApiKey),
+            SettingsCategory.Ai => BuildAiSection(),
             SettingsCategory.Tools => BuildToolsDetail(),
             SettingsCategory.Qr => BuildQrDetail(),
             SettingsCategory.Sync => BuildSyncDetail(),
@@ -491,13 +491,17 @@ public sealed partial class SettingsPage : Page
         try
         {
             var reply = await AiClient.TestAsync(settings, key);
-            AppLog.Info("AI", $"test success model={settings.Model} costMs={Environment.TickCount64 - started}");
+            var elapsed = Environment.TickCount64 - started;
+            Store.RecordAiUsage(AiUsage.ModeTest, "", 0, reply.Length, true, elapsed);
+            AppLog.Info("AI", $"test success model={settings.Model} costMs={elapsed}");
             _testResult.Text = $"连接成功，模型回复：{reply.Trim()}";
             _testResult.Foreground = Ui.Brush("M3SuccessBrush");
         }
         catch (Exception e)
         {
-            AppLog.Error("AI", $"test failed model={settings.Model} costMs={Environment.TickCount64 - started}", e);
+            var elapsed = Environment.TickCount64 - started;
+            Store.RecordAiUsage(AiUsage.ModeTest, "", 0, 0, false, elapsed);
+            AppLog.Error("AI", $"test failed model={settings.Model} costMs={elapsed}", e);
             _testResult.Text = "连接失败：" + e.Message;
             _testResult.Foreground = Ui.Brush("M3ErrorBrush");
         }
@@ -981,8 +985,9 @@ public sealed partial class SettingsPage : Page
         try
         {
             var localSettings = SyncService.CurrentSettings(Store.Settings, config.SyncApiKeys, Store.ApiKey, Store.OcrApiKey, Store.VoiceApiKey);
-            var result = await SyncService.SyncAsync(config, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt);
+            var result = await SyncService.SyncAsync(config, Store.SyncCreds, Store.Records, localSettings, Store.Settings.SyncSettingsUpdatedAt, Store.DeletedRecords);
             if (result.MergedRecords is not null) Store.ReplaceRecords(result.MergedRecords);
+            if (result.MergedDeleted is not null) Store.ReplaceDeleted(result.MergedDeleted);
             if (result.AppliedSettings is not null)
             {
                 Store.ApplySyncedSettings(result.AppliedSettings, result.AppliedSettingsUpdatedAt);
@@ -990,7 +995,7 @@ public sealed partial class SettingsPage : Page
                 App.MainWindow?.ApplyTheme(Store.Settings.Theme, Store.Settings.ThemeColor);
             }
             Store.SaveLastSync(RecordEngine.NowIso());
-            AppLog.Info("Sync", $"sync success provider={config.Provider} mergedRecords={result.MergedRecords?.Count} appliedSettings={result.AppliedSettings is not null} costMs={Environment.TickCount64 - started}");
+            AppLog.Info("Sync", $"sync success provider={config.Provider} mergedRecords={result.MergedRecords?.Count} tombstones={result.MergedDeleted?.Count} deletedApplied={result.DeletedApplied} remoteDeletedRemoved={result.RemoteDeletedRemoved} appliedSettings={result.AppliedSettings is not null} costMs={Environment.TickCount64 - started}");
             ShowToast(result.Message, InfoBarSeverity.Success);
             Build();
         }
@@ -1069,7 +1074,7 @@ public sealed partial class SettingsPage : Page
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         buttons.Children.Add(Ui.PrimaryButton("检查更新", async (_, _) => await UpdateDialog.CheckAsync(silent: false), Ico.Refresh));
-        buttons.Children.Add(Ui.Caption("版本号格式：主版本.次版本.修订（YYYYMMDD当日序号），例如 0.3.7(20261228008)"));
+        buttons.Children.Add(Ui.Caption("版本号格式：主版本.次版本.修订（YYYYMMDD当日序号），例如 0.3.8(20261228009)"));
         stack.Children.Add(buttons);
         return Ui.Card(stack, 22);
     }

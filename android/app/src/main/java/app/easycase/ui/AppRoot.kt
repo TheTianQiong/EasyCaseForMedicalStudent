@@ -3,6 +3,7 @@ package app.easycase.ui
 import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -49,14 +52,16 @@ private val tabs = listOf(
  * bar gets a dark scrim that lingers as a black strip after the soft keyboard closes.
  */
 @Composable
-private fun SystemBarsEffect(dark: Boolean) {
+private fun SystemBarsEffect(dark: Boolean, background: Color) {
     val view = LocalView.current
     val context = LocalContext.current
-    DisposableEffect(dark, view) {
+    val bgArgb = background.toArgb()
+    DisposableEffect(dark, view, bgArgb) {
         val window = (context as? Activity)?.window
         if (window != null) {
-            val bg = android.graphics.Color.parseColor(if (dark) "#0E1514" else "#F5F9F8")
-            window.decorView.setBackgroundColor(bg)
+            // Paint the decor view with the same theme background as the app so transparent system
+            // bars (especially on Editor/Consult pages without a bottom tab bar) never show a black strip.
+            window.decorView.setBackgroundColor(bgArgb)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.isNavigationBarContrastEnforced = false
                 window.isStatusBarContrastEnforced = false
@@ -64,7 +69,7 @@ private fun SystemBarsEffect(dark: Boolean) {
             @Suppress("DEPRECATION")
             run {
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = bgArgb
             }
             val controller = WindowCompat.getInsetsController(window, view)
             controller.isAppearanceLightStatusBars = !dark
@@ -89,7 +94,8 @@ fun EasyCaseRoot(vm: AppViewModel) {
 
     EasyCaseTheme(themeMode = state.themeMode, colorId = state.themeColor) {
         val dark = LocalAppDarkTheme.current
-        SystemBarsEffect(dark)
+        val background = MaterialTheme.colorScheme.background
+        SystemBarsEffect(dark, background)
 
         if (state.loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -110,42 +116,44 @@ fun EasyCaseRoot(vm: AppViewModel) {
 
         BackHandler(enabled = state.screen != Screen.HOME) { vm.goBack() }
 
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbar) },
-            bottomBar = {
-                if (state.screen != Screen.EDITOR && state.screen != Screen.CONSULT) {
-                    NavigationBar {
-                        tabs.forEach { tab ->
-                            val selected = state.screen == tab.screen
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { vm.navigateTab(tab.screen) },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) },
-                            )
+        Box(Modifier.fillMaxSize().background(background)) {
+            Scaffold(
+                containerColor = background,
+                snackbarHost = { SnackbarHost(snackbar) },
+                bottomBar = {
+                    if (state.screen != Screen.EDITOR && state.screen != Screen.CONSULT) {
+                        NavigationBar {
+                            tabs.forEach { tab ->
+                                val selected = state.screen == tab.screen
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { vm.navigateTab(tab.screen) },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label) },
+                                )
+                            }
                         }
                     }
-                }
-            },
-        ) { padding ->
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .consumeWindowInsets(padding)
-                    .imePadding()
-            ) {
-                when (state.screen) {
-                    Screen.HOME -> HomeScreen(vm, state)
-                    Screen.TEMPLATES -> TemplatesScreen(vm, state)
-                    Screen.SETTINGS -> SettingsScreen(vm, state)
-                    Screen.EDITOR -> EditorScreen(vm, state)
-                    Screen.CONSULT -> ConsultScreen(vm, state)
+                },
+            ) { padding ->
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .consumeWindowInsets(padding)
+                        .imePadding()
+                ) {
+                    when (state.screen) {
+                        Screen.HOME -> HomeScreen(vm, state)
+                        Screen.TEMPLATES -> TemplatesScreen(vm, state)
+                        Screen.SETTINGS -> SettingsScreen(vm, state)
+                        Screen.EDITOR -> EditorScreen(vm, state)
+                        Screen.CONSULT -> ConsultScreen(vm, state)
+                    }
                 }
             }
-        }
 
-        if (state.showUpdateDialog) UpdateSheet(vm, state)
+            if (state.showUpdateDialog) UpdateSheet(vm, state)
+        }
     }
 }

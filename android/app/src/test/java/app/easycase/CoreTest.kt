@@ -2,6 +2,8 @@ package app.easycase
 
 import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
+import app.easycase.core.AiUsage
+import app.easycase.core.AiUsageDoc
 import app.easycase.core.ConsultLog
 import app.easycase.core.CustomModules
 import app.easycase.core.DocBlock
@@ -21,6 +23,8 @@ import app.easycase.data.AppJson
 import app.easycase.data.CaseRecord
 import app.easycase.data.Catalog
 import app.easycase.data.ConsultEntry
+import app.easycase.data.DeletedEnvelope
+import app.easycase.data.DeletedRecord
 import app.easycase.data.FieldDef
 import app.easycase.data.PatientInfo
 import app.easycase.data.SectionDef
@@ -32,6 +36,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.LocalDate
 
 class CoreTest {
     private val catalog: Catalog by lazy { loadCatalog() }
@@ -788,6 +793,82 @@ class CoreTest {
         val restored = CustomModules.merge(catalog, emptyMap()).templates.first { it.id == "general_internal" }.sections.first { it.id == "pe" }
         assertEquals("体格检查", restored.title)
         assertEquals(pe.fields.size, restored.fields.size)
+    }
+
+    @Test
+    fun aiUsageRecordingAndSummary() {
+        var doc = AiUsageDoc()
+        doc = AiUsage.record(doc, AiUsage.MODE_REVIEW, "内科通用", 120, 60, true, 800, 2, "2026-12-27")
+        doc = AiUsage.record(doc, AiUsage.MODE_POLISH, "内科通用", 40, 0, false, 300, 0, "2026-12-28")
+        doc = AiUsage.record(doc, AiUsage.MODE_CHAT, "外科", 80, 120, true, 1200, 0, "2026-12-28")
+        doc = AiUsage.recordApplied(doc, 1)
+        val s = AiUsage.summarize(doc, LocalDate.of(2026, 12, 28), 14)
+        assertEquals(3L, s.totalCalls)
+        assertEquals(2L, s.successCalls)
+        assertEquals(1L, s.failedCalls)
+        assertEquals(2.0 / 3.0, s.hitRate, 1e-6)
+        assertEquals(240L, s.totalInputChars)
+        assertEquals(180L, s.totalOutputChars)
+        assertEquals(0.75, s.outputInputRatio, 1e-6)
+        assertEquals(2300L / 3, s.avgDurationMs)
+        assertEquals(2L, s.totalSuggestions)
+        assertEquals(1L, s.totalApplied)
+        assertEquals(0.5, s.adoptionRate, 1e-6)
+        assertEquals(3, s.modes.size)
+        assertTrue(s.modes.any { it.mode == AiUsage.MODE_REVIEW && it.label == "审核病历" && it.calls == 1L })
+        assertTrue(s.modes.any { it.mode == AiUsage.MODE_CHAT && it.label == "病历问答" && it.calls == 1L })
+        assertEquals(14, s.daily.size)
+        assertEquals(1L, s.daily[12].count)
+        assertEquals(2L, s.daily[13].count)
+        assertEquals("12/28", s.daily[13].label)
+        assertEquals(2, s.templates.size)
+        assertEquals("内科通用", s.templates[0].name)
+        assertEquals(2L, s.templates[0].calls)
+        val empty = AiUsage.summarize(AiUsageDoc(), LocalDate.of(2026, 12, 28), 14)
+        assertEquals(0L, empty.totalCalls)
+        assertEquals(0.0, empty.hitRate, 1e-9)
+        assertEquals(14, empty.daily.size)
+    }
+
+    @Test
+    fun syncDeletionTombstones() {
+        val recA = baseRecord("general_internal").copy(id = "a", updatedAt = "2026-12-27T01:00:00.000Z")
+        val tombA = DeletedRecord(id = "a", deletedAt = "2026-12-27T03:00:00.000Z")
+
+        val m1 = SyncLogic.mergeRecordsWithDeletions(emptyList(), listOf(recA), listOf(tombA), emptyList())
+        assertEquals(0, m1.merged.size)
+        assertEquals(1, m1.remoteDeletedRemoved)
+        assertEquals(1, m1.mergedDeleted.size)
+        assertTrue(m1.changed && m1.tombstonesChanged)
+
+        val m2 = SyncLogic.mergeRecordsWithDeletions(listOf(recA), emptyList(), emptyList(), listOf(tombA))
+        assertEquals(0, m2.merged.size)
+        assertEquals(1, m2.deletedApplied)
+        assertEquals(1, m2.mergedDeleted.size)
+        assertFalse(m2.tombstonesChanged)
+
+        val m2b = SyncLogic.mergeRecordsWithDeletions(emptyList(), listOf(recA), listOf(tombA), listOf(tombA))
+        assertEquals(0, m2b.merged.size)
+        assertEquals(1, m2b.remoteDeletedRemoved)
+        assertEquals(1, m2b.mergedDeleted.size)
+
+        val newer = recA.copy(updatedAt = "2026-12-27T04:00:00.000Z")
+        val m3 = SyncLogic.mergeRecordsWithDeletions(listOf(newer), emptyList(), listOf(tombA), listOf(tombA))
+        assertEquals(1, m3.merged.size)
+        assertEquals(0, m3.mergedDeleted.size)
+        assertEquals(0, m3.deletedApplied)
+        assertTrue(m3.tombstonesChanged)
+
+        val json = AppJson.encodeToString(DeletedEnvelope.serializer(), DeletedEnvelope(updatedAt = "2026-12-27T03:00:00.000Z", deleted = listOf(tombA)))
+        val parsed = SyncService.parseDeleted(json)
+        assertEquals(1, parsed.size)
+        assertEquals("a", parsed[0].id)
+        assertEquals("2026-12-27T03:00:00.000Z", parsed[0].deletedAt)
+        assertTrue(SyncService.parseDeleted("").isEmpty())
+        var bad = false
+        try { SyncService.parseDeleted("""{"kind":"other","deleted":[]}""") } catch (e: app.easycase.core.SyncException) { bad = true }
+        assertTrue(bad)
+        assertTrue(SyncService.parseRecords("""{"kind":"easycase.backup","schemaVersion":1,"records":[]}""").isEmpty())
     }
 
     @Test

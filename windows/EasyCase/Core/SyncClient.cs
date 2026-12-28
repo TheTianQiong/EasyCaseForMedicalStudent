@@ -17,19 +17,110 @@ public sealed class RecordMergeResult
     public int PulledUpdated { get; set; }
     public int PushedNew { get; set; }
     public int PushedUpdated { get; set; }
+    public List<DeletedRecord> MergedDeleted { get; set; } = new();
+    public int DeletedApplied { get; set; }
+    public int RemoteDeletedRemoved { get; set; }
+    public bool TombstonesChanged { get; set; }
     public bool RemoteChanged => PulledNew + PulledUpdated > 0;
     public bool LocalChanged => PushedNew + PushedUpdated > 0;
-    public bool Changed => RemoteChanged || LocalChanged;
+    public bool Changed => RemoteChanged || LocalChanged || DeletedApplied > 0 || RemoteDeletedRemoved > 0;
 }
 
 public static class SyncLogic
 {
     public const string KindSettings = "easycase.sync.settings";
+    public const string KindDeleted = "easycase.deleted";
     public const string RecordsFile = "records.json";
     public const string SettingsFile = "settings.json";
+    public const string DeletedFile = "deleted.json";
 
     /// <summary>Merges local and remote records: newer updatedAt wins per id; nothing is deleted.</summary>
-    public static RecordMergeResult MergeRecords(IReadOnlyList<CaseRecord> local, IReadOnlyList<CaseRecord> remote)
+    public static RecordMergeResult MergeRecords(IReadOnlyList<CaseRecord> local, IReadOnlyList<CaseRecord> remote) =>
+        MergeRecordsWithDeletions(local, remote, Array.Empty<DeletedRecord>(), Array.Empty<DeletedRecord>());
+
+    /// <summary>
+    /// Merges records together with deletion tombstones. A tombstone with deletedAt &gt;= record.updatedAt
+    /// removes the record (and stays in the cloud so it is not downloaded again); a record edited/imported
+    /// with updatedAt &gt; deletedAt wins and clears its tombstone.
+    /// </summary>
+    public static RecordMergeResult MergeRecordsWithDeletions(
+        IReadOnlyList<CaseRecord> local,
+        IReadOnlyList<CaseRecord> remote,
+        IReadOnlyList<DeletedRecord> localDeleted,
+        IReadOnlyList<DeletedRecord> remoteDeleted)
+    {
+        var tombstones = new Dictionary<string, DeletedRecord>(StringComparer.Ordinal);
+        void AddTombstones(IReadOnlyList<DeletedRecord>? list)
+        {
+            if (list is null) return;
+            foreach (var t in list)
+            {
+                if (t is null || string.IsNullOrWhiteSpace(t.Id)) continue;
+                if (!tombstones.TryGetValue(t.Id, out var old) || string.CompareOrdinal(t.DeletedAt, old.DeletedAt) > 0)
+                    tombstones[t.Id] = new DeletedRecord { Id = t.Id, DeletedAt = t.DeletedAt ?? "" };
+            }
+        }
+        AddTombstones(localDeleted);
+        AddTombstones(remoteDeleted);
+        var deletedApplied = 0;
+        var remoteDeletedRemoved = 0;
+        List<CaseRecord> Filter(IReadOnlyList<CaseRecord> source, bool isLocal)
+        {
+            var output = new List<CaseRecord>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var rec in source)
+            {
+                if (rec is null || string.IsNullOrWhiteSpace(rec.Id) || !seen.Add(rec.Id)) continue;
+                if (tombstones.TryGetValue(rec.Id, out var tomb))
+                {
+                    if (string.CompareOrdinal(tomb.DeletedAt, rec.UpdatedAt ?? "") >= 0)
+                    {
+                        if (isLocal) deletedApplied++; else remoteDeletedRemoved++;
+                        continue;
+                    }
+                    // Record was created/edited/imported after the deletion -> newer record wins.
+                    tombstones.Remove(rec.Id);
+                }
+                output.Add(rec);
+            }
+            return output;
+        }
+        var left = Filter(local, true);
+        var right = Filter(remote, false);
+        var baseResult = MergeRecordsNoTombstones(left, right);
+        foreach (var rec in baseResult.Merged) tombstones.Remove(rec.Id);
+        var mergedDeleted = tombstones.Values.OrderByDescending(t => t.DeletedAt, StringComparer.Ordinal).ToList();
+        Dictionary<string, string> Canonical(IReadOnlyList<DeletedRecord>? list)
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (list is null) return map;
+            foreach (var t in list)
+            {
+                if (t is null || string.IsNullOrWhiteSpace(t.Id)) continue;
+                if (!map.TryGetValue(t.Id, out var old) || string.CompareOrdinal(t.DeletedAt ?? "", old) > 0)
+                    map[t.Id] = t.DeletedAt ?? "";
+            }
+            return map;
+        }
+        var remoteCanon = Canonical(remoteDeleted);
+        var mergedCanon = Canonical(mergedDeleted);
+        var same = remoteCanon.Count == mergedCanon.Count &&
+                   remoteCanon.All(kv => mergedCanon.TryGetValue(kv.Key, out var v) && v == kv.Value);
+        return new RecordMergeResult
+        {
+            Merged = baseResult.Merged,
+            PulledNew = baseResult.PulledNew,
+            PulledUpdated = baseResult.PulledUpdated,
+            PushedNew = baseResult.PushedNew,
+            PushedUpdated = baseResult.PushedUpdated,
+            MergedDeleted = mergedDeleted,
+            DeletedApplied = deletedApplied,
+            RemoteDeletedRemoved = remoteDeletedRemoved,
+            TombstonesChanged = !same,
+        };
+    }
+
+    private static RecordMergeResult MergeRecordsNoTombstones(IReadOnlyList<CaseRecord> local, IReadOnlyList<CaseRecord> remote)
     {
         var localMap = local.Where(r => !string.IsNullOrWhiteSpace(r.Id)).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First());
         var remoteMap = remote.Where(r => !string.IsNullOrWhiteSpace(r.Id)).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First());
@@ -422,11 +513,20 @@ public static class SyncService
     public static List<CaseRecord> ParseRecords(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return new List<CaseRecord>();
-        List<CaseRecord> parsed;
-        try { parsed = RecordEngine.ParseImport(text); }
+        try { return RecordEngine.ParseImport(text); }
+        catch (SyncException) { throw; }
         catch (Exception e) { throw new SyncException("远端 records.json 解析失败：" + e.Message); }
-        if (parsed.Count == 0) throw new SyncException("远端 records.json 为空或没有可识别的病历");
-        return parsed;
+    }
+
+    public static List<DeletedRecord> ParseDeleted(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return new List<DeletedRecord>();
+        DeletedEnvelope? doc;
+        try { doc = AppJson.Deserialize<DeletedEnvelope>(text); }
+        catch (Exception e) { throw new SyncException("远端 deleted.json 解析失败：" + e.Message); }
+        if (doc is null) return new List<DeletedRecord>();
+        if (doc.Kind != SyncLogic.KindDeleted) throw new SyncException($"远端 deleted.json 类型不正确（kind={doc.Kind}）");
+        return (doc.Deleted ?? new List<DeletedRecord>()).Where(d => d is not null && !string.IsNullOrWhiteSpace(d.Id)).ToList();
     }
 
     public static SyncSettingsDoc? ParseSettings(string? text)
@@ -440,28 +540,47 @@ public static class SyncService
         return doc;
     }
 
-    public static async Task<SyncRunResult> SyncAsync(SyncConfig config, SyncSecrets secrets, List<CaseRecord> localRecords, SyncableSettings localSettings, string localSettingsUpdatedAt)
+    public static async Task<SyncRunResult> SyncAsync(SyncConfig config, SyncSecrets secrets, List<CaseRecord> localRecords, SyncableSettings localSettings, string localSettingsUpdatedAt, List<DeletedRecord>? localDeleted = null)
     {
         if (!config.SyncRecords && !config.SyncSettings) throw new SyncException("请至少勾选「同步病历」或「同步设置」");
         var remote = new RemoteSyncClient(config, secrets);
         List<CaseRecord>? merged = null;
+        List<DeletedRecord>? mergedDeleted = null;
         int pulledNew = 0, pulledUpdated = 0, pushedNew = 0, pushedUpdated = 0;
+        int deletedApplied = 0, remoteDeletedRemoved = 0;
         var recordsPushedFile = false;
+        var deletedPushedFile = false;
         if (config.SyncRecords)
         {
             var remoteText = await remote.GetTextAsync(SyncLogic.RecordsFile);
             var remoteRecords = ParseRecords(remoteText);
-            var merge = SyncLogic.MergeRecords(localRecords, remoteRecords);
+            var remoteDeletedText = await remote.GetTextAsync(SyncLogic.DeletedFile);
+            var remoteDeleted = ParseDeleted(remoteDeletedText);
+            var merge = SyncLogic.MergeRecordsWithDeletions(localRecords, remoteRecords, localDeleted ?? new List<DeletedRecord>(), remoteDeleted);
             pulledNew = merge.PulledNew;
             pulledUpdated = merge.PulledUpdated;
             pushedNew = merge.PushedNew;
             pushedUpdated = merge.PushedUpdated;
+            deletedApplied = merge.DeletedApplied;
+            remoteDeletedRemoved = merge.RemoteDeletedRemoved;
             merged = merge.Merged;
+            mergedDeleted = merge.MergedDeleted;
             if (remoteRecords.Count == 0 || merge.Changed || string.IsNullOrWhiteSpace(remoteText))
             {
                 var envelope = new BackupEnvelope { Records = merge.Merged, ExportedAt = RecordEngine.NowIso() };
                 await remote.PutTextAsync(SyncLogic.RecordsFile, AppJson.Serialize(envelope));
                 recordsPushedFile = true;
+            }
+            if (merge.TombstonesChanged || (string.IsNullOrWhiteSpace(remoteDeletedText) && merge.MergedDeleted.Count > 0))
+            {
+                var doc = new DeletedEnvelope
+                {
+                    Kind = SyncLogic.KindDeleted,
+                    UpdatedAt = RecordEngine.NowIso(),
+                    Deleted = merge.MergedDeleted,
+                };
+                await remote.PutTextAsync(SyncLogic.DeletedFile, AppJson.Serialize(doc));
+                deletedPushedFile = true;
             }
         }
         var action = "跳过";
@@ -484,7 +603,11 @@ public static class SyncService
         }
         var parts = new List<string>();
         if (config.SyncRecords)
+        {
             parts.Add($"病历：拉取新增 {pulledNew}、更新 {pulledUpdated}；上传新增 {pushedNew}、更新 {pushedUpdated}" + (recordsPushedFile ? "（已写入远端）" : "（远端已是最新）"));
+            if (deletedApplied > 0 || remoteDeletedRemoved > 0 || deletedPushedFile)
+                parts.Add($"删除状态：清理本地 {deletedApplied}、清理云端 {remoteDeletedRemoved}" + (deletedPushedFile ? "（删除记录已写入云端）" : ""));
+        }
         if (config.SyncSettings) parts.Add("设置：" + action);
         return new SyncRunResult
         {
@@ -494,8 +617,12 @@ public static class SyncService
             PulledUpdated = pulledUpdated,
             PushedNew = pushedNew,
             PushedUpdated = pushedUpdated,
+            DeletedApplied = deletedApplied,
+            RemoteDeletedRemoved = remoteDeletedRemoved,
+            TombstonesChanged = false,
             SettingsAction = action,
             MergedRecords = merged,
+            MergedDeleted = mergedDeleted,
             AppliedSettings = applied,
             AppliedSettingsUpdatedAt = appliedAt,
         };
