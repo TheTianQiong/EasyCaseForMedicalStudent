@@ -2,20 +2,20 @@
 
 面向医学生与规培医师的**病历采集、书写训练与 AI 质控工具**。先开发 Android 与 Windows 两端（未来可扩展到 iOS / macOS），共享同一套科室模板、病历数据格式、审核规则与 AI 协议。
 
-- 当前版本：`0.3.0(20261228001)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
+- 当前版本：`0.3.1(20261228002)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
 - 源码仓库：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent>
 - 发布页：<https://release.878624.xyz/easycase>
-- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.3.0>
+- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.3.1>
 - 应用 ID：`easycase`
 
 ## 下载
 
 | 平台 | 缤纷云（主源，推荐） | GitHub（镜像源） | 说明 |
 | --- | --- | --- | --- |
-| Android 8.0+ | [easycase-0.3.0-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.0-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.0/easycase-0.3.0-android.zip) | ZIP 内含 `easycase-0.3.0.apk`，解压后安装 |
-| Windows 10/11 x64 | [easycase-0.3.0-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.0-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.0/easycase-0.3.0-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
+| Android 8.0+ | [easycase-0.3.1-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.1-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.1/easycase-0.3.1-android.zip) | ZIP 内含 `easycase-0.3.1.apk`，解压后安装 |
+| Windows 10/11 x64 | [easycase-0.3.1-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.1-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.1/easycase-0.3.1-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
 
-校验值见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json) 与发布说明 [`docs/release-notes-0.3.0.md`](docs/release-notes-0.3.0.md)（0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
+校验值见 [`release/checksums-0.3.1.json`](release/checksums-0.3.1.json) 与发布说明 [`docs/release-notes-0.3.1.md`](docs/release-notes-0.3.1.md)（0.3.0 见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json)，0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
 
 > ⚠️ 本工具用于医学教学与病历书写训练，**不替代医院电子病历系统、上级医师诊疗决策及临床规范**。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒，危急情况请立即按临床规范处置。
 
@@ -39,7 +39,7 @@
 | 语音输入 | 病历文本字段、引导式采集与智能问诊回答旁均有「语音输入」：支持系统语音识别（Android 系统听写 / Windows 中文语音识别）与在线语音转写（硅基流动 SenseVoice / OpenAI 兼容 `/audio/transcriptions`），自动追加并补中文逗号 |
 | 同步与备份 | **WebDAV / S3 兼容存储**同步病历（`records.json` 按更新时间合并）与设置（`settings.json`：外观、AI 接口、OCR/语音、更新渠道、同步配置）；可选同步 API Key；测试连接、立即同步、启动自动同步；凭证加密保存在本机 |
 | 扫码同步设置 | Windows「设置 → 扫码同步设置」生成二维码（**默认隐藏，点击「显示二维码」才生成**；默认可包含 API Key 与同步密码/密钥一次配好手机）；Android 拍摄/选择二维码图片或粘贴 `ECASE1:` 同步码即可应用 |
-| 标准病历导出 | **300 DPI 高清 PDF（A4 多页）** 与 **PNG 长图**：按《病历书写基本规范》入院记录版式输出——宋体黑色正文、居中双横线「入 院 记 录」、患者信息栏（姓名/性别/年龄/民族/婚姻/出生地/职业/日期/陈述者/住址等）、主诉、现病史（并入专科问诊）、既往史、个人史、婚育史/月经史、家族史、体格检查（生命体征+系统查体合并）、专科情况、辅助检查、初步诊断、诊断依据、鉴别诊断、诊疗计划、自定义模块、医师签名与日期；续页页眉「入院记录 + 姓名」、居中页码；首行缩进两字符与行首避头点；另支持纯文本复制/分享、结构化 `.json` 导出与全量备份/导入，可在 Android 与 Windows 间互导 |
+| 标准病历导出 | **300 DPI 高清 PDF（A4 多页）** 与 **PNG 长图**：顶部基本信息**两栏表格**（左栏姓名/性别/年龄/民族/婚姻/出生地/职业/现住址，右栏入院日期/记录日期/病史陈述者/可靠程度/科室病区/床号/记录者），其后单栏；主诉、现病史、既往史等采用「**标题：**内容」行内加粗格式；「体格检查」「专科情况」「辅助检查」居中标题，「体格检查」生命体征以 4 栏表格分栏显示（体温/脉搏/呼吸/血压/血氧/身高/体重/BMI）；初步诊断与医师签名整体位于页面右侧（块内左对齐）；续页页眉「入院记录 + 姓名」、居中页码、首行缩进与行首避头点；另支持纯文本复制/分享、结构化 `.json` 导出与全量备份/导入，可在 Android 与 Windows 间互导 |
 | 设置大项化 | 设置首页为 9 个大项（外观、AI 助手、OCR 与语音输入、扫码同步设置、同步与备份、数据管理、版本与更新、使用条款、关于），点击进入详情、返回收起 |
 | 版本与更新 | 稳定版（stable）/ 测试版（beta）渠道可切换；启动时自动检查更新可开关；下载 ZIP → 校验 SHA-256 → 安装（Android 解压 APK 调起安装器；Windows 自替换脚本重启）；同时提供 S3 主源与 GitHub 镜像源 |
 
@@ -138,14 +138,14 @@ rm -f publish/win-x64/EasyCase.pdb
 
 ## 版本号与更新
 
-- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.3.0(20261228001)`；版本源为 `version.properties`。
-- Android：`versionName=0.3.0`，`BuildConfig.BUILD_NUMBER=20261228001`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122801`，满足 Android ≤ 2,100,000,000 的限制）。
+- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.3.1(20261228002)`；版本源为 `version.properties`。
+- Android：`versionName=0.3.1`，`BuildConfig.BUILD_NUMBER=20261228002`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122802`，满足 Android ≤ 2,100,000,000 的限制）。
 - Windows：`UpdateService.CurrentVersion/CurrentBuild` 与 `.csproj` 的 `InformationalVersion` 保持一致。
-- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.3.0&currentBuild=20261228001`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
+- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.3.1&currentBuild=20261228002`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
 - 客户端行为：下载更新 ZIP → 校验 SHA-256 → Android 解压 APK 并调起系统安装器（需允许“安装未知应用”）；Windows 解压后由 PowerShell 脚本等待进程退出、robocopy 覆盖当前程序目录并重启（病历数据位于 `%LOCALAPPDATA%\EasyCase`，不受影响）。
 - 发布物（缤纷云禁止直接下载 APK，故 Android 以 ZIP 分发）：
-  - `release/easycase-0.3.0-android.zip`（内含 `easycase-0.3.0.apk`）
-  - `release/easycase-0.3.0-windows-x64.zip`（解压后运行 `EasyCase.exe`）
+  - `release/easycase-0.3.1-android.zip`（内含 `easycase-0.3.1.apk`）
+  - `release/easycase-0.3.1-windows-x64.zip`（解压后运行 `EasyCase.exe`）
 - 下载源：缤纷云 S3（`https://software-release.s3.bitiful.net/easycase/…`）为主源，GitHub Release 为镜像源，发布页 `/easycase` 同时展示。详见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ## 文档
@@ -155,7 +155,7 @@ rm -f publish/win-x64/EasyCase.pdb
 - [docs/AI_PROTOCOL.md](docs/AI_PROTOCOL.md) — AI 请求/JSON 响应协议、脱敏规则、各模式提示词、智能问诊、在线 OCR 与语音转写协议
 - [docs/RELEASE.md](docs/RELEASE.md) — 打包、校验值、S3/GitHub 发布与 Release-Pages 配置
 - [docs/TERMS.md](docs/TERMS.md) — 用户使用条款与隐私说明（与 `shared/legal/terms.json` 同步生成）
-- [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
+- [docs/release-notes-0.3.1.md](docs/release-notes-0.3.1.md) / [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
 
 ## 已知限制与后续方向
 

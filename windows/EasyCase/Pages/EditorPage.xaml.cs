@@ -1367,7 +1367,7 @@ public sealed partial class EditorPage : Page
             _ = ExportStandardDocumentAsync(pdf: false);
         };
         stack.Children.Add(pngBtn);
-        stack.Children.Add(Ui.Caption("标准病历版式：A4 纸张、宋体「入院记录」、双横线标题、患者信息栏、主诉/现病史/既往史/体格检查/专科情况/初步诊断/诊断依据/鉴别诊断/诊疗计划、医师签名与页码；PDF 与 PNG 均按 300 DPI 输出，可直接打印或提交。"));
+        stack.Children.Add(Ui.Caption("标准病历版式：A4 纸张、宋体「入院记录」、双横线标题、基本信息两栏表；其后单栏：主诉/现病史等为「标题：内容」行内加粗格式，体格检查/专科情况/辅助检查居中，「体格检查」生命体征分栏表格，初步诊断与医师签名整体靠右；PDF 与 PNG 均按 300 DPI 输出，可直接打印或提交。"));
         stack.Children.Add(Ui.Divider());
         var copyBtn = Ui.SecondaryButton("复制病历全文（纯文本）", null, Ico.Copy);
         copyBtn.HorizontalAlignment = HorizontalAlignment.Stretch;

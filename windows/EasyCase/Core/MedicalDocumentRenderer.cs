@@ -24,6 +24,11 @@ public static class MedicalDocumentRenderer
     private const float BodySize = 12f;
     private const float FirstIndent = BodySize * 2f;
     private const float LineH = 18.6f;
+    private const float InfoH = 17f;
+    private const float InfoGap = 16f;
+    private const float RightX = 300f;
+    private const float RightWidth = PageWidth - Right - RightX;
+    private const float VitalsRowH = 32f;
     private const int RenderDpi = 300;
 
     private sealed class TextOp
@@ -34,26 +39,33 @@ public static class MedicalDocumentRenderer
         public Brush Brush = null!;
     }
 
-    private sealed class RuleOp
+    private sealed class LineOp
     {
-        public float X1, X2, Y, Thickness;
+        public float X1, Y1, X2, Y2, Thickness;
+        public Color Color;
+    }
+
+    private sealed class RectOp
+    {
+        public float L, T, R, B, Thickness;
         public Color Color;
     }
 
     private sealed class PageLayout
     {
         public List<TextOp> Texts { get; } = new();
-        public List<RuleOp> Rules { get; } = new();
-        public int OpCount => Texts.Count + Rules.Count;
+        public List<LineOp> Lines { get; } = new();
+        public List<RectOp> Rects { get; } = new();
+        public int OpCount => Texts.Count + Lines.Count + Rects.Count;
     }
 
     private sealed class DocumentLayout : IDisposable
     {
         public readonly MedicalDocument Doc;
         public readonly List<PageLayout> Pages = new();
-        public readonly Font TitleFont, SubtitleFont, InfoFont, SectionFont, BodyFont, BoldFont, SmallFont;
+        public readonly Font TitleFont, SubtitleFont, InfoFont, SectionFont, BodyFont, BoldFont, SmallFont, CellLabelFont, CellValueFont;
         public readonly SolidBrush TextBrush, MutedBrush;
-        public readonly Color RuleColor;
+        public readonly Color RuleColor, LightRuleColor;
 
         private readonly Bitmap _measureBitmap;
         private readonly Graphics _measure;
@@ -64,15 +76,18 @@ public static class MedicalDocumentRenderer
         {
             Doc = doc;
             RuleColor = Color.FromArgb(30, 30, 30);
+            LightRuleColor = Color.FromArgb(150, 150, 150);
             // 标准病历采用宋体正文；缺省时回退到系统中文衬线/黑体
             var family = PickFamily("SimSun", "NSimSun", "宋体", "Songti SC", "Noto Serif CJK SC", "STSong", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI");
             TitleFont = new Font(family, 20f, FontStyle.Bold, GraphicsUnit.Point);
             SubtitleFont = new Font(family, 10.5f, FontStyle.Regular, GraphicsUnit.Point);
             InfoFont = new Font(family, 10.8f, FontStyle.Regular, GraphicsUnit.Point);
-            SectionFont = new Font(family, 12f, FontStyle.Bold, GraphicsUnit.Point);
+            SectionFont = new Font(family, 12.6f, FontStyle.Bold, GraphicsUnit.Point);
             BodyFont = new Font(family, BodySize, FontStyle.Regular, GraphicsUnit.Point);
             BoldFont = new Font(family, BodySize, FontStyle.Bold, GraphicsUnit.Point);
             SmallFont = new Font(family, 9f, FontStyle.Regular, GraphicsUnit.Point);
+            CellLabelFont = new Font(family, 9.2f, FontStyle.Regular, GraphicsUnit.Point);
+            CellValueFont = new Font(family, 10.8f, FontStyle.Bold, GraphicsUnit.Point);
             TextBrush = new SolidBrush(Color.FromArgb(17, 17, 17));
             MutedBrush = new SolidBrush(Color.FromArgb(70, 70, 70));
 
@@ -206,9 +221,106 @@ public static class MedicalDocumentRenderer
             _page.Texts.Add(new TextOp { X = x, Y = y, Text = text, Font = font, Brush = brush });
         }
 
-        private void AddRule(float x1, float y, float x2, float thickness, Color color)
+        private void AddLine(float x1, float y1, float x2, float y2, float thickness, Color color)
         {
-            _page.Rules.Add(new RuleOp { X1 = x1, X2 = x2, Y = y, Thickness = thickness, Color = color });
+            _page.Lines.Add(new LineOp { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Thickness = thickness, Color = color });
+        }
+
+        private void AddRect(float left, float top, float right, float bottom, float thickness, Color color)
+        {
+            _page.Rects.Add(new RectOp { L = left, T = top, R = right, B = bottom, Thickness = thickness, Color = color });
+        }
+
+        /// <summary>通用段落渲染：首行可带加粗前缀，支持首行缩进、多行分段、行首避头点与分页。</summary>
+        private void RenderParagraph(string prefix, string text, float baseX, float width, float indent, float gapAfter = 2.5f)
+        {
+            var sourceParas = (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            for (var pi = 0; pi < sourceParas.Length; pi++)
+            {
+                var sourcePrefix = pi == 0 ? prefix : "";
+                var prefixW = sourcePrefix.Length > 0 ? Measure(sourcePrefix, BoldFont) : 0f;
+                var firstWidth = Math.Max(60f, width - indent - prefixW);
+                var lines = Wrap(sourceParas[pi], BodyFont, firstWidth, width);
+                if (sourcePrefix.Length == 0 && lines.Count == 1 && lines[0].Length == 0)
+                {
+                    if (sourceParas.Length > 1 && pi != sourceParas.Length - 1)
+                    {
+                        if (_y + LineH > Bottom) NewPage();
+                        _y += LineH;
+                    }
+                    continue;
+                }
+                if (_y + LineH > Bottom) NewPage();
+                for (var li = 0; li < lines.Count; li++)
+                {
+                    if (_y + LineH > Bottom) NewPage();
+                    if (li == 0)
+                    {
+                        if (sourcePrefix.Length > 0) AddText(baseX + indent, _y, sourcePrefix, BoldFont, TextBrush);
+                        AddText(baseX + indent + prefixW, _y, lines[li], BodyFont, TextBrush);
+                    }
+                    else
+                    {
+                        var restX = baseX == Left && indent > 0f ? Left : baseX;
+                        AddText(restX, _y, lines[li], BodyFont, TextBrush);
+                    }
+                    _y += LineH;
+                }
+            }
+            _y += gapAfter;
+        }
+
+        private void RenderInfoGrid(List<(string Left, string Right)> rows)
+        {
+            var available = ContentWidth - InfoGap;
+            var leftW = available * 0.46f;
+            var rightW = available - leftW;
+            var rightX = Left + leftW + InfoGap;
+            var gridTop = _y;
+            foreach (var (leftText, rightText) in rows)
+            {
+                var leftLines = Wrap(leftText, InfoFont, leftW, leftW);
+                var rightLines = Wrap(rightText, InfoFont, rightW, rightW);
+                var rowLines = Math.Max(leftLines.Count, rightLines.Count);
+                var rowH = rowLines * InfoH;
+                if (_y + rowH > Bottom) NewPage();
+                for (var i = 0; i < rowLines; i++)
+                {
+                    var ly = _y + i * InfoH;
+                    if (i < leftLines.Count) AddText(Left, ly, leftLines[i], InfoFont, TextBrush);
+                    if (i < rightLines.Count) AddText(rightX, ly, rightLines[i], InfoFont, TextBrush);
+                }
+                _y += rowH;
+            }
+            AddLine(Left + leftW + InfoGap / 2f, gridTop - 2f, Left + leftW + InfoGap / 2f, _y - 2f, 0.5f, LightRuleColor);
+            AddLine(Left, _y + 1f, PageWidth - Right, _y + 1f, 0.6f, RuleColor);
+            _y += 10f;
+        }
+
+        private void RenderVitals(List<List<(string Label, string Value)>> rows)
+        {
+            var colW = ContentWidth / MedicalDocumentBuilder.VitalsColumns;
+            if (_y + 4f + rows.Count * VitalsRowH > Bottom) NewPage();
+            else _y += 4f;
+            foreach (var row in rows)
+            {
+                if (_y + VitalsRowH > Bottom) NewPage();
+                var top = _y;
+                var x = Left;
+                for (var i = 0; i < MedicalDocumentBuilder.VitalsColumns; i++)
+                {
+                    var cell = i < row.Count ? row[i] : ("", "");
+                    AddRect(x, top, x + colW, top + VitalsRowH, 0.5f, LightRuleColor);
+                    if (cell.Item1.Length > 0)
+                    {
+                        AddText(x + 5f, top + 2.5f, cell.Item1, CellLabelFont, MutedBrush);
+                        AddText(x + 5f, top + 14.5f, cell.Item2, CellValueFont, TextBrush);
+                    }
+                    x += colW;
+                }
+                _y += VitalsRowH;
+            }
+            _y += 6f;
         }
 
         private void Build()
@@ -231,78 +343,46 @@ public static class MedicalDocumentRenderer
                                 AddText((PageWidth - sw) / 2f, _y, title.Subtitle, SubtitleFont, MutedBrush);
                                 _y += 16f;
                             }
-                            // 标准病历标题下方双横线（黑色）
-                            AddRule(Left, _y + 1, PageWidth - Right, 1.1f, RuleColor);
-                            AddRule(Left, _y + 4.2f, PageWidth - Right, 0.4f, RuleColor);
-                            _y += 16f;
+                            AddLine(Left, _y + 1f, PageWidth - Right, _y + 1f, 1.1f, RuleColor);
+                            AddLine(Left, _y + 4.2f, PageWidth - Right, _y + 4.2f, 0.4f, RuleColor);
+                            _y += 14f;
                             break;
                         }
-                    case DocInfo info:
-                        {
-                            foreach (var line in Wrap(info.Text, InfoFont, ContentWidth, ContentWidth))
-                            {
-                                Ensure(16.6f);
-                                AddText(Left, _y, line, InfoFont, TextBrush);
-                                _y += 16.8f;
-                            }
-                            var nextIsInfo = i + 1 < blocks.Count && blocks[i + 1] is DocInfo;
-                            if (!nextIsInfo) _y += 8f;
-                            break;
-                        }
+                    case DocInfoGrid grid:
+                        RenderInfoGrid(grid.Rows);
+                        break;
                     case DocSection section:
                         {
+                            // 居中章节标题（体格检查 / 专科情况 / 辅助检查）
                             if (_y + 48f > Bottom) NewPage();
-                            else _y += 5f;
-                            AddText(Left, _y, section.Title, SectionFont, TextBrush);
-                            _y += 21f;
+                            else _y += 8f;
+                            var tw = Measure(section.Title, SectionFont);
+                            AddText((PageWidth - tw) / 2f, _y, section.Title, SectionFont, TextBrush);
+                            _y += 24f;
                             break;
                         }
+                    case DocInline inline:
+                        RenderParagraph(inline.Title + "：", inline.Text, Left, ContentWidth, 0f);
+                        break;
                     case DocPara para:
-                        {
-                            var sourceParas = (para.Text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-                            for (var pi = 0; pi < sourceParas.Length; pi++)
-                            {
-                                var prefix = pi == 0 ? para.Prefix : "";
-                                var prefixW = prefix.Length > 0 ? Measure(prefix, BoldFont) : 0f;
-                                var firstWidth = Math.Max(60f, ContentWidth - FirstIndent - prefixW);
-                                var lines = Wrap(sourceParas[pi], BodyFont, firstWidth, ContentWidth);
-                                if (prefix.Length == 0 && lines.Count == 1 && lines[0].Length == 0)
-                                {
-                                    // 保留多行内容中的空行，单个空段落则跳过
-                                    if (sourceParas.Length > 1 && pi != sourceParas.Length - 1)
-                                    {
-                                        if (_y + LineH > Bottom) NewPage();
-                                        _y += LineH;
-                                    }
-                                    continue;
-                                }
-                                if (_y + LineH > Bottom) NewPage();
-                                for (var li = 0; li < lines.Count; li++)
-                                {
-                                    if (_y + LineH > Bottom) NewPage();
-                                    if (li == 0)
-                                    {
-                                        if (prefix.Length > 0) AddText(Left + FirstIndent, _y, prefix, BoldFont, TextBrush);
-                                        AddText(Left + FirstIndent + prefixW, _y, lines[li], BodyFont, TextBrush);
-                                    }
-                                    else AddText(Left, _y, lines[li], BodyFont, TextBrush);
-                                    _y += LineH;
-                                }
-                            }
-                            _y += 2.5f;
-                            break;
-                        }
+                        RenderParagraph(para.Prefix, para.Text, Left, ContentWidth, FirstIndent);
+                        break;
+                    case DocRight right:
+                        RenderParagraph(right.Prefix + "：", right.Text, RightX, RightWidth, 0f);
+                        break;
+                    case DocVitals vitals:
+                        RenderVitals(vitals.Rows);
+                        break;
                     case DocSpacer spacer:
-                        {
-                            if (_y + spacer.Height + 46f > Bottom) NewPage();
-                            else _y += spacer.Height;
-                            break;
-                        }
+                        if (_y + spacer.Height + 46f > Bottom) NewPage();
+                        else _y += spacer.Height;
+                        break;
                     case DocSign sign:
                         {
-                            Ensure(46f);
-                            var w = Measure(sign.Text, BodyFont);
-                            AddText(PageWidth - Right - w, _y, sign.Text, BodyFont, TextBrush);
+                            // 医师签名与日期：整体位于页面右侧，块内左对齐，且两行不拆页
+                            if (i == 0 || blocks[i - 1] is not DocSign) Ensure(46f);
+                            else Ensure(20f);
+                            AddText(RightX, _y, sign.Text, BodyFont, TextBrush);
                             _y += 20f;
                             break;
                         }
@@ -314,8 +394,16 @@ public static class MedicalDocumentRenderer
 
         public void Draw(Graphics g, PageLayout page, int pageIndex, int totalPages)
         {
-            foreach (var rule in page.Rules)
-                DrawRule(g, rule);
+            foreach (var rule in page.Rects)
+            {
+                using var pen = new Pen(rule.Color, rule.Thickness);
+                g.DrawRectangle(pen, rule.L, rule.T, rule.R - rule.L, rule.B - rule.T);
+            }
+            foreach (var line in page.Lines)
+            {
+                using var pen = new Pen(line.Color, line.Thickness);
+                g.DrawLine(pen, line.X1, line.Y1, line.X2, line.Y2);
+            }
             foreach (var op in page.Texts)
                 g.DrawString(op.Text, op.Font, op.Brush, new PointF(op.X, op.Y), StringFormat.GenericTypographic);
 
@@ -330,23 +418,17 @@ public static class MedicalDocumentRenderer
                 g.DrawLine(pen, Left, 42f, PageWidth - Right, 42f);
             }
 
-            // Footer: centered page number only (standard record layout, no branding)
+            // Footer: centered page number only
             var pageText = $"第 {pageIndex + 1} 页 / 共 {totalPages} 页";
             var pw = Measure(pageText, SmallFont);
             g.DrawString(pageText, SmallFont, MutedBrush, new PointF((PageWidth - pw) / 2f, PageHeight - 46f), StringFormat.GenericTypographic);
-        }
-
-        private static void DrawRule(Graphics g, RuleOp rule)
-        {
-            using var pen = new Pen(rule.Color, rule.Thickness);
-            g.DrawLine(pen, rule.X1, rule.Y, rule.X2, rule.Y);
         }
 
         public void Dispose()
         {
             _measure.Dispose();
             _measureBitmap.Dispose();
-            foreach (var f in new[] { TitleFont, SubtitleFont, InfoFont, SectionFont, BodyFont, BoldFont, SmallFont }) f.Dispose();
+            foreach (var f in new[] { TitleFont, SubtitleFont, InfoFont, SectionFont, BodyFont, BoldFont, SmallFont, CellLabelFont, CellValueFont }) f.Dispose();
             TextBrush.Dispose();
             MutedBrush.Dispose();
         }

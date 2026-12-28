@@ -375,18 +375,34 @@ class CoreTest {
         val title = doc.blocks.first() as DocBlock.Title
         assertEquals("入 院 记 录", title.title)
         assertEquals("", title.subtitle)
+        val grid = doc.blocks.filterIsInstance<DocBlock.InfoGrid>().single()
+        assertEquals(8, grid.rows.size)
+        assertEquals("姓　　名：测试患者", grid.rows[0].first)
+        assertTrue(grid.rows[0].second.startsWith("入院日期："))
+        assertTrue(grid.rows[3].first.contains("民　　族："))
+        assertTrue(grid.rows[4].second.startsWith("科室/病区："))
+        assertTrue(grid.rows[5].second.startsWith("床　　号："))
+        val inlines = doc.blocks.filterIsInstance<DocBlock.Inline>()
+        assertEquals("主诉", inlines.first().title)
+        assertEquals("胸痛2小时", inlines.first().text)
         val sections = doc.blocks.filterIsInstance<DocBlock.Section>().map { it.title }
-        assertTrue(sections.contains("主诉"))
-        assertTrue(sections.contains("现病史"))
-        assertTrue(sections.contains("体格检查"))
-        assertTrue(sections.contains("专科情况"))
-        assertTrue(sections.contains("初步诊断"))
-        assertTrue(sections.contains("诊断依据"))
-        assertTrue(sections.contains("诊疗计划"))
-        assertFalse(sections.contains("生命体征") || sections.contains("心脏专科检查"))
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Info>().any { it.text.contains("姓　　名：测试患者") && it.text.contains("民　　族：") })
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.text.contains("BP 128/78mmHg") && it.text.contains("SpO₂ 98%") })
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.text.contains("BMI 22.0kg/m²") })
+        assertEquals(listOf("体格检查", "专科情况", "辅助检查"), sections)
+        val vitals = doc.blocks.filterIsInstance<DocBlock.Vitals>().single()
+        assertTrue(vitals.rows.size >= 2)
+        val cells = vitals.rows.flatten()
+        assertTrue(cells.any { it.first == "体温(T)" && it.second == "36.5℃" })
+        assertTrue(cells.any { it.first == "脉搏(P)" && it.second == "82次/分" })
+        assertTrue(cells.any { it.first == "呼吸(R)" && it.second == "18次/分" })
+        assertTrue(cells.any { it.first == "血压(BP)" && it.second == "128/78mmHg" })
+        assertTrue(cells.any { it.first == "血氧(SpO₂)" && it.second == "98%" })
+        assertTrue(cells.any { it.first == "BMI" && it.second == "22.0kg/m²" })
+        assertTrue(inlines.any { it.title == "现病史" })
+        assertTrue(inlines.any { it.title == "既往史" })
+        assertTrue(inlines.any { it.title == "诊断依据" && it.text == "（未填写）" })
+        assertTrue(inlines.any { it.title == "诊疗计划" })
+        val right = doc.blocks.filterIsInstance<DocBlock.Right>().single()
+        assertEquals("初步诊断", right.prefix)
+        assertTrue(right.text.contains("急性冠脉综合征"))
         assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "心脏听诊：" })
         assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.text == "（未填写）" })
         val signs = doc.blocks.filterIsInstance<DocBlock.Sign>()
@@ -395,8 +411,8 @@ class CoreTest {
         assertTrue(signs[1].text.startsWith("日期：") && signs[1].text.contains("年"))
 
         val maleDoc = MedicalDocumentBuilder.build(baseRecord("cardiology", "male"), cardio, catalog)
-        assertFalse(maleDoc.blocks.filterIsInstance<DocBlock.Section>().any { it.title.contains("月经史") })
-        assertTrue(maleDoc.blocks.filterIsInstance<DocBlock.Section>().any { it.title == "婚育史" })
+        assertFalse(maleDoc.blocks.filterIsInstance<DocBlock.Inline>().any { it.title.contains("月经史") })
+        assertTrue(maleDoc.blocks.filterIsInstance<DocBlock.Inline>().any { it.title == "婚育史" })
 
         val ocrText = "主诉：咳嗽咳痰3天。现病史：3天前受凉后出现咳嗽，咳黄痰。查体：T 37.8℃，双肺呼吸音粗。"
         val messages = AiPrompts.ocrMessages(cardio, record, catalog, ocrText)
@@ -664,18 +680,17 @@ class CoreTest {
             )
         )
         val doc = MedicalDocumentBuilder.build(rec, mergedCardio, merged)
-        val titles = doc.blocks.filterIsInstance<DocBlock.Section>().map { it.title }
-        assertTrue(titles.contains("案例摘要"))
-        val planIdx = titles.indexOf("诊疗计划")
-        val customIdx = titles.indexOf("案例摘要")
+        val planIdx = doc.blocks.indexOfFirst { it is DocBlock.Inline && it.title == "诊疗计划" }
+        val customIdx = doc.blocks.indexOfFirst { it is DocBlock.Inline && it.title == "案例摘要" }
         val signIdx = doc.blocks.indexOfFirst { it is DocBlock.Sign }
         assertTrue(planIdx >= 0 && customIdx > planIdx && signIdx > customIdx)
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "案例摘要：" && it.text.contains("STEMI") })
-        assertTrue(doc.blocks.filterIsInstance<DocBlock.Para>().any { it.prefix == "难度：" && it.text == "中等" })
+        val customInline = doc.blocks[customIdx] as DocBlock.Inline
+        assertTrue(customInline.text.contains("STEMI") && customInline.text.contains("难度：中等"))
+        assertTrue(doc.blocks.filterIsInstance<DocBlock.Section>().all { it.title in setOf("体格检查", "专科情况", "辅助检查") })
 
         // Required blank custom field is still rendered with （未填写）。
         val blank = baseRecord("cardiology", "female")
         val blankDoc = MedicalDocumentBuilder.build(blank, mergedCardio, merged)
-        assertTrue(blankDoc.blocks.filterIsInstance<DocBlock.Section>().any { it.title == "案例摘要" })
+        assertTrue(blankDoc.blocks.filterIsInstance<DocBlock.Inline>().any { it.title == "案例摘要" && it.text == "（未填写）" })
     }
 }

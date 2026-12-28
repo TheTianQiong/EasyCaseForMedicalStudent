@@ -438,22 +438,38 @@ internal static class Program
         var title = doc.Blocks.OfType<DocTitle>().Single();
         Eq("入 院 记 录", title.Title);
         Eq("", title.Subtitle);
-        Assert(doc.Blocks.OfType<DocInfo>().Any(i => i.Text.Contains("姓　　名：张三") && i.Text.Contains("民　　族：")), "standard patient header");
-        Assert(doc.Blocks.OfType<DocInfo>().Any(i => i.Text.Contains("入院日期：") && i.Text.Contains("记录日期：")), "admission and record date");
-        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "主诉"), "chief section block");
-        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "体格检查"), "physical exam section block");
-        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "专科情况"), "specialty exam block merged under 专科情况");
-        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "初步诊断"), "primary diagnosis heading");
-        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "诊断依据"), "diagnosis basis heading");
-        Assert(doc.Blocks.OfType<DocSection>().Any(s => s.Title == "诊疗计划"), "plan heading");
-        Assert(!doc.Blocks.OfType<DocSection>().Any(s => s.Title == "生命体征" || s.Title == "心脏专科检查"), "no legacy headings");
-        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Text.Contains("BP 128/78mmHg") && p.Text.Contains("SpO₂ 98%")), "vitals core paragraph");
-        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Text.Contains("BMI 22.0kg/m²") && p.Text.Contains("身高 165cm")), "vitals measurement paragraph");
+        var grid = doc.Blocks.OfType<DocInfoGrid>().Single();
+        Eq(8, grid.Rows.Count, "two-column info grid rows");
+        Eq("姓　　名：张三", grid.Rows[0].Left, "left column name");
+        Assert(grid.Rows[0].Right.StartsWith("入院日期："), "right column admission date");
+        Assert(grid.Rows[3].Left.Contains("民　　族："), "ethnicity row");
+        Assert(grid.Rows[4].Right.StartsWith("科室/病区：") && grid.Rows[4].Right.Contains("示例医院心内科"), "department in right column");
+        Assert(grid.Rows[5].Right.StartsWith("床　　号：12床"), "bed number in right column");
+        Eq("主诉", doc.Blocks.OfType<DocInline>().First().Title, "chief is first inline section");
+        Eq("胸痛2小时", doc.Blocks.OfType<DocInline>().First().Text, "chief inline content");
+        Eq(3, doc.Blocks.OfType<DocSection>().Count(), "only exam/aux headings are centered sections");
+        Eq("体格检查,专科情况,辅助检查", string.Join(",", doc.Blocks.OfType<DocSection>().Select(s => s.Title)), "centered headings");
+        Assert(doc.Blocks.OfType<DocVitals>().Single().Rows.Count >= 2, "vitals table rows");
+        var vitalCells = doc.Blocks.OfType<DocVitals>().Single().Rows.SelectMany(r => r).ToList();
+        Assert(vitalCells.Any(c => c.Label == "体温(T)" && c.Value == "36.5℃"), "vitals temp cell");
+        Assert(vitalCells.Any(c => c.Label == "脉搏(P)" && c.Value == "82次/分"), "vitals pulse cell");
+        Assert(vitalCells.Any(c => c.Label == "呼吸(R)" && c.Value == "18次/分"), "vitals resp cell");
+        Assert(vitalCells.Any(c => c.Label == "血压(BP)" && c.Value == "128/78mmHg"), "vitals BP cell");
+        Assert(vitalCells.Any(c => c.Label == "血氧(SpO₂)" && c.Value == "98%"), "vitals SpO2 cell");
+        Assert(vitalCells.Any(c => c.Label == "BMI" && c.Value == "22.0kg/m²"), "vitals BMI cell");
+        Assert(doc.Blocks.OfType<DocInline>().Any(i => i.Title == "现病史"), "HPI inline");
+        Assert(doc.Blocks.OfType<DocInline>().Any(i => i.Title == "既往史" && i.Text.Contains("否认食物及药物过敏史")), "past history inline");
+        Assert(doc.Blocks.OfType<DocInline>().Any(i => i.Title == "诊断依据" && i.Text.Contains("心电图示")), "diagnosis basis inline");
+        Assert(doc.Blocks.OfType<DocInline>().Any(i => i.Title == "诊疗计划"), "plan inline");
+        var right = doc.Blocks.OfType<DocRight>().Single();
+        Eq("初步诊断", right.Prefix);
+        Assert(right.Text.Contains("急性冠脉综合征") && right.Text.Contains("\n2. 高血压病"), "primary diagnosis right block");
         Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Prefix == "心脏听诊：" && p.Text.Length > 0), "specialty exam labeled paragraph");
         var signs = doc.Blocks.OfType<DocSign>().ToList();
         Eq(2, signs.Count, "signature blocks");
         Assert(signs[0].Text.StartsWith("医师签名："), "physician signature label");
         Assert(signs[1].Text.StartsWith("日期：") && signs[1].Text.Contains("年"), "date line formatted");
+        Assert(doc.Blocks.OfType<DocInline>().Any(i => i.Title == "辅助检查") == false, "aux uses centered section not inline");
 
         var pdf = MedicalDocumentRenderer.RenderPdf(doc);
         Assert(pdf.Length > 40_000, $"pdf too small ({pdf.Length})");
@@ -622,14 +638,13 @@ internal static class Program
         rec.Values["custom.mycase.f1"] = "患者老年男性，因胸痛2小时入院，心电图提示 STEMI。";
         rec.Values["custom.mycase.f2"] = "中等";
         var doc = MedicalDocument.Build(rec, mergedCardio, merged);
-        var titles = doc.Blocks.OfType<DocSection>().Select(s => s.Title).ToList();
-        Assert(titles.Contains("案例摘要"), "custom module section exported");
-        var planIdx = titles.IndexOf("诊疗计划");
-        var customIdx = titles.IndexOf("案例摘要");
+        var planIdx = doc.Blocks.FindIndex(b => b is DocInline i && i.Title == "诊疗计划");
+        var customIdx = doc.Blocks.FindIndex(b => b is DocInline i && i.Title == "案例摘要");
         var signIdx = doc.Blocks.FindIndex(b => b is DocSign);
         Assert(planIdx >= 0 && customIdx > planIdx && signIdx > customIdx, "custom module placed after plan before signature");
-        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Prefix == "案例摘要：" && p.Text.Contains("STEMI")), "custom field prefixed paragraph");
-        Assert(doc.Blocks.OfType<DocPara>().Any(p => p.Prefix == "难度：" && p.Text == "中等"), "custom second field exported");
+        var customInline = (DocInline)doc.Blocks[customIdx];
+        Assert(customInline.Text.Contains("STEMI") && customInline.Text.Contains("难度：中等"), "custom module inline content");
+        Assert(doc.Blocks.OfType<DocSection>().All(s => s.Title is "体格检查" or "专科情况" or "辅助检查"), "custom module not a centered section");
 
         var blank = CompleteRecord(mergedCardio);
         blank.Values.Remove("custom.mycase.f1");
@@ -637,7 +652,7 @@ internal static class Program
         blank.Values["custom.mycase.f1"] = "";
         blank.Values["custom.mycase.f2"] = "";
         var blankDoc = MedicalDocument.Build(blank, mergedCardio, merged);
-        Assert(blankDoc.Blocks.OfType<DocSection>().Any(s => s.Title == "案例摘要"), "required blank custom field still shown");
+        Assert(blankDoc.Blocks.OfType<DocInline>().Any(i => i.Title == "案例摘要" && i.Text == "（未填写）"), "required blank custom field still shown");
     }
 
     private static void SyncLogicTests()
