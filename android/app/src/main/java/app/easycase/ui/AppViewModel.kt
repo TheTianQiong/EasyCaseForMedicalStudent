@@ -1043,16 +1043,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    val asked = log.map { it.question }
                     var content = AiClient.chat(settings, key, messages)
                     var step = AiParser.parseConsult(content)
-                    if (!step.finished && ConsultRules.needsRetry(step.question, log.map { it.question })) {
+                    if (!step.finished && ConsultRules.needsRetry(step.question, asked)) {
                         // 模型重复提问或一次问了多个问题时，自动要求重试一次（仅一问、且不重复）。
                         val retryMessages = AiPrompts.consultMessages(
                             template, record, s.catalog, log, draftAtRequest,
-                            "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿。",
+                            "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿；如果现病史要素已基本覆盖，请直接 finished=true，不要继续重复提问。",
                         )
                         content = AiClient.chat(settings, key, retryMessages)
                         step = AiParser.parseConsult(content)
+                    }
+                    if (!step.finished) {
+                        val stillBad = ConsultRules.needsRetry(step.question, asked)
+                        val draftForStep = step.draft.trim().ifEmpty { draftAtRequest }
+                        val fallback = if (stillBad) ConsultRules.nextFallbackQuestion(asked) else null
+                        if (log.size >= ConsultRules.MAX_QUESTIONS ||
+                            (stillBad && (log.size >= ConsultRules.MIN_FORCE_FINISH_AFTER || fallback == null))
+                        ) {
+                            // 模型持续重复/多问或已达到最大问题数：自动结束，避免无限重复。
+                            step = ConsultStep(
+                                stage = "问诊小结",
+                                question = "已完成现病史主要要素采集。",
+                                options = emptyList(),
+                                finished = true,
+                                summary = ConsultRules.autoFinishedSummary(log.size),
+                                draft = draftForStep,
+                            )
+                        } else if (fallback != null) {
+                            // 模型仍重复时，由本地按未覆盖的现病史维度给出下一个确定的问题，保证继续推进。
+                            step = ConsultStep(
+                                stage = fallback.stage,
+                                question = fallback.question,
+                                options = fallback.options,
+                                finished = false,
+                                summary = "",
+                                draft = draftForStep,
+                            )
+                        }
                     }
                     step
                 }

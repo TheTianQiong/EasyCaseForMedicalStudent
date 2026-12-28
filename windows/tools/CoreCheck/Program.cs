@@ -574,6 +574,17 @@ internal static class Program
         Assert(ConsultRules.IsDuplicateQuestion("胸痛的起病诱因是什么？", new[] { "胸痛起病诱因？" }), "duplicate question detected");
         Assert(!ConsultRules.IsDuplicateQuestion("疼痛的部位在哪里？", new[] { "疼痛的性质是什么？" }), "different question accepted");
         Assert(ConsultRules.NeedsRetry("胸痛持续多久，是否伴大汗？", Array.Empty<string>()), "needs retry for compound");
+        Eq("onset", ConsultRules.QuestionTopic("本次胸痛是在什么情况下出现的？"));
+        Eq("nature", ConsultRules.QuestionTopic("这次胸痛是什么性质的疼痛？"));
+        Assert(ConsultRules.IsDuplicateQuestion("胸痛的性质是什么？", new[] { "胸痛是什么性质的？" }), "same HPI topic with paraphrase is duplicate");
+        Assert(!ConsultRules.IsDuplicateQuestion("是否向肩背部放射？", new[] { "疼痛是什么性质的？" }), "different HPI topic accepted");
+        var fallback = ConsultRules.NextFallbackQuestion(new[] { "本次胸痛是在什么情况下出现的？" });
+        Assert(fallback is not null, "fallback question available");
+        Assert(ConsultRules.QuestionTopic(fallback!.Question) != "onset", "fallback skips asked onset topic");
+        Assert(fallback.Options.Count >= 1, "fallback question has options");
+        Eq(8, ConsultRules.MaxQuestions);
+        Eq(4, ConsultRules.MinForceFinishAfter);
+        Assert(ConsultRules.AutoFinishedSummary(5).Contains("为避免重复提问"), "auto finish summary");
         Eq("_consult.draft", ConsultLog.DraftKey);
 
         var step = AiParser.ParseConsult("{\"stage\":\"伴随症状\",\"question\":\"胸痛时是否伴有大汗、恶心或放射痛？\",\"options\":[{\"label\":\"伴大汗\",\"hint\":\"请描述出汗程度\",\"placeholder\":\"大汗淋漓\",\"inputType\":\"text\",\"unit\":\"\"},{\"label\":\"持续时间\",\"hint\":\"填写持续了多少分钟\",\"placeholder\":\"30\",\"inputType\":\"number\",\"unit\":\"分钟\"},{\"label\":\"无明显诱因\",\"hint\":\"无明确诱因\",\"placeholder\":\"\",\"inputType\":\"choice\",\"unit\":\"\"},{\"label\":\"否认\",\"hint\":\"\",\"placeholder\":\"\",\"inputType\":\"text\",\"unit\":\"\"}],\"finished\":false,\"summary\":\"\",\"draft\":\"\"}");

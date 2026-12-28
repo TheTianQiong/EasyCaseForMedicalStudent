@@ -123,8 +123,12 @@
 - 解析（`AiParser.parseConsult` / `AiParser.ParseConsult`）：剥离 ``` 围栏并截取首个 `{` 到最后一个 `}`；`finished` 接受布尔或 `"true"`；读取每轮 `draft`；`options` 兼容 `label/text/title`、`hint/description`、`placeholder/example`、`inputType/input`；`inputType` 归一化为 `choice`（choice/quick/direct/select/boolean/yesno 或含“直接/选择”）/`number`（number/int/integer/含“整数”）/`decimal`（decimal/float/double/含“小数”）/`textarea`/`text`；**兼容启发式**：若选项为未识别的 `text` 且 `hint` 与 `placeholder` 均为空，则视为可直接提交的 `choice`；去重并最多 8 个；非法 JSON 时返回 `plainText` 步骤，UI 提供“重试（要求返回选项）”。
 - 本地质量兜底（`ConsultRules`，Android `ConsultRules` / Windows `ConsultRules`，有单元测试）：
   - `isCompoundQuestion`：问号数量 > 1 或疑问词（是否/有无/有没有/什么/多久/多少/怎样/哪里…）出现 ≥ 2 次即视为一次多问；
-  - `isDuplicateQuestion`：去标点/常见虚词后比较问题签名，相同或包含且长度比 ≥ 60% 视为重复；
-  - 新问题命中上述任一情况时，客户端自动携带【额外要求】重试一次（仍只问一个未问过的现病史单一问题并更新草稿），最多重试 1 次。
+  - `questionTopic`：按关键词将问题归入现病史维度（诱因 onset / 部位 site / 性质 nature / 程度 severity / 持续时间 duration / 频率 frequency / 放射 radiation / 加重缓解 modify / 本次诊治 treatment / 一般情况 general / 伴随 associated）；
+  - `isDuplicateQuestion`：去标点/常见虚词后比较问题签名（相同、包含且长度比 ≥ 60%）、二元组字符相似度 ≥ 60%，或**属于同一现病史维度**，均视为重复；
+  - 首次命中重复或多问时自动携带【额外要求】重试一次；若重试后仍重复/多问：
+    - 已问 ≥ 4 题或所有内置维度均已覆盖 → 本地生成 `finished=true` 小结（`AutoFinishedSummary`，保留草稿），不再提问；
+    - 已问 < 4 题 → 由 `NextFallbackQuestion` 从内置 9 个现病史维度问题（诱因/部位/性质/程度/持续时间/加重缓解/伴随/本次诊治经过/一般情况）中选择尚未覆盖的一个题目与选项继续；
+  - 问诊记录达到 `MAX_QUESTIONS=8` 时强制结束，避免无限重复循环。
 - 交互与草稿：
   - `choice` 选项带「直接下一步」标记，单击即把 `{"question": 当前问题, "answer": option.label}` 追加到 `_consult.log` 并请求下一步；
   - 其余选项点击后出现填写区（数值型数字键盘并过滤字符、自动追加单位）→「提交并继续」提交回答并再次请求；

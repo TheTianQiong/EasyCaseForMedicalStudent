@@ -2,20 +2,20 @@
 
 面向医学生与规培医师的**病历采集、书写训练与 AI 质控工具**。先开发 Android 与 Windows 两端（未来可扩展到 iOS / macOS），共享同一套科室模板、病历数据格式、审核规则与 AI 协议。
 
-- 当前版本：`0.3.2(20261228003)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
+- 当前版本：`0.3.3(20261228004)`（统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
 - 源码仓库：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent>
 - 发布页：<https://release.878624.xyz/easycase>
-- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.3.2>
+- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.3.3>
 - 应用 ID：`easycase`
 
 ## 下载
 
 | 平台 | 缤纷云（主源，推荐） | GitHub（镜像源） | 说明 |
 | --- | --- | --- | --- |
-| Android 8.0+ | [easycase-0.3.2-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.2-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.2/easycase-0.3.2-android.zip) | ZIP 内含 `easycase-0.3.2.apk`，解压后安装 |
-| Windows 10/11 x64 | [easycase-0.3.2-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.2-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.2/easycase-0.3.2-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
+| Android 8.0+ | [easycase-0.3.3-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.3-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.3/easycase-0.3.3-android.zip) | ZIP 内含 `easycase-0.3.3.apk`，解压后安装 |
+| Windows 10/11 x64 | [easycase-0.3.3-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.3.3-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.3.3/easycase-0.3.3-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
 
-校验值见 [`release/checksums-0.3.2.json`](release/checksums-0.3.2.json) 与发布说明 [`docs/release-notes-0.3.2.md`](docs/release-notes-0.3.2.md)（0.3.1 见 [`release/checksums-0.3.1.json`](release/checksums-0.3.1.json)，0.3.0 见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json)，0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
+校验值见 [`release/checksums-0.3.3.json`](release/checksums-0.3.3.json) 与发布说明 [`docs/release-notes-0.3.3.md`](docs/release-notes-0.3.3.md)（0.3.2 见 [`release/checksums-0.3.2.json`](release/checksums-0.3.2.json)，0.3.1 见 [`release/checksums-0.3.1.json`](release/checksums-0.3.1.json)，0.3.0 见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json)，0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
 
 > ⚠️ 本工具用于医学教学与病历书写训练，**不替代医院电子病历系统、上级医师诊疗决策及临床规范**。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒，危急情况请立即按临床规范处置。
 
@@ -30,7 +30,7 @@
 | 首次使用条款 | 首次启动（或条款版本更新后）展示完整的《用户使用条款与隐私说明》（19 节：医疗免责、隐私保护、AI、OCR、同步、责任限制等），需阅读同意后方可使用；设置内可随时查看 |
 | 外观与主题 | 白天（浅色）/ 黑夜（深色）/ 跟随系统自动切换；青黛、晴蓝、靛青、松绿、琥珀、绯红、紫藤 7 个预设主题色 + 跟随系统主题色（Android 12+ 动态取色 / Windows 系统强调色） |
 | 病史采集 | 患者基本信息（含民族）、主诉、现病史、既往史、个人史、婚育史/月经史、家族史及科室结构化问诊；**引导式现病史采集**（起病时间提供**数字病程输入框 + 单位**，数字键盘输入）一键合成草稿；现病史示例中的数字用 `{{num}}` 占位，点击示例时弹出**数字键盘**依次填入每个数字（如“患者于（数字）天前无明显诱因出现”→ 输入数字后自动写成“患者于3天前无明显诱因出现”） |
-| AI 现病史智能问诊 | **独立问诊页面**：填写主诉后进入「AI 引导式问诊」页，AI **一次只问一个现病史单一问题**（严格限定现病史，不追问既往史/个人史/家族史/查体/辅助检查等，不重复提问；重复或多问时自动重试一次）；可直接回答的选项带「直接下一步」点击即提交，其余选项填写后提交；页面右侧/下方提供**实时可编辑的现病史草稿**，每得到一个回答 AI 就把新信息整理进草稿（保留你的手动修改）；可随时修改草稿并一键写入现病史返回病历 |
+| AI 现病史智能问诊 | **独立问诊页面**：填写主诉后进入「AI 引导式问诊」页，AI **一次只问一个现病史单一问题**（严格限定现病史，不追问既往史/个人史/家族史/查体/辅助检查等，不重复提问；重复或多问时自动重试一次，仍重复时改为本地按未覆盖维度补充提问或自动结束，最多 8 问，不再无限重复）；可直接回答的选项带「直接下一步」点击即提交，其余选项填写后提交；页面右侧/下方提供**实时可编辑的现病史草稿**，每得到一个回答 AI 就把新信息整理进草稿（保留你的手动修改）；可随时修改草稿并一键写入现病史返回病历 |
 | 问诊清单 | 类似 Mini-CEX / OSCE 自查表，按分组勾选重点与常规条目；勾选状态仅本机保存、不进入病历正文，未确认的重点条目会进入自动检查提醒 |
 | 体格检查 | 生命体征（T/P/R/BP/SpO₂，身高体重自动计算 BMI）、一般情况及系统查体；科室专属查体；**一键正常** + 快捷异常短语追加；清空本节二次确认 |
 | 离线自动检查 | 必填项/患者基本信息完成度、生命体征异常（参考范围）、主诉缺少持续时间、现病史过简、重点问诊未确认、**科室红旗规则**（支持否定词识别，如“无胸痛”不触发） |
@@ -138,14 +138,14 @@ rm -f publish/win-x64/EasyCase.pdb
 
 ## 版本号与更新
 
-- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.3.2(20261228003)`；版本源为 `version.properties`。
-- Android：`versionName=0.3.2`，`BuildConfig.BUILD_NUMBER=20261228003`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122803`，满足 Android ≤ 2,100,000,000 的限制）。
+- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，例如 `0.3.3(20261228004)`；版本源为 `version.properties`。
+- Android：`versionName=0.3.3`，`BuildConfig.BUILD_NUMBER=20261228004`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026122804`，满足 Android ≤ 2,100,000,000 的限制）。
 - Windows：`UpdateService.CurrentVersion/CurrentBuild` 与 `.csproj` 的 `InformationalVersion` 保持一致。
-- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.3.2&currentBuild=20261228003`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
+- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.3.3&currentBuild=20261228004`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
 - 客户端行为：下载更新 ZIP → 校验 SHA-256 → Android 解压 APK 并调起系统安装器（需允许“安装未知应用”）；Windows 解压后由 PowerShell 脚本等待进程退出、robocopy 覆盖当前程序目录并重启（病历数据位于 `%LOCALAPPDATA%\EasyCase`，不受影响）。
 - 发布物（缤纷云禁止直接下载 APK，故 Android 以 ZIP 分发）：
-  - `release/easycase-0.3.2-android.zip`（内含 `easycase-0.3.2.apk`）
-  - `release/easycase-0.3.2-windows-x64.zip`（解压后运行 `EasyCase.exe`）
+  - `release/easycase-0.3.3-android.zip`（内含 `easycase-0.3.3.apk`）
+  - `release/easycase-0.3.3-windows-x64.zip`（解压后运行 `EasyCase.exe`）
 - 下载源：缤纷云 S3（`https://software-release.s3.bitiful.net/easycase/…`）为主源，GitHub Release 为镜像源，发布页 `/easycase` 同时展示。详见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ## 文档
@@ -155,7 +155,7 @@ rm -f publish/win-x64/EasyCase.pdb
 - [docs/AI_PROTOCOL.md](docs/AI_PROTOCOL.md) — AI 请求/JSON 响应协议、脱敏规则、各模式提示词、智能问诊、在线 OCR 与语音转写协议
 - [docs/RELEASE.md](docs/RELEASE.md) — 打包、校验值、S3/GitHub 发布与 Release-Pages 配置
 - [docs/TERMS.md](docs/TERMS.md) — 用户使用条款与隐私说明（与 `shared/legal/terms.json` 同步生成）
-- [docs/release-notes-0.3.2.md](docs/release-notes-0.3.2.md) / [docs/release-notes-0.3.1.md](docs/release-notes-0.3.1.md) / [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
+- [docs/release-notes-0.3.3.md](docs/release-notes-0.3.3.md) / [docs/release-notes-0.3.2.md](docs/release-notes-0.3.2.md) / [docs/release-notes-0.3.1.md](docs/release-notes-0.3.1.md) / [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
 
 ## 已知限制与后续方向
 

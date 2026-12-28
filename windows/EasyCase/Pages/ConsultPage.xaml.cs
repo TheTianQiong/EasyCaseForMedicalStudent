@@ -258,16 +258,50 @@ public sealed partial class ConsultPage : Page
         UpdateApplyEnabled();
         try
         {
+            var asked = log.Select(e => e.Question).ToList();
             var content = await AiClient.ChatAsync(Store.Settings, Store.ApiKey, messages);
             var step = AiParser.ParseConsult(content);
-            if (!step.Finished && ConsultRules.NeedsRetry(step.Question, log.Select(e => e.Question).ToList()))
+            if (!step.Finished && ConsultRules.NeedsRetry(step.Question, asked))
             {
                 // 模型重复提问或一次问了多个问题时，自动要求重试一次（仅一问、且不重复）。
                 var retryMessages = AiPrompts.ConsultMessages(
                     _template, _record, Store.Catalog, log, draftAtRequest,
-                    "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿。");
+                    "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿；如果现病史要素已基本覆盖，请直接 finished=true，不要继续重复提问。");
                 content = await AiClient.ChatAsync(Store.Settings, Store.ApiKey, retryMessages);
                 step = AiParser.ParseConsult(content);
+            }
+            if (!step.Finished)
+            {
+                var stillBad = ConsultRules.NeedsRetry(step.Question, asked);
+                var draftForStep = string.IsNullOrWhiteSpace(step.Draft) ? draftAtRequest : step.Draft.Trim();
+                var fallback = stillBad ? ConsultRules.NextFallbackQuestion(asked) : null;
+                if (log.Count >= ConsultRules.MaxQuestions ||
+                    (stillBad && (log.Count >= ConsultRules.MinForceFinishAfter || fallback is null)))
+                {
+                    // 模型持续重复/多问或已达到最大问题数：自动结束，避免无限重复。
+                    step = new ConsultStep
+                    {
+                        Stage = "问诊小结",
+                        Question = "已完成现病史主要要素采集。",
+                        Options = new List<ConsultOption>(),
+                        Finished = true,
+                        Summary = ConsultRules.AutoFinishedSummary(log.Count),
+                        Draft = draftForStep,
+                    };
+                }
+                else if (fallback is not null)
+                {
+                    // 模型仍重复时，由本地按未覆盖的现病史维度给出下一个确定的问题，保证继续推进。
+                    step = new ConsultStep
+                    {
+                        Stage = fallback.Stage,
+                        Question = fallback.Question,
+                        Options = fallback.Options,
+                        Finished = false,
+                        Summary = "",
+                        Draft = draftForStep,
+                    };
+                }
             }
             if (_record?.Id != recordId) return;
             _step = step;

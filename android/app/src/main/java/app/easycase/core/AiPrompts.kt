@@ -218,7 +218,7 @@ object AiPrompts {
 必须严格遵守：
 1. 一次只问一个问题（一问一答）：每轮的 question 只能包含一个疑问句，最多出现一个问号“？”；禁止“是否……以及……”“有没有……同时……”或一次抛出两个及以上症状/维度；只能追问当前最关键的一个缺失要素。options 只是这同一个问题的回答候选，不是新的问题。
 2. 问诊范围严格限定于现病史：仅包括起病时间与诱因、主要症状的部位/性质/程度/持续时间/频率/加重或缓解因素/演变、伴随症状（每轮只问一个症状或一组密切相关症状）、本次发病后的诊治经过（就诊/自行用药及效果）、发病以来一般情况。严禁询问既往史（既往疾病、手术外伤、输血、传染病、过敏、预防接种、长期用药）、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断、鉴别诊断或诊疗计划；这些内容不属于现病史，即使未填写也不要追问。若回答中夹带上述非现病史信息，只可在 summary 提醒记入相应章节，绝不得写入现病史草稿。
-3. 避免重复询问：先对照【问诊记录】、【已问过的问题】和【现病史草稿】，已问过或已明确覆盖的要素不得再次提问（包括同义改写）；每个要素只问一次。回答为“无/否认”时记录该阴性结果并转入下一个未覆盖要素。优先选择对诊断与鉴别诊断最关键、尚未覆盖的现病史要素；通常 5–8 个有效问题即可覆盖主要要素。
+3. 避免重复询问：先对照【问诊记录】、【已问过的问题】和【现病史草稿】，已问过或已明确覆盖的要素不得再次提问（包括同义改写）；每个要素只问一次。回答为“无/否认”时记录该阴性结果并转入下一个未覆盖要素。优先选择对诊断与鉴别诊断最关键、尚未覆盖的现病史要素；通常 5–8 个有效问题即可覆盖主要要素。当【问诊记录】已有 5 个及以上问题，或你发现下一个候选问题与已问过的问题属于同一要素/同义改写时，不得继续提问，必须直接输出 finished=true（options=[]），把仍需核实的内容写入 summary，并在 draft 中输出完整定稿草稿。
 4. 选项 label 要简短（2–10 个字），分两类：① 可直接作为回答、无需再输入（如“受凉后”“情绪激动后”“无明显诱因”“是”“否”“无”“否认”等），inputType 设为 "choice"，hint 可简短说明，placeholder 留空，点击后直接提交该选项并进入下一问；② 需要医学生补充描述（如“疼痛性质”“放射部位”“本次诊治经过”“其他”等），inputType 设为 "text"，必须给 hint 与 placeholder；需要填写数值（持续时间、次数、剂量、体温等）时 inputType 为 "number" 或 "decimal" 并在 unit 给出单位（如“天”“℃”“分”）。每个问题尽量同时包含 choice 选项与需要补充的 text/number 选项；"其他" 必须给 hint。
 5. 每轮都必须更新并输出 draft（现病史草稿），即使尚未 finished：
    - 在【当前现病史草稿】基础上增量更新；若医学生已手动修改草稿，必须尽量保留其措辞并只补充/修正新获得的事实，不要整段推翻重写；
@@ -302,16 +302,47 @@ object ConsultLog {
 
 /** Pure heuristics for keeping AI consultation to one non-repeated HPI question at a time. */
 object ConsultRules {
+    const val MAX_QUESTIONS = 8
+    const val MIN_FORCE_FINISH_AFTER = 4
+
     private val INTERROGATIVES = listOf(
         "为什么", "为何", "多久", "多长时间", "几天", "多少", "什么", "怎样", "怎么", "如何",
         "哪些", "哪个", "哪里", "哪儿", "是否", "有没有", "有无", "能否", "可否", "吗",
     )
     private val FILLER = listOf("请问", "患者", "目前", "具体", "一下", "情况", "现在", "那么", "呢", "吗", "的")
 
+    data class FallbackQuestion(
+        val stage: String,
+        val question: String,
+        val options: List<app.easycase.data.ConsultOption>,
+    )
+
     fun questionSignature(question: String): String {
         var s = question.lowercase().filter { it.isLetterOrDigit() }
         for (f in FILLER) s = s.replace(f, "")
         return s
+    }
+
+    private fun hasAny(q: String, vararg words: String): Boolean = words.any { q.contains(it) }
+
+    /** Classifies a question into one HPI dimension so paraphrased repeats are still detected. */
+    fun questionTopic(question: String): String {
+        val q = (question ?: "").trim()
+        if (q.isEmpty()) return ""
+        return when {
+            hasAny(q, "加重", "缓解") -> "modify"
+            hasAny(q, "诱因", "起病", "出现", "发作", "诱发", "起病情况") -> "onset"
+            hasAny(q, "部位", "哪里", "哪儿", "位置") -> "site"
+            hasAny(q, "性质", "特点", "什么样", "怎样的") -> "nature"
+            hasAny(q, "程度", "严重", "评分", "剧烈", "多痛") -> "severity"
+            hasAny(q, "持续", "多久", "多长时间", "几天", "多少天", "几小时", "几分钟", "时长") -> "duration"
+            hasAny(q, "频率", "次数", "多久一次", "反复", "经常") -> "frequency"
+            hasAny(q, "放射", "牵涉", "肩背", "后背") -> "radiation"
+            hasAny(q, "就诊", "医院", "诊治", "治疗", "用药", "服药", "效果") -> "treatment"
+            hasAny(q, "精神", "食欲", "饮食", "睡眠", "大小便", "体重", "一般情况") -> "general"
+            hasAny(q, "伴随", "伴有", "同时", "合并") -> "associated"
+            else -> ""
+        }
     }
 
     fun isCompoundQuestion(question: String): Boolean {
@@ -336,22 +367,133 @@ object ConsultRules {
         return hits >= 2
     }
 
+    private fun bigrams(s: String): Set<String> {
+        if (s.length < 2) return if (s.isEmpty()) emptySet() else setOf(s)
+        val set = mutableSetOf<String>()
+        for (i in 0 until s.length - 1) set.add(s.substring(i, i + 2))
+        return set
+    }
+
+    private fun similarByBigrams(a: String, b: String): Boolean {
+        if (a.length < 4 || b.length < 4) return false
+        val ga = bigrams(a)
+        val gb = bigrams(b)
+        if (ga.isEmpty() || gb.isEmpty()) return false
+        val inter = ga.count { it in gb }
+        val union = ga.size + gb.size - inter
+        return union > 0 && inter * 10 >= union * 6
+    }
+
     fun isDuplicateQuestion(question: String, asked: List<String>): Boolean {
         val sig = questionSignature(question)
         if (sig.length < 4) return false
+        val topic = questionTopic(question)
         for (old in asked) {
             val other = questionSignature(old)
-            if (other.length < 4) continue
+            if (other.length < 4 && old.isBlank()) continue
             if (sig == other) return true
-            val shorter = if (sig.length <= other.length) sig else other
-            val longer = if (sig.length <= other.length) other else sig
-            if (shorter.length >= 6 && longer.contains(shorter) && shorter.length * 10 >= longer.length * 6) return true
+            val otherTopic = questionTopic(old)
+            if (topic.isNotEmpty() && topic == otherTopic) return true
+            if (other.length >= 4) {
+                val shorter = if (sig.length <= other.length) sig else other
+                val longer = if (sig.length <= other.length) other else sig
+                if (shorter.length >= 6 && longer.contains(shorter) && shorter.length * 10 >= longer.length * 6) return true
+                if (similarByBigrams(sig, other)) return true
+            }
         }
         return false
     }
 
     fun needsRetry(question: String, asked: List<String>): Boolean =
         isCompoundQuestion(question) || isDuplicateQuestion(question, asked)
+
+    private fun choice(label: String, hint: String) = app.easycase.data.ConsultOption(
+        label = label, hint = hint, placeholder = "", inputType = "choice", unit = "",
+    )
+
+    private fun freeText(label: String, hint: String, placeholder: String) = app.easycase.data.ConsultOption(
+        label = label, hint = hint, placeholder = placeholder, inputType = "text", unit = "",
+    )
+
+    private val FALLBACK_QUESTIONS = listOf(
+        FallbackQuestion(
+            "起病与诱因", "本次症状是在什么情况下出现的？",
+            listOf(
+                choice("无明显诱因", "无明确诱因"),
+                choice("受凉后", "受凉后出现"),
+                choice("劳累后", "体力活动或劳累后出现"),
+                choice("情绪激动后", "情绪波动后出现"),
+                freeText("其他情况", "描述起病情况", "如：饱餐后、静息时"),
+            ),
+        ),
+        FallbackQuestion(
+            "主要症状部位", "症状主要位于什么部位？",
+            listOf(freeText("描述部位", "填写具体部位", "如：胸骨后、心前区、上腹部")),
+        ),
+        FallbackQuestion(
+            "主要症状性质", "症状的性质是怎样的？",
+            listOf(freeText("描述性质", "填写性质特点", "如：压榨样、闷痛、刺痛、胀痛")),
+        ),
+        FallbackQuestion(
+            "主要症状程度", "症状的严重程度如何？",
+            listOf(
+                choice("轻度", "可忍受，不影响日常活动"),
+                choice("中度", "影响日常活动"),
+                choice("重度", "难以忍受"),
+                freeText("具体描述", "补充程度描述", "如：NRS 7 分"),
+            ),
+        ),
+        FallbackQuestion(
+            "主要症状持续时间", "症状每次或目前已持续多长时间？",
+            listOf(
+                choice("少于30分钟", "持续时间较短"),
+                choice("30分钟至1小时", "持续约半小时至1小时"),
+                choice("1至3小时", "持续数小时"),
+                choice("超过3小时", "持续时间较长"),
+                freeText("具体时长", "填写具体时间", "如：2小时，或 3天"),
+            ),
+        ),
+        FallbackQuestion(
+            "加重与缓解因素", "哪些因素会加重或缓解症状？",
+            listOf(freeText("加重/缓解因素", "填写诱因与缓解方式", "如：活动后加重，休息或含服硝酸甘油后缓解")),
+        ),
+        FallbackQuestion(
+            "伴随症状", "除主要症状外，是否伴有其他不适？",
+            listOf(
+                choice("无明显伴随症状", "无其他伴随不适"),
+                choice("伴发热", "伴有发热"),
+                choice("伴恶心呕吐", "伴恶心、呕吐"),
+                choice("伴大汗", "伴大汗"),
+                freeText("其他伴随症状", "补充其他伴随症状", "如：胸闷、气促、头晕"),
+            ),
+        ),
+        FallbackQuestion(
+            "本次诊治经过", "本次发病后是否就诊或自行用药？效果如何？",
+            listOf(
+                choice("未就诊未用药", "未就诊、未自行用药"),
+                freeText("已就诊/用药", "填写就诊、检查及用药情况", "如：曾含服硝酸甘油1片，未就诊"),
+            ),
+        ),
+        FallbackQuestion(
+            "发病以来一般情况", "发病以来精神、食欲、睡眠、大小便及体重有无变化？",
+            listOf(
+                choice("一般情况尚可", "精神、食欲、睡眠、大小便均正常，体重无明显变化"),
+                freeText("一般情况欠佳", "具体描述变化", "如：精神差，食欲下降，睡眠差"),
+            ),
+        ),
+    )
+
+    /** Deterministic next question used when the model keeps repeating; returns null if all fallback topics are covered. */
+    fun nextFallbackQuestion(asked: List<String>): FallbackQuestion? {
+        val askedTopics = asked.map { questionTopic(it) }.filter { it.isNotEmpty() }.toSet()
+        return FALLBACK_QUESTIONS.firstOrNull { item ->
+            val topic = questionTopic(item.question)
+            topic !in askedTopics && !isDuplicateQuestion(item.question, asked)
+        }
+    }
+
+    fun autoFinishedSummary(answered: Int): String =
+        "已记录 $answered 个现病史问题；为避免重复提问，本次问诊自动结束。请核对现病史草稿，仍需核实的内容可在草稿中直接补充后写入病历。"
 }
 
 object AiParser {

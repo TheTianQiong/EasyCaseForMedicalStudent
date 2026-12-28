@@ -501,6 +501,17 @@ class CoreTest {
         assertTrue(app.easycase.core.ConsultRules.isDuplicateQuestion("胸痛的起病诱因是什么？", listOf("胸痛起病诱因？")))
         assertFalse(app.easycase.core.ConsultRules.isDuplicateQuestion("疼痛的部位在哪里？", listOf("疼痛的性质是什么？")))
         assertTrue(app.easycase.core.ConsultRules.needsRetry("胸痛持续多久，是否伴大汗？", emptyList()))
+        assertEquals("onset", app.easycase.core.ConsultRules.questionTopic("本次胸痛是在什么情况下出现的？"))
+        assertEquals("nature", app.easycase.core.ConsultRules.questionTopic("这次胸痛是什么性质的疼痛？"))
+        assertTrue(app.easycase.core.ConsultRules.isDuplicateQuestion("胸痛的性质是什么？", listOf("胸痛是什么性质的？")))
+        assertFalse(app.easycase.core.ConsultRules.isDuplicateQuestion("是否向肩背部放射？", listOf("疼痛是什么性质的？")))
+        val fallback = app.easycase.core.ConsultRules.nextFallbackQuestion(listOf("本次胸痛是在什么情况下出现的？"))
+        assertTrue(fallback != null)
+        assertTrue(app.easycase.core.ConsultRules.questionTopic(fallback!!.question) != "onset")
+        assertTrue(fallback.options.size >= 1)
+        assertEquals(8, app.easycase.core.ConsultRules.MAX_QUESTIONS)
+        assertEquals(4, app.easycase.core.ConsultRules.MIN_FORCE_FINISH_AFTER)
+        assertTrue(app.easycase.core.ConsultRules.autoFinishedSummary(5).contains("为避免重复提问"))
         assertEquals("_consult.draft", ConsultLog.DRAFT_KEY)
 
         val step = AiParser.parseConsult(
