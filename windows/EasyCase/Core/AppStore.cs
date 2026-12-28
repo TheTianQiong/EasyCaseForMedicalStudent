@@ -41,43 +41,57 @@ public sealed class AppStore
             ? list.Where(s => s is not null && s.Id.StartsWith(CustomModules.Prefix, StringComparison.Ordinal)).ToList()
             : Array.Empty<SectionDef>();
 
-    /// <summary>Local override of the built-in 体格检查 template for one department template (null = built-in default).</summary>
-    public SectionDef? PeTemplateFor(string templateId)
+    /// <summary>Local override of one built-in template section (null = built-in default).</summary>
+    public SectionDef? SectionTemplateFor(string templateId, string sectionId)
     {
         if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null) return null;
-        var raw = list.FirstOrDefault(s => s is not null && s.Id == CustomModules.PeOverrideId);
-        return raw is null ? null : CustomModules.NormalizeExamOverride(raw);
+        var oid = CustomModules.OverrideId(sectionId);
+        var raw = list.FirstOrDefault(s => s is not null && s.Id == oid);
+        if (raw is null) return null;
+        var original = _baseCatalog.Templates.FirstOrDefault(t => t.Id == templateId)?.Sections.FirstOrDefault(s => s.Id == sectionId);
+        return CustomModules.NormalizeOverride(sectionId, raw, original);
     }
 
-    public bool SavePeTemplate(string templateId, SectionDef section)
+    public bool SaveSectionTemplate(string templateId, string sectionId, SectionDef section)
     {
-        if (string.IsNullOrWhiteSpace(templateId)) return false;
-        var norm = CustomModules.NormalizeExamOverride(section);
+        if (string.IsNullOrWhiteSpace(templateId) || string.IsNullOrWhiteSpace(sectionId)) return false;
+        var original = _baseCatalog.Templates.FirstOrDefault(t => t.Id == templateId)?.Sections.FirstOrDefault(s => s.Id == sectionId);
+        var norm = CustomModules.NormalizeOverride(sectionId, section, original);
         if (norm is null) return false;
         if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null)
         {
             list = new List<SectionDef>();
             _customTemplateModules[templateId] = list;
         }
-        list.RemoveAll(s => s is not null && s.Id == CustomModules.PeOverrideId);
+        var oid = CustomModules.OverrideId(sectionId);
+        list.RemoveAll(s => s is not null && s.Id == oid);
         list.Add(norm);
         SaveCustomModulesFile();
         RebuildCatalog();
-        AppLog.Action("pe_template_save", $"template={templateId} fields={norm.Fields.Count}");
+        AppLog.Action("section_template_save", $"template={templateId} section={sectionId} fields={norm.Fields.Count}");
         return true;
     }
 
-    public void ResetPeTemplate(string templateId)
+    public void ResetSectionTemplate(string templateId, string sectionId)
     {
         if (!_customTemplateModules.TryGetValue(templateId, out var list) || list is null) return;
-        if (list.RemoveAll(s => s is not null && s.Id == CustomModules.PeOverrideId) > 0)
+        var oid = CustomModules.OverrideId(sectionId);
+        if (list.RemoveAll(s => s is not null && s.Id == oid) > 0)
         {
             if (list.Count == 0) _customTemplateModules.Remove(templateId);
             SaveCustomModulesFile();
             RebuildCatalog();
-            AppLog.Action("pe_template_reset", $"template={templateId}");
+            AppLog.Action("section_template_reset", $"template={templateId} section={sectionId}");
         }
     }
+
+    /// <summary>Backward-compatible PE helpers.</summary>
+    public SectionDef? PeTemplateFor(string templateId) => SectionTemplateFor(templateId, CustomModules.PeSectionId);
+
+    public bool SavePeTemplate(string templateId, SectionDef section) =>
+        SaveSectionTemplate(templateId, CustomModules.PeSectionId, section);
+
+    public void ResetPeTemplate(string templateId) => ResetSectionTemplate(templateId, CustomModules.PeSectionId);
 
     public AppStore()
     {

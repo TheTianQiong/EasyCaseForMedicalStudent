@@ -41,6 +41,38 @@ public sealed partial class EditorPage
         _consultAnswerBox = null;
     }
 
+    /// <summary>Entry card placed between 主诉 and 现病史 for the comprehensive multi-section AI consultation.</summary>
+    private Border BuildAiConsultEntryCard()
+    {
+        var stack = new StackPanel { Spacing = 8 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(Ui.Glyph(Ico.Sparkle, 20, Ui.Brush("M3PrimaryBrush")));
+        head.Children.Add(new TextBlock
+        {
+            Text = "AI 智能问诊",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Ui.Brush("M3OnPrimaryContainerBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        stack.Children.Add(head);
+        stack.Children.Add(Ui.Txt(
+            "围绕主诉一问一答，一次问诊即可采集现病史、专科问诊、既往史、个人史、婚育史/月经史、家族史等内容，问清后按章节草稿一次性写入对应病历字段。",
+            "M3Caption", Ui.Brush("M3OnPrimaryContainerBrush")));
+        var button = Ui.PrimaryButton("开始 AI 智能问诊", (_, _) => App.MainWindow?.OpenConsult(), Ico.Sparkle);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        stack.Children.Add(button);
+        return new Border
+        {
+            Background = Ui.Brush("M3PrimaryContainerBrush"),
+            BorderBrush = Ui.Brush("M3PrimaryBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(20),
+            Padding = new Thickness(16, 14, 16, 14),
+            Child = stack,
+        };
+    }
+
     private async Task ToggleConsultAsync()
     {
         if (_consultOpen)

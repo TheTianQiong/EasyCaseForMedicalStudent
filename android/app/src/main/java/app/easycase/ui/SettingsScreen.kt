@@ -1067,6 +1067,7 @@ private fun SyncDetail(vm: AppViewModel, state: AppState) {
         if (state.lastSyncAt.isNotBlank()) {
             Text("上次同步：${state.lastSyncAt.take(19).replace('T', ' ')} UTC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        OnlineRecordsSection(vm, state)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),

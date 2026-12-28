@@ -12,6 +12,7 @@ public sealed partial class TemplatesPage : Page
     private string _expandedId = "";
     private string _customTemplateId = "";
     private string _examTemplateId = "";
+    private string _examSectionId = "pe";
     private string _examTitle = "体格检查";
     private string _examSubtitle = "";
     private string _examError = "";
@@ -77,6 +78,7 @@ public sealed partial class TemplatesPage : Page
                 return;
             }
             _examTemplateId = "";
+            _examSectionId = "";
         }
         if (_customTemplateId.Length > 0)
         {
@@ -94,7 +96,7 @@ public sealed partial class TemplatesPage : Page
         Root.Children.Add(header);
 
         Root.Children.Add(Ui.SoftPanel(
-            Ui.Body("每个模板包含专属的问诊清单、专科问诊要点、体格检查与专科查体、辅助检查提示、红旗预警与鉴别诊断思路。点击「定制体格检查」可按本院格式修改查体字段、顺序、必填项、一键正常默认值与快捷短语（仅本机生效）；点击「自定义模块」可添加案例摘要、学习收获、带教点评等扩展模块。"),
+            Ui.Body("每个模板包含专属的问诊清单、专科问诊要点、体格检查与专科查体、辅助检查提示、红旗预警与鉴别诊断思路。点击「定制章节模板」可选择任意章节（主诉、现病史、专科问诊、既往史、个人史、婚育史、家族史、生命体征、体格检查、辅助检查、诊断、诊疗计划等）按本院格式修改章节标题、字段名称/类型/顺序/必填/单选多选选项/一键正常默认值与快捷短语（仅本机生效）；点击「自定义模块」可添加案例摘要、学习收获、带教点评等扩展模块。"),
             Ui.Brush("M3PrimaryContainerBrush"), 14, 16));
 
         foreach (var tpl in Store.Catalog.Templates) Root.Children.Add(BuildTemplateCard(tpl));
@@ -145,7 +147,8 @@ public sealed partial class TemplatesPage : Page
         if (tpl.RedFlags.Count > 0) AddMeta($"{tpl.RedFlags.Count} 条红旗预警");
         var customCount = Store.CustomModulesFor(tpl.Id).Count;
         if (customCount > 0) AddMeta($"{customCount} 个自定义模块");
-        if (Store.PeTemplateFor(tpl.Id) is not null) AddMeta("已自定义体格检查");
+        var customizedSections = tpl.Sections.Count(s => !s.Id.StartsWith(CustomModules.Prefix, StringComparison.Ordinal) && Store.SectionTemplateFor(tpl.Id, s.Id) is not null);
+        if (customizedSections > 0) AddMeta($"已定制 {customizedSections} 个章节");
         content.Children.Add(meta);
 
         var buttons = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
@@ -154,7 +157,7 @@ public sealed partial class TemplatesPage : Page
             Store.CreateRecord(tpl.Id);
             App.MainWindow?.OpenEditor();
         }, Ico.Add)));
-        buttons.Children.Add(WithGap(Ui.SecondaryButton("定制体格检查", (_, _) => OpenExamManager(tpl.Id), Ico.Edit)));
+        buttons.Children.Add(WithGap(Ui.SecondaryButton("定制章节模板", (_, _) => OpenExamManager(tpl.Id), Ico.Edit)));
         buttons.Children.Add(WithGap(Ui.SecondaryButton("自定义模块", (_, _) => OpenCustomManager(tpl.Id), Ico.Add)));
         buttons.Children.Add(WithGap(Ui.SecondaryButton(expanded ? "收起详情" : "模板详情", (_, _) => Toggle(tpl.Id))));
         content.Children.Add(buttons);
@@ -175,7 +178,7 @@ public sealed partial class TemplatesPage : Page
             structure.Add(("自定义模块会出现在病历填写页，并在导出的标准病历中位于「诊疗计划」之后、签名之前；某模块留空时不会输出。", true));
             content.Children.Add(DetailBlock("病历结构", accent, structure));
             var detailActions = new WrapPanel();
-            var examBtn = Ui.SecondaryButton("定制体格检查模板", (_, _) => OpenExamManager(tpl.Id), Ico.Edit);
+            var examBtn = Ui.SecondaryButton("定制章节模板", (_, _) => OpenExamManager(tpl.Id), Ico.Edit);
             examBtn.Margin = new Thickness(0, 0, 8, 6);
             detailActions.Children.Add(examBtn);
             var manageBtn = Ui.SecondaryButton("管理自定义模块（案例摘要 / 学习收获 / 带教点评）", (_, _) => OpenCustomManager(tpl.Id), Ico.Add);

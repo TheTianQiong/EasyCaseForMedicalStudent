@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.3.8` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261228009` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.3.9` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261228010` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
-| `android/app/build.gradle.kts` | `versionCode` | `2026122809` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261228009` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.3.8` / `0.3.8(20261228009)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.3.8"` / `20261228009L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `versionCode` | `2026122810` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261228010` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.3.9` / `0.3.9(20261228010)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.3.9"` / `20261228010L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -311,3 +311,18 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - GitHub Release：`v0.3.8`（资产同名，tag 目标 `main`）。
 - Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.3.8` / build `20261228009`，`releaseDate: 2026-12-28`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
 - 校验值同时保存在 `release/checksums-0.3.8.json`。
+
+
+## 17. 0.3.9(20261228010) 发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.3.9-android.zip`（内含 `easycase-0.3.9.apk`，58,179,889 字节） | 33,388,138 | `3d8d326fe6dc57541e8bd4e1a84ca64ddfb57d74cc69458d63088f4ec3f47096` | `173dbb0f48fa1effffdefeb0185b0781` |
+| `easycase-0.3.9-windows-x64.zip`（529 个文件，自包含 x64） | 95,705,645 | `90261dbedf875654e7bc2a4be5a72d1c3171fec88b0d8bb1c33a0ecbeecb8940` | `f0ff4e4c4ce14ac3435b0f1c0050f665` |
+
+- 版本号：`0.3.9(20261228010)`；Android `versionCode=2026122810`；构建日期 2026-12-28（当日第 10 个版本）。
+- 主要变更：修复 Windows「检查更新」点击无反应（移除启动静默检查阻塞、手动检查进度弹窗/可取消/失败原因、10 秒超时 + GitHub Releases 备用源）；两端 AI 智能问诊入口移至主诉与现病史之间并扩展为一次会话采集现病史/专科问诊/既往史/个人史/婚育史/家族史等，分章节草稿一次性写入；现病史引导式采集默认收起；模板定制从体格检查扩展到任意内置章节（`override.<sectionId>`）；同步与备份新增在线病历管理（图表区分仅本地/仅云端/一致/不一致，显示本地与云端修改时间，支持上传/拉取/删除）（详见 `docs/release-notes-0.3.9.md`）。
+- S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.3.9-android.zip`、`.../easycase-0.3.9-windows-x64.zip`。
+- GitHub Release：`v0.3.9`（资产同名，tag 目标 `main`）。
+- Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.3.9` / build `20261228010`，`releaseDate: 2026-12-28`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
+- 校验值同时保存在 `release/checksums-0.3.9.json`。

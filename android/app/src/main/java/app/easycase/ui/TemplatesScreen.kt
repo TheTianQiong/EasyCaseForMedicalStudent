@@ -93,7 +93,7 @@ fun TemplatesScreen(vm: AppViewModel, state: AppState) {
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ) {
                     Text(
-                        "每个模板包含专属的问诊清单、专科问诊要点、体格检查与专科查体、辅助检查提示、红旗预警与鉴别诊断思路。点击「体格检查模板」可按本院格式修改查体条目、顺序、必填项与一键正常默认值（仅本机生效）；模板结构与导出格式两端一致。",
+                        "每个模板包含专属的问诊清单、专科问诊要点、体格检查与专科查体、辅助检查提示、红旗预警与鉴别诊断思路。点击「章节模板」可选择任意章节（主诉、现病史、专科问诊、既往史、个人史、婚育史、家族史、生命体征、体格检查、辅助检查、诊断、诊疗计划等）按本院格式修改标题、字段、顺序、必填、选项与默认值（仅本机生效）；模板结构与导出格式两端一致。",
                         modifier = Modifier.padding(14.dp),
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -104,7 +104,7 @@ fun TemplatesScreen(vm: AppViewModel, state: AppState) {
                     template = tpl,
                     expanded = expandedId == tpl.id,
                     customCount = vm.customModulesFor(tpl.id).size,
-                    peCustomized = vm.peTemplateFor(tpl.id) != null,
+                    customizedCount = tpl.sections.count { !it.id.startsWith(CustomModules.PREFIX) && vm.sectionTemplateFor(tpl.id, it.id) != null },
                     onToggle = { expandedId = if (expandedId == tpl.id) "" else tpl.id },
                     onCreate = { vm.createRecord(tpl.id) },
                     onCustomModules = { customDialogTemplateId = tpl.id },
@@ -127,8 +127,6 @@ fun TemplatesScreen(vm: AppViewModel, state: AppState) {
         ExamTemplateDialog(
             vm = vm,
             template = examTemplate,
-            currentPe = examTemplate.sections.firstOrNull { it.id == "pe" },
-            hasOverride = vm.peTemplateFor(examTemplate.id) != null,
             onDismiss = { examDialogTemplateId = "" },
         )
     }
@@ -140,7 +138,7 @@ private fun TemplateCard(
     template: Template,
     expanded: Boolean,
     customCount: Int,
-    peCustomized: Boolean,
+    customizedCount: Int,
     onToggle: () -> Unit,
     onCreate: () -> Unit,
     onCustomModules: () -> Unit,
@@ -180,7 +178,7 @@ private fun TemplateCard(
                     MetaChip("${template.checklist.count { it.priority == "high" }} 项重点")
                 }
                 if (customCount > 0) MetaChip("$customCount 个自定义模块")
-                if (peCustomized) MetaChip("已自定义体格检查")
+                if (customizedCount > 0) MetaChip("已定制 $customizedCount 个章节")
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onCreate, shape = RoundedCornerShape(12.dp)) {
@@ -200,7 +198,7 @@ private fun TemplateCard(
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onExamTemplate, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Text("体格检查模板")
+                    Text("章节模板")
                 }
                 TextButton(onClick = onCustomModules, contentPadding = PaddingValues(horizontal = 6.dp)) {
                     Text("自定义模块")
@@ -250,12 +248,12 @@ private fun TemplateCard(
                         }
                     }
                     Text(
-                        "点击「体格检查模板」可按不同医院格式修改查体字段、顺序、必填项、正常描述与快捷短语（仅本机生效，可随时恢复默认）；点击「自定义模块」可添加案例摘要、学习收获、带教点评或任意字段模块。两者都会出现在病历填写页并与病历一起导出。",
+                        "点击「章节模板」可选择任意内置章节，按不同医院格式修改章节标题、字段名称/类型/顺序/必填/单选多选选项/正常默认值与快捷短语（仅本机生效，可随时按章节恢复默认）；点击「自定义模块」可添加案例摘要、学习收获、带教点评或任意字段模块。两者都会出现在病历填写页并与病历一起导出。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onExamTemplate, shape = RoundedCornerShape(12.dp)) { Text("定制体格检查模板") }
+                        OutlinedButton(onClick = onExamTemplate, shape = RoundedCornerShape(12.dp)) { Text("定制章节模板") }
                         OutlinedButton(onClick = onCustomModules, shape = RoundedCornerShape(12.dp)) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))

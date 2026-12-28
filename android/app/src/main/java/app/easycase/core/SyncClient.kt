@@ -645,4 +645,130 @@ object SyncService {
             appliedSettingsUpdatedAt = appliedAt,
         )
     }
+    // -------------------------------------------------- online record management
+
+    data class OnlineLoadResult(
+        val remoteRecords: List<CaseRecord>,
+        val remoteDeleted: List<DeletedRecord>,
+        val diff: OnlineDiff,
+    )
+
+    data class OnlineOperationResult(
+        val localRecords: List<CaseRecord>? = null,
+        val localDeleted: List<DeletedRecord>? = null,
+        val remoteRecords: List<CaseRecord> = emptyList(),
+        val remoteDeleted: List<DeletedRecord> = emptyList(),
+        val diff: OnlineDiff = OnlineDiff(),
+        val message: String = "",
+    )
+
+    private fun encodeBackup(records: List<CaseRecord>): String =
+        AppJson.encodeToString(BackupEnvelope.serializer(), BackupEnvelope(records = records, exportedAt = RecordEngine.nowIso()))
+
+    private fun encodeDeletedDoc(deleted: List<DeletedRecord>): String =
+        AppJson.encodeToString(
+            DeletedEnvelope.serializer(),
+            DeletedEnvelope(kind = SyncLogic.KIND_DELETED, updatedAt = RecordEngine.nowIso(), deleted = deleted),
+        )
+
+    private fun requireOnlineClient(config: SyncConfig, secrets: SyncSecrets): RemoteSyncClient {
+        if (config.provider != "webdav" && config.provider != "s3") {
+            throw SyncException("请先在同步与备份中选择并保存同步方式（WebDAV 或 S3）")
+        }
+        return RemoteSyncClient(config, secrets)
+    }
+
+    fun loadOnline(
+        config: SyncConfig,
+        secrets: SyncSecrets,
+        localRecords: List<CaseRecord>,
+        localDeleted: List<DeletedRecord>,
+    ): OnlineLoadResult {
+        val remote = requireOnlineClient(config, secrets)
+        val remoteRecords = parseRecords(remote.getText(SyncLogic.RECORDS_FILE))
+        val remoteDeleted = parseDeleted(remote.getText(SyncLogic.DELETED_FILE))
+        return OnlineLoadResult(
+            remoteRecords = remoteRecords,
+            remoteDeleted = remoteDeleted,
+            diff = OnlineRecordsLogic.compare(localRecords, remoteRecords, localDeleted, remoteDeleted),
+        )
+    }
+
+    fun uploadOnlineRecord(
+        config: SyncConfig,
+        secrets: SyncSecrets,
+        localRecords: List<CaseRecord>,
+        localDeleted: List<DeletedRecord>,
+        recordId: String,
+    ): OnlineOperationResult {
+        val record = localRecords.firstOrNull { it.id == recordId }
+            ?: throw SyncException("本机未找到该病历，无法上传")
+        val remote = requireOnlineClient(config, secrets)
+        val remoteRecords = parseRecords(remote.getText(SyncLogic.RECORDS_FILE))
+        val remoteDeletedText = remote.getText(SyncLogic.DELETED_FILE)
+        val remoteDeleted = parseDeleted(remoteDeletedText)
+        val uploaded = OnlineRecordsLogic.uploadRecord(remoteRecords, remoteDeleted, record)
+        remote.putText(SyncLogic.RECORDS_FILE, encodeBackup(uploaded.records))
+        if (uploaded.deleted != remoteDeleted || (remoteDeletedText.isNullOrBlank() && uploaded.deleted.isNotEmpty())) {
+            remote.putText(SyncLogic.DELETED_FILE, encodeDeletedDoc(uploaded.deleted))
+        }
+        val newLocalDeleted = localDeleted.filter { it.id != recordId }
+        return OnlineOperationResult(
+            localRecords = null,
+            localDeleted = newLocalDeleted,
+            remoteRecords = uploaded.records,
+            remoteDeleted = uploaded.deleted,
+            diff = OnlineRecordsLogic.compare(localRecords, uploaded.records, newLocalDeleted, uploaded.deleted),
+            message = "已上传病历到云端存档",
+        )
+    }
+
+    fun pullOnlineRecord(
+        config: SyncConfig,
+        secrets: SyncSecrets,
+        localRecords: List<CaseRecord>,
+        localDeleted: List<DeletedRecord>,
+        recordId: String,
+    ): OnlineOperationResult {
+        val remote = requireOnlineClient(config, secrets)
+        val remoteRecords = parseRecords(remote.getText(SyncLogic.RECORDS_FILE))
+        val remoteDeleted = parseDeleted(remote.getText(SyncLogic.DELETED_FILE))
+        val cloud = OnlineRecordsLogic.findActiveRemoteRecord(remoteRecords, remoteDeleted, recordId)
+            ?: throw SyncException("云端未找到该病历（可能已被删除），请刷新在线列表")
+        val pulled = OnlineRecordsLogic.pullRecord(localRecords, localDeleted, cloud)
+        return OnlineOperationResult(
+            localRecords = pulled.records,
+            localDeleted = pulled.deleted,
+            remoteRecords = remoteRecords,
+            remoteDeleted = remoteDeleted,
+            diff = OnlineRecordsLogic.compare(pulled.records, remoteRecords, pulled.deleted, remoteDeleted),
+            message = "已从云端拉取病历到本机",
+        )
+    }
+
+    fun deleteOnlineRecord(
+        config: SyncConfig,
+        secrets: SyncSecrets,
+        localRecords: List<CaseRecord>,
+        localDeleted: List<DeletedRecord>,
+        recordId: String,
+        nowIso: String = RecordEngine.nowIso(),
+    ): OnlineOperationResult {
+        val remote = requireOnlineClient(config, secrets)
+        val remoteRecords = parseRecords(remote.getText(SyncLogic.RECORDS_FILE))
+        val remoteDeleted = parseDeleted(remote.getText(SyncLogic.DELETED_FILE))
+        val deleted = OnlineRecordsLogic.deleteRecord(localRecords, remoteRecords, localDeleted, remoteDeleted, recordId, nowIso)
+        // Write the tombstone first, then remove the record, so other devices cannot resurrect it mid-way.
+        remote.putText(SyncLogic.DELETED_FILE, encodeDeletedDoc(deleted.remoteDeleted))
+        remote.putText(SyncLogic.RECORDS_FILE, encodeBackup(deleted.remoteRecords))
+        return OnlineOperationResult(
+            localRecords = deleted.localRecords,
+            localDeleted = deleted.localDeleted,
+            remoteRecords = deleted.remoteRecords,
+            remoteDeleted = deleted.remoteDeleted,
+            diff = OnlineRecordsLogic.compare(deleted.localRecords, deleted.remoteRecords, deleted.localDeleted, deleted.remoteDeleted),
+            message = "已删除该病历（本机与云端均已清理，并写入删除记录）",
+        )
+    }
+
 }

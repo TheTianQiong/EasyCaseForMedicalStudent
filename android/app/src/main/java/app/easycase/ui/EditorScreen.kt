@@ -136,7 +136,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     var showExport by rememberSaveable(record.id) { mutableStateOf(false) }
     var showPreview by rememberSaveable(record.id) { mutableStateOf(false) }
     var patientExpanded by rememberSaveable(record.id) { mutableStateOf(true) }
-    var guideOpen by remember(record.id) { mutableStateOf(record.values["hpi.story"].isNullOrBlank()) }
+    var guideOpen by rememberSaveable(record.id) { mutableStateOf(false) }
     var pendingHpi by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val checklistState = rememberLazyListState()
@@ -399,12 +399,15 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                         guideOpen = guideOpen,
                         onToggleGuide = { guideOpen = !guideOpen },
                         onGenerateHpi = { generateHpi() },
-                        onOpenConsult = { vm.openConsult() },
                     )
+                    // AI 智能问诊入口：位于「主诉」与「现病史」两部分之间，一次采集现病史/专科问诊/既往史等章节。
+                    if (section.id == "chief" && template.sections.any { it.id == "hpi" }) {
+                        AiConsultEntryCard(onOpen = { vm.openConsult() })
+                    }
                 }
                 item(key = "editor-footer") {
                     Text(
-                        "内容修改后自动保存 · 现病史可用「引导式采集」或「AI 智能问诊」成稿 · 右上角 ✨ 打开 AI 助手",
+                        "内容修改后自动保存 · 主诉与现病史之间可打开「AI 智能问诊」一次采集多章节 · 现病史引导式采集默认收起 · 右上角 ✨ 打开 AI 助手",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),
@@ -857,6 +860,43 @@ private fun QuickActions(
 // Section card, guided HPI panel and field renderers
 // ---------------------------------------------------------------------------
 
+/**
+ * Entry card placed between 主诉 and 现病史: one AI consultation session covers HPI, specialist inquiry,
+ * past/personal/reproductive/family history etc., then writes the structured drafts back to the record.
+ */
+@Composable
+private fun AiConsultEntryCard(onOpen: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text("AI 智能问诊", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Text(
+                "围绕主诉一问一答，一次问诊即可采集现病史、专科问诊、既往史、个人史、婚育史/月经史、家族史等内容，问清后按章节草稿一次性写入对应病历字段。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Button(onClick = onOpen, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("开始 AI 智能问诊")
+            }
+        }
+    }
+}
+
 @Composable
 private fun SectionCard(
     vm: AppViewModel,
@@ -868,7 +908,6 @@ private fun SectionCard(
     guideOpen: Boolean,
     onToggleGuide: () -> Unit,
     onGenerateHpi: () -> Unit,
-    onOpenConsult: () -> Unit,
 ) {
     val done = progress.sectionDone[section.id] ?: 0
     val total = progress.sectionTotal[section.id] ?: 0
@@ -937,7 +976,6 @@ private fun SectionCard(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (section.id == "hpi") {
                         ActionChip(if (guideOpen) "收起引导式采集" else "引导式采集", onClick = onToggleGuide)
-                        ActionChip("AI 智能问诊", onClick = onOpenConsult)
                     }
                     if (normalCount > 0) {
                         ActionChip("一键正常", onClick = {
@@ -1086,433 +1124,6 @@ private fun HpiGuidePanel(vm: AppViewModel, catalog: Catalog, record: CaseRecord
                 Text("合成现病史草稿")
             }
         }
-    }
-}
-
-@Composable
-private fun HpiConsultPanel(vm: AppViewModel, state: AppState, record: CaseRecord) {
-    val log = remember(record.values[ConsultLog.KEY]) { ConsultLog.parse(record.values[ConsultLog.KEY]) }
-    val step = state.consultStep
-    var selectedLabel by remember(step) { mutableStateOf("") }
-    var answer by remember(step, selectedLabel) { mutableStateOf("") }
-    var showHistory by rememberSaveable(record.id) { mutableStateOf(false) }
-    var confirmDraft by remember(step) { mutableStateOf(false) }
-    var draftApplied by remember(step) { mutableStateOf(false) }
-    val chief = record.values["chief.complaint"].orEmpty()
-    val selected = step?.options?.firstOrNull { it.label == selectedLabel && it.inputType != "choice" }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.28f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("AI 智能问诊", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        if (log.isEmpty()) "从主诉出发逐步给出问诊方向；点击「直接下一步」选项或填写内容后提交"
-                        else "已记录 ${log.size} 个问诊方向",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(
-                    onClick = { vm.consultRestart() },
-                    enabled = !state.consultBusy && state.apiKey.isNotBlank() && chief.isNotBlank(),
-                ) { Text("重新开始") }
-            }
-
-            if (chief.isBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        "请先填写「主诉」，AI 才能围绕主诉给出针对性的问诊方向。",
-                        modifier = Modifier.padding(10.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Button(onClick = { vm.consultStart() }, enabled = !state.consultBusy, shape = RoundedCornerShape(12.dp)) {
-                    Text("开始智能问诊")
-                }
-            } else {
-                if (log.isNotEmpty()) {
-                    TextButton(
-                        onClick = { showHistory = !showHistory },
-                        contentPadding = PaddingValues(0.dp),
-                    ) {
-                        Text(if (showHistory) "收起问诊记录（${log.size}）" else "查看问诊记录（${log.size}）")
-                    }
-                    if (showHistory) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                log.forEachIndexed { index, entry ->
-                                    Text(
-                                        "${index + 1}. ${entry.question}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text("回答：${entry.answer}", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                when {
-                    state.consultBusy -> {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text(
-                                "AI 正在思考下一个问诊方向…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    state.consultError.isNotBlank() -> {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = CriticalContainer(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                state.consultError,
-                                modifier = Modifier.padding(12.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CriticalColor(),
-                            )
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(
-                                onClick = { if (log.isEmpty()) vm.consultStart() else vm.consultRetry() },
-                                shape = RoundedCornerShape(12.dp),
-                            ) { Text("重试") }
-                            if (state.apiKey.isBlank()) {
-                                OutlinedButton(
-                                    onClick = { vm.navigateTab(Screen.SETTINGS) },
-                                    shape = RoundedCornerShape(12.dp),
-                                ) { Text("去配置 AI") }
-                            }
-                        }
-                    }
-                    step == null -> {
-                        Text(
-                            "点击「开始智能问诊」获取第一个问诊方向。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(onClick = { vm.consultStart() }, enabled = !state.consultBusy, shape = RoundedCornerShape(12.dp)) {
-                            Text("开始智能问诊")
-                        }
-                    }
-                    step.plainText.isNotEmpty() && step.options.isEmpty() && !step.finished -> {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                step.question,
-                                modifier = Modifier.padding(12.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Button(onClick = { vm.consultRetry() }, shape = RoundedCornerShape(12.dp)) {
-                            Text("重试（要求返回选项）")
-                        }
-                    }
-                    step.finished -> {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    "问诊小结",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                                Text(
-                                    step.summary.ifBlank { step.question },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
-                        }
-                        if (step.draft.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        "现病史草稿（AI 生成 · 需核对）",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(step.draft, style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Button(
-                                    onClick = {
-                                        val current = record.values["hpi.story"]?.trim().orEmpty()
-                                        if (current.isNotEmpty() && !draftApplied) {
-                                            confirmDraft = true
-                                        } else {
-                                            vm.consultApplyDraft(step.draft)
-                                            draftApplied = true
-                                        }
-                                    },
-                                    enabled = !state.consultBusy,
-                                    shape = RoundedCornerShape(12.dp),
-                                ) { Text(if (draftApplied) "再次写入现病史" else "写入现病史") }
-                                OutlinedButton(
-                                    onClick = { vm.consultRestart() },
-                                    enabled = !state.consultBusy,
-                                    shape = RoundedCornerShape(12.dp),
-                                ) { Text("重新问诊") }
-                            }
-                            if (draftApplied) {
-                                Text(
-                                    "已写入现病史字段，请在下方现病史文本框中核对修改。",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SuccessColor(),
-                                )
-                            }
-                        } else {
-                            Text(
-                                "AI 认为问诊已较为全面，但未返回现病史草稿。可重新问诊或使用「引导式采集」合成。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = { vm.consultRestart() },
-                                enabled = !state.consultBusy,
-                                shape = RoundedCornerShape(12.dp),
-                            ) { Text("重新问诊") }
-                        }
-                    }
-                    else -> {
-                        if (step.stage.isNotBlank()) {
-                            StatusBadge(
-                                step.stage,
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                        }
-                        Text(step.question, style = MaterialTheme.typography.titleSmall)
-                        if (step.options.isEmpty()) {
-                            Text(
-                                "AI 未给出可点击选项，请重试。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Button(onClick = { vm.consultRetry() }, shape = RoundedCornerShape(12.dp)) { Text("重试") }
-                        }
-                        step.options.forEach { option ->
-                            val isChoice = option.inputType == "choice"
-                            val isSel = selectedLabel == option.label
-                            Surface(
-                                onClick = {
-                                    selectedLabel = option.label
-                                    answer = ""
-                                    if (isChoice) {
-                                        if (!state.consultBusy) vm.consultSubmit(step.question, option.label)
-                                    }
-                                },
-                                enabled = !state.consultBusy,
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
-                                contentColor = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            option.label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        if (isChoice) {
-                                            StatusBadge(
-                                                "直接下一步",
-                                                MaterialTheme.colorScheme.primaryContainer,
-                                                MaterialTheme.colorScheme.onPrimaryContainer,
-                                            )
-                                        }
-                                        if (option.inputType == "number" || option.inputType == "decimal") {
-                                            StatusBadge(
-                                                "数字" + if (option.unit.isNotBlank()) " · ${option.unit}" else "",
-                                                MaterialTheme.colorScheme.secondaryContainer,
-                                                MaterialTheme.colorScheme.onSecondaryContainer,
-                                            )
-                                        }
-                                        if (isSel) {
-                                            Icon(
-                                                if (isChoice) Icons.Rounded.ArrowForward else Icons.Rounded.Check,
-                                                contentDescription = if (isChoice) "直接提交" else "已选择",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                    if (option.hint.isNotBlank()) {
-                                        Text(
-                                            option.hint,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (selected != null) {
-                            val isNum = selected.inputType == "number"
-                            val isDec = selected.inputType == "decimal"
-                            val numeric = isNum || isDec
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("已选择：${selected.label}", style = MaterialTheme.typography.titleSmall)
-                                    if (selected.hint.isNotBlank()) {
-                                        Text(
-                                            selected.hint,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    OutlinedTextField(
-                                        value = answer,
-                                        onValueChange = { v ->
-                                            answer = if (numeric) {
-                                                v.filter { it.isDigit() || (isDec && it == '.') }.take(8)
-                                            } else {
-                                                v.take(600)
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        label = {
-                                            Text(
-                                                if (numeric) "填写数值" + if (selected.unit.isNotBlank()) "（${selected.unit}）" else ""
-                                                else "填写具体内容"
-                                            )
-                                        },
-                                        placeholder = {
-                                            Text(
-                                                selected.placeholder.ifBlank {
-                                                    selected.hint.ifBlank { "请填写患者的实际情况" }
-                                                }
-                                            )
-                                        },
-                                        singleLine = numeric,
-                                        minLines = if (numeric) 1 else 2,
-                                        maxLines = if (numeric) 1 else 5,
-                                        keyboardOptions = if (numeric) {
-                                            KeyboardOptions(keyboardType = if (isNum) KeyboardType.Number else KeyboardType.Decimal)
-                                        } else KeyboardOptions.Default,
-                                        suffix = if (numeric && selected.unit.isNotBlank()) {
-                                            {
-                                                Text(
-                                                    selected.unit,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        } else null,
-                                        shape = RoundedCornerShape(12.dp),
-                                    )
-                                    VoiceInputChip(
-                                        vm = vm,
-                                        enabled = !state.consultBusy,
-                                        onText = { text ->
-                                            answer = if (numeric) text.filter { it.isDigit() || (isDec && it == '.') }.take(8)
-                                            else appendDictation(answer, text).take(600)
-                                        },
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = {
-                                                val raw = answer.trim()
-                                                if (raw.isNotEmpty()) {
-                                                    val value = if (numeric && selected.unit.isNotBlank() && !raw.endsWith(selected.unit)) {
-                                                        "$raw${selected.unit}"
-                                                    } else raw
-                                                    vm.consultSubmit(step.question, value)
-                                                }
-                                            },
-                                            enabled = answer.isNotBlank() && !state.consultBusy,
-                                            shape = RoundedCornerShape(12.dp),
-                                        ) { Text("提交并继续") }
-                                        Text(
-                                            "回答保存在本机病历草稿中，问诊完成后可一键写入现病史",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (step.options.isNotEmpty()) {
-                            Text(
-                                "带「直接下一步」标记的选项点击后直接作为回答提交；其余选项点击后填写内容再提交。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-            Text(
-                "AI 生成的问诊方向与现病史草稿仅供参考，请结合患者实际回答核对后使用。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-
-    if (confirmDraft && step != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDraft = false },
-            title = { Text("替换现病史内容？") },
-            text = { Text("现病史已有内容，AI 生成的草稿会覆盖当前文本。是否继续？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.consultApplyDraft(step.draft)
-                    draftApplied = true
-                    confirmDraft = false
-                }) { Text("替换") }
-            },
-            dismissButton = { TextButton(onClick = { confirmDraft = false }) { Text("取消") } },
-        )
     }
 }
 

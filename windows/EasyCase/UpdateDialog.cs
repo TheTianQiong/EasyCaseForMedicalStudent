@@ -7,37 +7,153 @@ namespace EasyCase;
 /// <summary>Checks release.878624.xyz for updates and drives download / verification / self-replace restart.</summary>
 public static class UpdateDialog
 {
-    private static bool _checking;
+    private static bool _dialogOpen;
+    private static CancellationTokenSource? _activeCts;
 
+    /// <summary>
+    /// Checks for updates. Manual checks always give visible feedback: a progress dialog is shown
+    /// (and cancels any in-flight startup silent check), then the result or a readable error is shown.
+    /// </summary>
     public static async Task CheckAsync(bool silent, string? channel = null)
     {
-        if (_checking) return;
-        _checking = true;
-        try
+        var ch = channel is null ? App.Store.Settings.UpdateChannel : (channel == "beta" ? "beta" : "stable");
+        AppLog.Action("update_check", $"channel={ch} manual={!silent} silent={silent} current={UpdateService.DisplayVersion}");
+        if (_dialogOpen)
         {
-            var ch = channel is null ? App.Store.Settings.UpdateChannel : (channel == "beta" ? "beta" : "stable");
-            AppLog.Action("update_check", $"channel={ch} silent={silent} current={UpdateService.DisplayVersion}");
-            var info = await UpdateService.CheckAsync(ch);
-            AppLog.Info("Update", $"check result available={info.UpdateAvailable} latest={info.LatestVersion} build={info.LatestBuild}");
-            if (!info.UpdateAvailable || info.Download is null)
+            if (!silent)
             {
-                if (!silent)
+                var busyRoot = App.MainWindow?.Content?.XamlRoot;
+                if (busyRoot is not null)
+                {
+                    try { await Ui.AlertAsync("检查更新", "已有更新窗口正在显示，请先完成或关闭当前窗口后再试。"); }
+                    catch { /* another dialog may be closing */ }
+                }
+            }
+            return;
+        }
+
+        try { _activeCts?.Cancel(); } catch { /* previous check already finished */ }
+        var cts = new CancellationTokenSource();
+        _activeCts = cts;
+        var root = App.MainWindow?.Content?.XamlRoot;
+        UpdateInfo? info = null;
+        Exception? error = null;
+        var cancelled = false;
+        var started = Environment.TickCount64;
+
+        if (!silent && root is not null)
+        {
+            var progressText = new TextBlock
+            {
+                Text = $"正在检查更新（当前版本 {UpdateService.DisplayVersion}）…",
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = Ui.Brush("M3OnSurfaceBrush"),
+                Margin = new Thickness(0, 4, 0, 4),
+            };
+            var panel = new StackPanel { Spacing = 10, Width = 360 };
+            panel.Children.Add(new ProgressRing { IsActive = true, Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Left });
+            panel.Children.Add(progressText);
+            panel.Children.Add(Ui.Caption("主更新源连接较慢时会自动切换 GitHub Releases 备用源，通常数秒内完成。"));
+            var progressDialog = new ContentDialog
+            {
+                XamlRoot = root,
+                Title = "检查更新",
+                Content = panel,
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            progressDialog.CloseButtonClick += (_, _) => cts.Cancel();
+            _dialogOpen = true;
+            var showTask = progressDialog.ShowAsync().AsTask();
+            try
+            {
+                info = await UpdateService.CheckAsync(ch, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            progressDialog.Hide();
+            try { await showTask; } catch { /* dialog already closed */ }
+            _dialogOpen = false;
+        }
+        else
+        {
+            try
+            {
+                info = await UpdateService.CheckAsync(ch, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        }
+
+        if (cancelled)
+        {
+            AppLog.Action("update_check_cancel", $"channel={ch} silent={silent} costMs={Environment.TickCount64 - started}");
+            return;
+        }
+        if (error is not null)
+        {
+            AppLog.Error("Update", "check failed", error);
+            if (!silent)
+            {
+                try { await Ui.AlertAsync("检查更新失败", error.Message); }
+                catch { /* ignore dialog failures */ }
+            }
+            return;
+        }
+        if (info is null) return;
+        AppLog.Info("Update", $"check result available={info.UpdateAvailable} latest={info.LatestVersion} build={info.LatestBuild} costMs={Environment.TickCount64 - started}");
+        if (!info.UpdateAvailable || info.Download is null)
+        {
+            if (!silent)
+            {
+                try
                 {
                     await Ui.AlertAsync("检查更新",
                         $"当前已是最新版本 {UpdateService.DisplayVersion}（{(ch == "beta" ? "测试版" : "正式版")}）。\n\n更新渠道可在「设置 → 版本与更新」中切换。");
                 }
-                return;
+                catch { /* ignore dialog failures */ }
             }
+            return;
+        }
+        if (_dialogOpen)
+        {
+            if (!silent)
+            {
+                try { await Ui.AlertAsync("检查更新", $"发现新版本 {info.LatestDisplay}，但已有其他更新窗口正在显示，请稍后重试。"); }
+                catch { /* ignore */ }
+            }
+            return;
+        }
+        _dialogOpen = true;
+        try
+        {
             await ShowAsync(info);
         }
         catch (Exception ex)
         {
-            AppLog.Error("Update", "check failed", ex);
-            if (!silent) await Ui.AlertAsync("检查更新失败", ex.Message);
+            AppLog.Error("Update", "show update dialog failed", ex);
+            if (!silent)
+            {
+                try { await Ui.AlertAsync("检查更新失败", ex.Message); }
+                catch { /* ignore */ }
+            }
         }
         finally
         {
-            _checking = false;
+            _dialogOpen = false;
         }
     }
 

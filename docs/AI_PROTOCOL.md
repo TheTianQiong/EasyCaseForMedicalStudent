@@ -92,48 +92,46 @@
 - `differentials` 同时兼容字符串数组与 `{name,support,against}` 对象数组；`fieldId` 兼容 `fieldId`/`field`；`value` 兼容 `value`/`newValue`；`suggestion` 兼容 `suggestion`/`advice`。
 - 解析器不依赖特定供应商的 `response_format`；若所选模型 JSON 稳定性差，建议降低 temperature（0.1–0.2）或更换模型。
 
-## 6. 现病史智能问诊（`consult`）
+## 6. 综合 AI 智能问诊（`consult`）
 
-- 入口条件：已配置 AI API Key 且已填写主诉（`chief.complaint`）。在病历编辑页点击「AI 智能问诊」进入**独立问诊页面**（Android `ConsultScreen` / Windows `ConsultPage`）；若主诉为空或未配置 Key 则在页面内提示。
-- 上下文：`buildContext(template, record, catalog)`（已隐去身份） + `【主诉】…` + `【当前现病史草稿】`（`record.values["_consult.draft"]`，医学生可手动修改） + `【问诊记录】`（每条形如 `1. 问题：<question>\n   回答：<answer>`，来自 `record.values["_consult.log"]`） + `【已问过的问题】` + 非现病史范围提示。患者姓名、民族、地址、医院、床号、记录者不发送。
+- 入口条件：已配置 AI API Key 且已填写主诉（`chief.complaint`）。病历编辑页的「AI 智能问诊」入口位于**主诉与现病史之间**，点击进入独立问诊页面（Android `ConsultScreen` / Windows `ConsultPage`）；若主诉为空或未配置 Key 则在页面内提示。
+- 采集范围：`ConsultTargets.targets(template, record)` 按模板顺序选取 `hpi`、专科问诊（`*_focus`）、`past`、`personal`、`repro`、`family` 及儿科病史（`peds_family`/`peds_birth`/`peds_feed`/`peds_growth`）字段，排除 `appliesTo="female"` 且患者为男性的字段，排除主诉/生命体征/体格检查/专科查体/辅助检查/诊断/计划；每个目标字段在 user 消息中列出字段 ID、标签、类型、可选项、字段提示、病历已有值与当前草稿。
+- user 消息：`buildContext(template, record, catalog)`（已隐去身份） + `【主诉】…` + `【本次问诊采集范围与当前草稿】`（按章节分组的目标字段清单） + `【当前草稿（JSON…）】`（`_consult.drafts`） + `【问诊记录】`（`_consult.log`） + `【已问过的问题】` + 章节顺序要求与范围外提示。患者姓名、民族、地址、医院、床号、记录者不发送。
 - system 提示要求：
-  1. **一次只问一个现病史问题**：`question` 最多一个问号，禁止“是否……以及……”“有没有……同时……”或一次抛出多个症状/维度；`options` 只是同一问题的回答候选；
-  2. **严格限定现病史**：仅起病时间与诱因、主要症状特点、伴随症状、本次发病后诊治经过、发病以来一般情况；严禁询问或写入既往史（疾病/手术外伤/输血/传染病/过敏/预防接种/长期用药）、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断、鉴别诊断、诊疗计划；回答夹带非现病史信息至多在 `summary` 提醒归入其他章节；
-  3. **避免重复**：对照问诊记录、已问过的问题与草稿，已覆盖要素不得再次询问（含同义改写），每个要素只问一次；“无/否认”后转入下一要素；通常 5–8 个有效问题覆盖主要要素；
+  1. **一次只问一个问题**：`question` 最多一个问号，禁止“是否……以及……”“有没有……同时……”或一次抛出多个维度；`options` 只是同一问题的回答候选；
+  2. **按章节覆盖全部采集范围**：顺序为 现病史 → 专科问诊 → 既往史 → 个人史 → 婚育史/月经史 → 家族史 → 儿科病史（如适用）；不得询问主诉、生命体征、查体、辅助检查、诊断/鉴别诊断/诊疗计划；一次回答明确多个字段时可同时写入多个字段；阴性回答也要写入（“否认/无”）；
+  3. **避免重复并推进章节**：对照问诊记录、已问过的问题与当前草稿，已覆盖要素不得再问（含同义改写）；完成一个章节后进入下一个未覆盖章节；通常 10–20 问，最多 24 问；
   4. **选项两类**：`inputType="choice"` 可直接作为回答（`placeholder` 留空，点击即提交 label）；`inputType="text|number|decimal"` 需补充内容（必须给 `hint`/`placeholder`；数值给 `unit`）；“其他”必须给 `hint`；
-  5. **每轮都输出 `draft`**（即使 `finished=false`）：在【当前现病史草稿】基础上增量更新，尽量保留医学生手动修改的措辞；只写现病史范围内已确认事实，以“患者……”开头，按起病→主要症状→伴随→本次诊治经过→一般情况组织；不得编造，不得写入既往史等非现病史内容；未核实项可标 `【待核实】`；
-  6. 要素基本覆盖或已问 5–8 个有效问题后 `finished=true`、`options=[]`、`question` 简短结束语、`summary` 总结已覆盖/仍待核实及建议在其他章节补充的内容（不写入草稿）。
-- 输出 JSON（每轮均带更新后的 `draft`）：
+  5. **每轮输出 `drafts` 对象**（键为字段 ID，值为该字段完整草稿，即使 `finished=false`）：只允许采集范围内的字段 ID；基于【当前草稿】增量更新，保留医学生手动修改的措辞；`hpi.story` 以“患者……”开头按现病史要素组织；`select/multi` 优先从可选项中选择（多个用“；”分隔）；不得编造或把问句当事实；`finished=true` 时给出已采集字段的完整定稿；
+  6. 采集范围内所有章节核心信息已确认或已问 20–24 问后 `finished=true`、`options=[]`、`question` 简短结束语、`summary` 总结已覆盖/仍待核实及未采集项。
+- 输出 JSON（每轮均带更新后的 `drafts`，保留 `draft` 仅作为旧版兼容/现病史摘要）：
 
 ```json
 {
-  "stage": "起病与诱因",
+  "stage": "既往史 · 过敏史",
   "question": "这一个问题的完整表述（只含一个问号）",
   "options": [
     {"label": "受凉后", "hint": "受凉后起病", "placeholder": "", "inputType": "choice", "unit": ""},
     {"label": "持续时间", "hint": "填写症状已持续多久", "placeholder": "3", "inputType": "number", "unit": "天"},
-    {"label": "疼痛性质", "hint": "描述疼痛的性质", "placeholder": "压榨样、刺痛、胀痛等", "inputType": "text", "unit": ""}
+    {"label": "过敏药物", "hint": "请描述过敏药物及反应", "placeholder": "如：青霉素过敏，皮疹", "inputType": "text", "unit": ""}
   ],
   "finished": false,
   "summary": "",
-  "draft": "基于当前草稿更新后的现病史草稿（每轮都要输出，仅限现病史）"
+  "drafts": {"hpi.story": "现病史完整草稿", "past.allergy": "否认食物及药物过敏史"}
 }
 ```
 
-- 解析（`AiParser.parseConsult` / `AiParser.ParseConsult`）：剥离 ``` 围栏并截取首个 `{` 到最后一个 `}`；`finished` 接受布尔或 `"true"`；读取每轮 `draft`；`options` 兼容 `label/text/title`、`hint/description`、`placeholder/example`、`inputType/input`；`inputType` 归一化为 `choice`（choice/quick/direct/select/boolean/yesno 或含“直接/选择”）/`number`（number/int/integer/含“整数”）/`decimal`（decimal/float/double/含“小数”）/`textarea`/`text`；**兼容启发式**：若选项为未识别的 `text` 且 `hint` 与 `placeholder` 均为空，则视为可直接提交的 `choice`；去重并最多 8 个；非法 JSON 时返回 `plainText` 步骤，UI 提供“重试（要求返回选项）”。
-- 本地质量兜底（`ConsultRules`，Android `ConsultRules` / Windows `ConsultRules`，有单元测试）：
+- 解析（`AiParser.parseConsult` / `AiParser.ParseConsult`）：剥离 ``` 围栏并截取首个 `{` 到最后一个 `}`；`finished` 接受布尔或 `"true"`；优先读取 `drafts` 对象（过滤空键/空值，每个值截断至 4000 字），若为空则回退读取旧 `draft` 作为 `drafts["hpi.story"]`，同时 `ConsultStep.draft = drafts["hpi.story"]`；`options` 兼容 `label/text/title`、`hint/description`、`placeholder/example`、`inputType/input`；`inputType` 归一化为 `choice`（choice/quick/direct/select/boolean/yesno 或含“直接/选择”）/`number`（number/int/integer/含“整数”）/`decimal`（decimal/float/double/含“小数”）/`textarea`/`text`；**兼容启发式**：若选项为未识别的 `text` 且 `hint` 与 `placeholder` 均为空，则视为可直接提交的 `choice`；去重并最多 8 个选项；非法 JSON 时返回 `plainText` 步骤，UI 提供“重试（要求返回选项）”。
+- 本地质量兜底（`ConsultRules` / `ConsultTargets`，两端共享并由单元测试覆盖）：
   - `isCompoundQuestion`：问号数量 > 1 或疑问词（是否/有无/有没有/什么/多久/多少/怎样/哪里…）出现 ≥ 2 次即视为一次多问；
-  - `questionTopic`：按关键词将问题归入现病史维度（诱因 onset / 部位 site / 性质 nature / 程度 severity / 持续时间 duration / 频率 frequency / 放射 radiation / 加重缓解 modify / 本次诊治 treatment / 一般情况 general / 伴随 associated）；
-  - `isDuplicateQuestion`：去标点/常见虚词后比较问题签名（相同、包含且长度比 ≥ 60%）、二元组字符相似度 ≥ 60%，或**属于同一现病史维度**，均视为重复；
-  - 首次命中重复或多问时自动携带【额外要求】重试一次；若重试后仍重复/多问：
-    - 已问 ≥ 4 题或所有内置维度均已覆盖 → 本地生成 `finished=true` 小结（`AutoFinishedSummary`，保留草稿），不再提问；
-    - 已问 < 4 题 → 由 `NextFallbackQuestion` 从内置 9 个现病史维度问题（诱因/部位/性质/程度/持续时间/加重缓解/伴随/本次诊治经过/一般情况）中选择尚未覆盖的一个题目与选项继续；
-  - 问诊记录达到 `MAX_QUESTIONS=8` 时强制结束，避免无限重复循环。
-- 交互与草稿：
-  - `choice` 选项带「直接下一步」标记，单击即把 `{"question": 当前问题, "answer": option.label}` 追加到 `_consult.log` 并请求下一步；
-  - 其余选项点击后出现填写区（数值型数字键盘并过滤字符、自动追加单位）→「提交并继续」提交回答并再次请求；
-  - 独立页面在右侧（Windows）/下方（Android）提供**可编辑现病史草稿**：每轮 AI 返回非空 `draft` 且请求期间用户未手动改动时自动替换并保存到 `_consult.draft`；若用户在请求期间修改草稿则保留用户版本不覆盖；下一轮把当前草稿（含手动修改）作为基础传给模型；
-  - 草稿可手动编辑或语音补充，随时点击「写入现病史并返回病历」写入 `hpi.story`（已有不同内容时二次确认）；「重新问诊」清空 `_consult.log` 与 `_consult.draft` 并重新开始；问诊记录可折叠查看。
+  - `questionTopic`：按关键词归类维度（现病史 onset/site/nature/severity/duration/frequency/radiation/modify/treatment/general/associated，以及 allergy/vaccination/infectious/surgery/family/menstrual/marital/smoking/alcohol/drugs/occupation/medication/past_disease）；
+  - `isDuplicateQuestion`：去标点/虚词后比较签名（相同、包含且长度比 ≥ 60%）、二元组字符相似度 ≥ 60%，或属于同一维度即视为重复；
+  - 首次命中重复或多问时自动携带【额外要求】重试一次；若重试后仍重复/多问：若 `NextFallbackQuestion`（9 个现病史 + 13 个既往史/个人史/婚育史/家族史维度）仍有未覆盖项则改用本地确定问题；否则再用 `ConsultTargets.nextFieldFallback` 按尚未有草稿的目标字段生成问题；均已覆盖或达到 `MAX_QUESTIONS=24` 时生成本地 `finished=true` 小结（`AutoFinishedSummary`）结束；
+- 草稿与写入：
+  - `ConsultTargets.normalizeValue(type, options, raw)` 对 `multi` 按 `；、,，\n` 拆分并匹配选项后按选项顺序用“；”连接，`select` 优先精确/包含匹配选项，未命中保留原文；
+  - `mergeDrafts(requestBase, incoming, current)`：AI 返回的字段仅当该字段当前草稿仍等于请求前快照（用户未在请求期间手动修改）时采用，手动修改的字段始终保留；未知字段 ID 在写入前按目标字段过滤；
+  - `buildApplyUpdates(targets, drafts)` 仅保留目标字段中的非空草稿并归一化；两端应用前列出“已有内容且与草稿不同”的冲突字段并二次确认，随后一次性写入全部非空字段（`hpi.story` 等直接覆盖），同时保存 `_consult.drafts` 与 `_consult.draft`；
+  - 草稿持久化在 `_consult.drafts`（`ConsultDrafts`）；读取时兼容旧版 `_consult.draft` 迁移；「重新问诊」清空 `_consult.log`、`_consult.draft` 与 `_consult.drafts`；问诊记录可折叠查看。
 
 ## 7. 在线 OCR（手写识别）
 

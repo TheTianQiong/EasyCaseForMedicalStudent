@@ -135,7 +135,8 @@
 | `_guide.onsetUnit` | 病程单位：`分钟/小时/天/周/月/年`，空视为 `天` |
 | `_guide.onset` | 起病诱因与具体情况自由文本（兼容 0.1.0 旧数据，如“3天前受凉后”） |
 | `_consult.log` | 智能问诊问答记录的 JSON 数组字符串：`[{"question":"…","answer":"…","topic":"…"}]` |
-| `_consult.draft` | AI 引导式问诊的实时现病史草稿（可手动修改；每轮 AI 更新后同步保存，作为下一轮提问与生成草稿的基础；写入现病史时同步覆盖 `hpi.story`） |
+| `_consult.draft` | 兼容旧版的现病史草稿字段（新版本继续同步写入 `drafts["hpi.story"]` 的值，便于降级兼容） |
+| `_consult.drafts`（0.3.9+） | 分章节 AI 问诊草稿对象 `ConsultDrafts`：`{"fields":{"hpi.story":"…","past.allergy":"…","cardio.symptoms":"…"}}`，键为模板目标字段 ID（现病史、专科问诊、既往史、个人史、婚育史/月经史、家族史等）；读取时若为空则从旧 `_consult.draft` 迁移为 `hpi.story`；写入病历时 `consultApplyDrafts` 按 `ConsultTargets.buildApplyUpdates` 一次性覆盖所有非空字段 |
 
 - `composeHpi` 规则：`onset = (onsetNum 非空 ? onsetNum + (onsetUnit 或 天) + "前" : "") + (onset 原文非空 ? "，" + onset原文 : "")`，整体前加“患者”。
 - 所有以 `_` 开头的键均不参与进度统计、红旗证据文本（`evidenceText` 过滤 `_` 前缀）、AI 病历上下文、文本导出与标准病历版式；仅随本地 `cases.json` 与备份/同步 `records.json` 一起保存。
@@ -212,11 +213,11 @@
 | `settings.json` | AI 非密钥设置、`theme`、`themeColor`、`updateChannel`、`autoCheckUpdate`、`syncSettingsUpdatedAt`、`termsAcceptedVersion`、`lastSyncAt`、`ocrPresetId/ocrBaseUrl/ocrModel`、`voicePresetId/voiceBaseUrl/voiceModel` |
 | `secrets.dat` / `ocr-secret.dat` / `voice-secret.dat` | DPAPI 加密的 AI / OCR / 语音 API Key |
 | `sync.json` / `sync-secrets.dat` | 同步配置（`provider`、WebDAV/S3 地址与开关、`syncApiKeys`）/ DPAPI 加密的 WebDAV 密码与 S3 AK/SK |
-| `custom-modules.json` | 每模板自定义模块与体格检查模板覆盖：`{"<templateId>": [SectionDef, …]}`，其中 `custom.*` 为扩展模块、`override.pe` 为自定义体格检查模板，与内置 catalog 合并后作为有效模板使用 |
+| `custom-modules.json` | 每模板自定义模块与章节模板覆盖：`{"<templateId>": [SectionDef, …]}`，其中 `custom.*` 为扩展模块、`override.<sectionId>` 为对应内置章节（如 `override.pe`、`override.past`、`override.cardio_focus`）的自定义模板，与内置 catalog 合并后作为有效模板使用 |
 | `deleted-records.json` | 本机病历删除墓碑：`[{"id":"…","deletedAt":"…"}]`，同步时与云端 `deleted.json` 合并，防止已删除病历被重新下载 |
 | `ai-usage.json` | 本机 AI 使用统计：`AiUsageDoc`（总调用/成功/失败/输入输出字符/耗时/建议生成与应用数、`modeUsage`、`templateUsage`、`dailyCounts`）；不含任何提问/回复正文或密钥 |
 
-Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）；自定义模块/体格检查覆盖保存在 `catalog.customModules`（JSON：`{"<templateId>": [SectionDef, …]}`，与 Windows `custom-modules.json` 结构一致）；删除墓碑保存在 `sync.deletedRecords`（`List<DeletedRecord>` JSON），AI 使用统计保存在 `ai.usage`（`AiUsageDoc` JSON）。
+Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Keystore AES-GCM 加密（别名 `easycase_ai_key_v1`、`easycase_sync_v1`、`easycase_ocr_key_v1`、`easycase_voice_key_v1`）；自定义模块/章节模板覆盖保存在 `catalog.customModules`（JSON：`{"<templateId>": [SectionDef, …]}`，与 Windows `custom-modules.json` 结构一致）；删除墓碑保存在 `sync.deletedRecords`（`List<DeletedRecord>` JSON），AI 使用统计保存在 `ai.usage`（`AiUsageDoc` JSON）。
 
 ## 10. 自定义模块（模板扩展）
 
@@ -228,14 +229,14 @@ Android 对应保存在 `SharedPreferences("easycase_settings")`，密钥由 Key
 - 内置快捷预设：案例摘要、学习收获、带教点评、空白模块；任一模块可自行增减字段、设置必填、填写提示、示例内容、单位与选项。
 - 导出与 AI：字段值以普通 `values["custom.…"]` 保存，参与 `progress`、`localReview`、`evidenceText` 与 AI 上下文；导出的标准病历中，非空的自定义模块按保存顺序位于「诊疗计划」之后、医师签名之前。删除模块后，既往病历中遗留的 `custom.*` 键保留在 JSON 中，但不再显示或导出。
 
-### 10.1 自定义体格检查模板（`override.pe`）
+### 10.1 自定义章节模板（`override.<sectionId>`）
 
-两端「科室模板 → 定制体格检查」把用户修改后的体格检查章节以 `SectionDef` 形式保存在同一本机 map 中（Android `catalog.customModules` / Windows `custom-modules.json`），条目 ID 固定为 `override.pe`，不写入内置 catalog 文件，不随同步/扫码迁移。结构：`{id:"override.pe", title:"…", subtitle:"…", normalPreset:true, fields:[FieldDef…]}`。
+两端「科室模板 → 定制章节模板」可选择任意内置章节（主诉、现病史、专科问诊、既往史、个人史、婚育史/月经史、家族史、生命体征、体格检查、专科查体、辅助检查、诊断与依据、诊疗计划等），把用户修改后的章节以 `SectionDef` 形式保存在同一本机 map 中（Android `catalog.customModules` / Windows `custom-modules.json`），条目 ID 为 `override.<sectionId>`（旧版 `override.pe` 继续兼容），不写入内置 catalog 文件，不随同步/扫码迁移。结构：`{id:"override.past", title:"…", subtitle:"…", normalPreset:false, fields:[FieldDef…]}`。
 
-- 字段 ID：保留原 `pe.*` ID（如 `pe.general`、`pe.head`、`pe.lungs`、`pe.abdomen`）以便已有病历内容继续绑定；新增字段自动生成 `pe.custom.fN`（冲突时加 `xN` 后缀）。
-- 可编辑属性：`label`（≤40 字）、`type`（`textarea/text/number/decimal/select/multi`，当前 UI 提供前四种）、`required`、`normal`（一键正常默认值，≤1000 字）、`suggestions`（快捷异常短语，≤30 条）、`hint`、`placeholder`、`unit`、`options`、`rows`。
-- 合并：`CustomModules.merge` 用该覆盖替换模板中 `id="pe"` 的内置章节（无则追加），标题/说明/字段顺序均按覆盖内容；`custom.*` 模块仍追加在最后。`MedicalDocumentBuilder` 的体格检查居中标题取覆盖后的 `pe.title`（默认「体格检查」）。
-- 恢复默认：删除该模板的 `override.pe` 条目，重新合并内置 `PE_FIELDS`；已有病历中遗留的旧/自定义字段值保留在 JSON 中但不再显示/导出，恢复默认字段后按原 ID 重新显示。
+- 字段 ID：保留原字段 ID（如 `pe.general`、`past.health`、`cardio.symptoms`）以便已有病历内容继续绑定；新增字段自动生成 `<sectionId>.custom.fN`（冲突时加 `xN` 后缀；PE 兼容 `pe.custom.fN`）。
+- 可编辑属性：`label`（≤40 字）、`type`（`textarea/text/number/decimal/date/select/multi/computed`）、`required`、`normal`（一键正常/默认值，≤1000 字）、`suggestions`（快捷短语，≤30 条）、`hint`、`placeholder`、`unit`、`options`、`rows`；原有字段的 `appliesTo/warnLow/warnHigh` 以及 `computed` 字段的 `formula` 在字段 ID 未变时由 `normalizeOverride(sectionId, section, original)` 自动保留。
+- 合并：`CustomModules.merge` 先规范化全部 `override.*`，再用覆盖替换模板中同 `sectionId` 的内置章节（模板中不存在的章节追加）；`custom.*` 模块仍追加在最后。标题/说明/字段顺序均按覆盖内容，导出、填写页、进度、质控与 AI 上下文读取合并后的有效模板。
+- 恢复默认：删除该模板对应 `override.<sectionId>` 条目，重新合并内置章节；已有病历中遗留的旧/自定义字段值保留在 JSON 中但不再显示/导出，恢复默认字段后按原 ID 重新显示。
 
 
 ## 运行日志格式

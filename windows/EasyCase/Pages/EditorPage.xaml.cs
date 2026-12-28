@@ -102,7 +102,7 @@ public sealed partial class EditorPage : Page
         _fieldAnchors.Clear();
         _sectionCards.Clear();
         _sectionCounters.Clear();
-        _guideOpen = string.IsNullOrWhiteSpace(RecordEngine.ValueOf(_record.Values, "hpi.story"));
+        _guideOpen = false;
         ResetConsultIfRecordChanged();
 
         RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -299,11 +299,14 @@ public sealed partial class EditorPage : Page
             var card = BuildSectionCard(section, i);
             _sectionCards[section.Id] = card;
             _formPanel.Children.Add(card);
+            // AI 智能问诊入口：位于「主诉」与「现病史」两部分之间，一次采集现病史/专科问诊/既往史等章节。
+            if (section.Id == "chief" && _template.Sections.Any(x => x.Id == "hpi"))
+                _formPanel.Children.Add(BuildAiConsultEntryCard());
         }
 
         _formPanel.Children.Add(new TextBlock
         {
-            Text = "内容修改后自动保存 · 左侧目录可快速定位 · 右上角可切换 AI 面板显示 / 隐藏",
+            Text = "内容修改后自动保存 · 主诉与现病史之间可打开「AI 智能问诊」一次采集多章节 · 现病史引导式采集默认收起 · 左侧目录可快速定位 · 右上角可切换 AI 面板",
             FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"), Margin = new Thickness(4, 2, 0, 0),
         });
     }
@@ -635,7 +638,6 @@ public sealed partial class EditorPage : Page
                 _guideOpen = !_guideOpen;
                 RebuildFormPreservingScroll();
             }, Ico.Edit));
-            actions.Children.Add(Ui.ActionChip("AI 智能问诊", (_, _) => App.MainWindow?.OpenConsult(), Ico.Sparkle));
         }
         if (normalFields.Count > 0)
         {

@@ -322,7 +322,14 @@ public sealed class ConsultStep
     public bool Finished { get; set; }
     public string Summary { get; set; } = "";
     public string Draft { get; set; } = "";
+    public Dictionary<string, string> Drafts { get; set; } = new();
     public string PlainText { get; set; } = "";
+}
+
+/// <summary>Structured multi-section consultation drafts keyed by field id (e.g. hpi.story / past.allergy / cardio.symptoms).</summary>
+public sealed class ConsultDrafts
+{
+    public Dictionary<string, string> Fields { get; set; } = new();
 }
 
 // ---------------------------------------------------------------------------

@@ -39,17 +39,61 @@ public static class UpdateService
 {
     public const string ReleaseBase = "https://release.878624.xyz";
     public const string AppId = "easycase";
-    public const string CurrentVersion = "0.3.8";
-    public const long CurrentBuild = 20261228009L;
+    public const string CurrentVersion = "0.3.9";
+    public const long CurrentBuild = 20261228010L;
 
     public static string DisplayVersion => $"{CurrentVersion}({CurrentBuild})";
+
+    public const string GitHubRepo = "TheTianQiong/EasyCaseForMedicalStudent";
+    private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(10);
 
     public static async Task<UpdateInfo> CheckAsync(string channel = "stable", CancellationToken ct = default)
     {
         var ch = channel == "beta" ? "beta" : "stable";
+        Exception? primaryError = null;
+        try
+        {
+            return await CheckReleaseApiAsync(ch, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            primaryError = ex;
+            AppLog.Warn("Update", $"primary check failed, trying GitHub fallback: {ex.Message}");
+        }
+        try
+        {
+            return await CheckGitHubAsync(ch, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Update", $"github fallback failed: {ex.Message}");
+            throw new InvalidOperationException(
+                $"检查更新失败：无法连接更新服务（主源：{FriendlyError(primaryError)}；备用源：{FriendlyError(ex)}）。请检查网络后重试。", primaryError ?? ex);
+        }
+    }
+
+    private static string FriendlyError(Exception? ex)
+    {
+        if (ex is null) return "未知错误";
+        if (ex is TaskCanceledException or OperationCanceledException) return "连接超时";
+        if (ex is HttpRequestException http) return http.StatusCode is { } code ? $"HTTP {(int)code}" : (http.Message.Length > 0 ? http.Message : "网络不可用");
+        return ex.Message.Length > 60 ? ex.Message[..60] : ex.Message;
+    }
+
+    private static async Task<UpdateInfo> CheckReleaseApiAsync(string ch, CancellationToken ct)
+    {
         var url = $"{ReleaseBase}/api/v1/check?app={AppId}&platform=windows&channel={ch}" +
                   $"&currentVersion={Uri.EscapeDataString(CurrentVersion)}&currentBuild={CurrentBuild}";
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var http = new HttpClient { Timeout = CheckTimeout };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("EasyCase/" + CurrentVersion);
         using var response = await http.GetAsync(url, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
@@ -92,6 +136,115 @@ public static class UpdateService
         if (info.Downloads.Count == 0 && info.Download is not null) info.Downloads.Add(info.Download);
         if (info.Download is null && info.Downloads.Count > 0) info.Download = info.Downloads[0];
         return info;
+    }
+
+    /// <summary>Fallback when release.878624.xyz is unreachable: reads GitHub Releases API (assets expose sha256 digest).</summary>
+    private static async Task<UpdateInfo> CheckGitHubAsync(string ch, CancellationToken ct)
+    {
+        var url = ch == "beta"
+            ? $"https://api.github.com/repos/{GitHubRepo}/releases?per_page=10"
+            : $"https://api.github.com/repos/{GitHubRepo}/releases/latest";
+        using var http = new HttpClient { Timeout = CheckTimeout };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("EasyCase/" + CurrentVersion);
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        using var response = await http.GetAsync(url, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"GitHub Releases 返回 HTTP {(int)response.StatusCode}");
+        using var doc = JsonDocument.Parse(text);
+        JsonElement release;
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        {
+            var found = false;
+            release = default;
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                if (item.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) continue;
+                release = item;
+                found = true;
+                break;
+            }
+            if (!found) throw new InvalidOperationException("GitHub 暂无可用的发布版本");
+        }
+        else
+        {
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("draft", out var isDraft) && isDraft.ValueKind == JsonValueKind.True)
+                throw new InvalidOperationException("GitHub 暂无正式发布版本");
+            release = doc.RootElement;
+        }
+        var tag = release.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
+        var name = release.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+        var version = tag.TrimStart('v', 'V');
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(name, @"\d+\.\d+\.\d+");
+            version = match.Success ? match.Value : "";
+        }
+        if (string.IsNullOrWhiteSpace(version)) throw new InvalidOperationException("GitHub 发布版本格式无法识别");
+        long build = 0;
+        var bodyText = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? "" : "";
+        var buildMatch = System.Text.RegularExpressions.Regex.Match(name + " " + bodyText, @"\((\d{11,})\)");
+        if (buildMatch.Success) long.TryParse(buildMatch.Groups[1].Value, out build);
+        // Compare with current build first; fall back to semantic version when build is absent.
+        var updateAvailable = build > 0
+            ? build > CurrentBuild
+            : CompareSemver(version, CurrentVersion) > 0;
+        var info = new UpdateInfo
+        {
+            UpdateAvailable = updateAvailable,
+            Channel = ch,
+            LatestVersion = version,
+            LatestBuild = build,
+            ForceUpdate = false,
+            MinSupportedVersion = "0.1.0",
+            ReleaseDate = release.TryGetProperty("published_at", out var pub) && pub.GetString() is { Length: >= 10 } published ? published[..10] : "",
+            Notes = bodyText.Trim(),
+        };
+        var expectedAsset = $"easycase-{version}-windows-x64.zip";
+        if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var asset in assets.EnumerateArray())
+            {
+                if (asset.ValueKind != JsonValueKind.Object) continue;
+                var assetName = asset.TryGetProperty("name", out var an) ? an.GetString() ?? "" : "";
+                if (!assetName.Equals(expectedAsset, StringComparison.OrdinalIgnoreCase)) continue;
+                var digest = asset.TryGetProperty("digest", out var dg) ? dg.GetString() ?? "" : "";
+                var sha256 = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest[7..].Trim() : "";
+                var dl = new UpdateDownload
+                {
+                    Url = asset.TryGetProperty("browser_download_url", out var bu) ? bu.GetString() ?? "" : "",
+                    Sha256 = sha256,
+                    Md5 = "",
+                    Size = asset.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var szv) ? szv : 0,
+                    Label = "GitHub Releases",
+                };
+                if (!string.IsNullOrWhiteSpace(dl.Url))
+                {
+                    info.Download = dl;
+                    info.Downloads.Add(dl);
+                }
+            }
+        }
+        if (info.Download is null)
+        {
+            // Release exists but no matching asset (e.g. still uploading): report as no update rather than crashing.
+            info.UpdateAvailable = false;
+        }
+        return info;
+    }
+
+    private static int CompareSemver(string a, string b)
+    {
+        var pa = a.Split('.');
+        var pb = b.Split('.');
+        for (var i = 0; i < Math.Max(pa.Length, pb.Length); i++)
+        {
+            var va = i < pa.Length && int.TryParse(pa[i], out var x) ? x : 0;
+            var vb = i < pb.Length && int.TryParse(pb[i], out var y) ? y : 0;
+            if (va != vb) return va.CompareTo(vb);
+        }
+        return 0;
     }
 
     public static async Task<string> DownloadAsync(IReadOnlyList<UpdateDownload> downloads, string version,

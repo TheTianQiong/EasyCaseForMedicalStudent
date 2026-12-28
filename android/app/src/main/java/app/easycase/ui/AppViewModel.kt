@@ -16,8 +16,10 @@ import app.easycase.core.AiUsageDoc
 import app.easycase.core.AppVersion
 import app.easycase.core.ConsultLog
 import app.easycase.core.ConsultRules
+import app.easycase.core.ConsultTargets
 import app.easycase.core.CustomModules
 import app.easycase.core.LocalStore
+import app.easycase.core.OnlineDiff
 import app.easycase.core.OnlineOcrClient
 import app.easycase.core.QrSync
 import app.easycase.core.RecordEngine
@@ -85,11 +87,17 @@ data class AppState(
     val syncMessage: String = "",
     val syncError: String = "",
     val lastSyncAt: String = "",
+    // Online record management (同步与备份 → 在线病历管理)
+    val onlineBusy: Boolean = false,
+    val onlineLoaded: Boolean = false,
+    val onlineDiff: OnlineDiff = OnlineDiff(),
+    val onlineMessage: String = "",
+    val onlineError: String = "",
     // AI guided HPI consultation
     val consultStep: ConsultStep? = null,
     val consultBusy: Boolean = false,
     val consultError: String = "",
-    val consultDraft: String = "",
+    val consultDrafts: Map<String, String> = emptyMap(),
     // Online OCR (handwriting) & voice input
     val ocrSettings: ToolSettings = ToolSettings(),
     val ocrApiKey: String = "",
@@ -195,30 +203,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun customModulesFor(templateId: String): List<SectionDef> =
         rawSections(templateId).filter { it.id.startsWith(CustomModules.PREFIX) }
 
-    /** Local override of the built-in 体格检查 template for one department template (null = use built-in default). */
-    fun peTemplateFor(templateId: String): SectionDef? =
-        rawSections(templateId).firstOrNull { it.id == CustomModules.PE_OVERRIDE_ID }
-            ?.let { CustomModules.normalizeExamOverride(it) }
+    /** Local override of one built-in template section (null = use built-in default). */
+    fun sectionTemplateFor(templateId: String, sectionId: String): SectionDef? {
+        val oid = CustomModules.overrideId(sectionId)
+        val original = baseCatalog.templates.firstOrNull { it.id == templateId }?.sections?.firstOrNull { it.id == sectionId }
+        return rawSections(templateId).firstOrNull { it.id == oid }
+            ?.let { CustomModules.normalizeOverride(sectionId, it, original) }
+    }
 
-    fun savePeTemplate(templateId: String, section: SectionDef): Boolean {
-        val norm = CustomModules.normalizeExamOverride(section) ?: return false
-        val raw = rawSections(templateId).filter { it.id != CustomModules.PE_OVERRIDE_ID } + norm
+    fun saveSectionTemplate(templateId: String, sectionId: String, section: SectionDef): Boolean {
+        if (sectionId.isBlank()) return false
+        val original = baseCatalog.templates.firstOrNull { it.id == templateId }?.sections?.firstOrNull { it.id == sectionId }
+        val norm = CustomModules.normalizeOverride(sectionId, section, original) ?: return false
+        val oid = CustomModules.overrideId(sectionId)
+        val raw = rawSections(templateId).filter { it.id != oid } + norm
         customModules = customModules + (templateId to raw)
         store.saveCustomModules(customModules)
         rebuildCatalog()
-        AppLog.action("pe_template_save", "template=$templateId fields=${norm.fields.size}")
-        showMessage("已保存体格检查模板（仅本机生效）")
+        AppLog.action("section_template_save", "template=$templateId section=$sectionId fields=${norm.fields.size}")
+        showMessage("已保存「${norm.title}」章节模板（仅本机生效）")
         return true
     }
 
-    fun resetPeTemplate(templateId: String) {
-        val raw = rawSections(templateId).filter { it.id != CustomModules.PE_OVERRIDE_ID }
+    fun resetSectionTemplate(templateId: String, sectionId: String) {
+        val oid = CustomModules.overrideId(sectionId)
+        val raw = rawSections(templateId).filter { it.id != oid }
         customModules = if (raw.isEmpty()) customModules - templateId else customModules + (templateId to raw)
         store.saveCustomModules(customModules)
         rebuildCatalog()
-        AppLog.action("pe_template_reset", "template=$templateId")
-        showMessage("已恢复默认体格检查模板")
+        AppLog.action("section_template_reset", "template=$templateId section=$sectionId")
+        showMessage("已恢复默认章节模板")
     }
+
+    /** Backward-compatible PE helpers. */
+    fun peTemplateFor(templateId: String): SectionDef? = sectionTemplateFor(templateId, CustomModules.PE_SECTION_ID)
+
+    fun savePeTemplate(templateId: String, section: SectionDef): Boolean =
+        saveSectionTemplate(templateId, CustomModules.PE_SECTION_ID, section)
+
+    fun resetPeTemplate(templateId: String) = resetSectionTemplate(templateId, CustomModules.PE_SECTION_ID)
 
     fun saveCustomModule(templateId: String, section: SectionDef) {
         val fallback = "m" + System.currentTimeMillis().toString(36)
@@ -227,7 +250,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             id = CustomModules.PREFIX + nextModuleKey(existingIds),
         )
         val norm = CustomModules.normalize(draft, fallback) ?: return
-        val overrides = rawSections(templateId).filter { it.id == CustomModules.PE_OVERRIDE_ID }
+        val overrides = rawSections(templateId).filter { it.id.startsWith(CustomModules.OVERRIDE_PREFIX) }
         val list = overrides + (customModulesFor(templateId).filter { it.id != norm.id } + norm)
         customModules = customModules + (templateId to list)
         store.saveCustomModules(customModules)
@@ -237,7 +260,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteCustomModule(templateId: String, sectionId: String) {
-        val overrides = rawSections(templateId).filter { it.id == CustomModules.PE_OVERRIDE_ID }
+        val overrides = rawSections(templateId).filter { it.id.startsWith(CustomModules.OVERRIDE_PREFIX) }
         val list = overrides + customModulesFor(templateId).filter { it.id != sectionId }
         customModules = if (list.isEmpty()) customModules - templateId else customModules + (templateId to list)
         store.saveCustomModules(customModules)
@@ -269,14 +292,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.screen == Screen.EDITOR || _state.value.screen == Screen.CONSULT) {
             if (_state.value.screen == Screen.CONSULT) {
                 consultDraftJob?.cancel()
-                persistConsultDraft(_state.value.consultDraft)
+                persistConsultDrafts(_state.value.consultDrafts)
             }
             flushSave()
             _state.update {
                 it.copy(
                     screen = screen, current = null, aiReport = null, aiStale = false,
                     aiChat = emptyList(), aiError = "", aiBusy = "",
-                    consultStep = null, consultBusy = false, consultError = "", consultDraft = "",
+                    consultStep = null, consultBusy = false, consultError = "", consultDrafts = emptyMap(),
                     records = it.records.sortedByDescending { r -> r.updatedAt },
                 )
             }
@@ -303,7 +326,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 screen = Screen.CONSULT,
-                consultDraft = record.values[ConsultLog.DRAFT_KEY].orEmpty(),
+                consultDrafts = ConsultLog.loadDrafts(record.values[ConsultLog.DRAFTS_KEY], record.values[ConsultLog.DRAFT_KEY]),
                 consultError = "",
             )
         }
@@ -312,9 +335,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeConsult() {
         if (_state.value.screen != Screen.CONSULT) return
-        AppLog.action("consult_close", "draftLen=${_state.value.consultDraft.length}")
+        AppLog.action("consult_close", "draftFields=${_state.value.consultDrafts.count { it.value.isNotBlank() }} draftLen=${_state.value.consultDrafts.values.sumOf { it.length }}")
         consultDraftJob?.cancel()
-        persistConsultDraft(_state.value.consultDraft)
+        persistConsultDrafts(_state.value.consultDrafts)
         flushSave()
         _state.update { it.copy(screen = Screen.EDITOR, consultError = "") }
     }
@@ -346,7 +369,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 records = listOf(record) + it.records,
                 current = record,
                 aiReport = null, aiStale = false, aiChat = emptyList(), aiError = "", aiBusy = "",
-                consultStep = null, consultBusy = false, consultError = "",
+                consultStep = null, consultBusy = false, consultError = "", consultDrafts = emptyMap(),
             )
         }
         persistNow(_state.value.records)
@@ -360,7 +383,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 screen = Screen.EDITOR, current = record, aiReport = null, aiStale = false,
                 aiChat = emptyList(), aiError = "", aiBusy = "",
-                consultStep = null, consultBusy = false, consultError = "",
+                consultStep = null, consultBusy = false, consultError = "", consultDrafts = emptyMap(),
             )
         }
         AppLog.action("record_open", "record=${LogRedactor.shortId(record.id)} template=${record.templateId}")
@@ -1112,6 +1135,131 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ------------------------------------------------- online record management
+
+    private var onlineRemoteRecords: List<CaseRecord> = emptyList()
+    private var onlineRemoteDeleted: List<DeletedRecord> = emptyList()
+
+    private fun onlineConfigError(config: SyncConfig): String? =
+        if (config.provider == "webdav" || config.provider == "s3") null
+        else "请先选择并保存同步方式（WebDAV 或 S3）"
+
+    fun refreshOnline() {
+        val s = _state.value
+        if (s.onlineBusy) return
+        val config = s.syncConfig
+        val cfgError = onlineConfigError(config)
+        if (cfgError != null) {
+            _state.update { it.copy(onlineError = cfgError, onlineMessage = "") }
+            return
+        }
+        val localRecords = s.records
+        val localDeleted = deletedRecords
+        AppLog.action("online_refresh", "provider=${config.provider} local=${localRecords.size}")
+        _state.update { it.copy(onlineBusy = true, onlineError = "", onlineMessage = "") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val secrets = store.loadSyncSecrets()
+                    SyncService.loadOnline(config, secrets, localRecords, localDeleted)
+                }
+            }
+            result.onSuccess { r ->
+                onlineRemoteRecords = r.remoteRecords
+                onlineRemoteDeleted = r.remoteDeleted
+                AppLog.info(
+                    "Online",
+                    "refresh success local=${localRecords.size} localOnly=${r.diff.localOnly} cloudOnly=${r.diff.cloudOnly} same=${r.diff.same} different=${r.diff.different}",
+                )
+                val msg = "已加载在线病历：共 ${r.diff.total} 份（仅本地 ${r.diff.localOnly} · 仅云端 ${r.diff.cloudOnly} · 一致 ${r.diff.same} · 不一致 ${r.diff.different}）"
+                _state.update {
+                    it.copy(
+                        onlineBusy = false,
+                        onlineLoaded = true,
+                        onlineDiff = r.diff,
+                        onlineMessage = msg,
+                        onlineError = "",
+                    )
+                }
+                showMessage(msg)
+            }.onFailure { e ->
+                AppLog.error("Online", "refresh failed provider=${config.provider}", e)
+                _state.update {
+                    it.copy(onlineBusy = false, onlineError = "加载在线病历失败：${e.message ?: "网络不可用"}")
+                }
+            }
+        }
+    }
+
+    private fun runOnlineOperation(
+        actionName: String,
+        recordId: String,
+        block: (SyncConfig, SyncSecrets, List<CaseRecord>, List<DeletedRecord>) -> SyncService.OnlineOperationResult,
+    ) {
+        val s = _state.value
+        if (s.onlineBusy) return
+        val config = s.syncConfig
+        val cfgError = onlineConfigError(config)
+        if (cfgError != null) {
+            _state.update { it.copy(onlineError = cfgError, onlineMessage = "") }
+            return
+        }
+        val localRecords = s.records
+        val localDeleted = deletedRecords
+        AppLog.action(actionName, "record=${LogRedactor.shortId(recordId)} provider=${config.provider}")
+        _state.update { it.copy(onlineBusy = true, onlineError = "", onlineMessage = "") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val secrets = store.loadSyncSecrets()
+                    block(config, secrets, localRecords, localDeleted)
+                }
+            }
+            result.onSuccess { r ->
+                val nextRecords = (r.localRecords ?: localRecords).sortedByDescending { it.updatedAt }
+                val nextDeleted = r.localDeleted ?: localDeleted
+                if (r.localRecords != null) {
+                    runCatching { store.saveCases(nextRecords) }
+                }
+                if (nextDeleted != localDeleted) {
+                    deletedRecords = nextDeleted
+                    runCatching { store.saveDeletedRecords(nextDeleted) }
+                }
+                onlineRemoteRecords = r.remoteRecords
+                onlineRemoteDeleted = r.remoteDeleted
+                AppLog.info(
+                    "Online",
+                    "$actionName success record=${LogRedactor.shortId(recordId)} local=${nextRecords.size} localOnly=${r.diff.localOnly} cloudOnly=${r.diff.cloudOnly} same=${r.diff.same} different=${r.diff.different}",
+                )
+                _state.update { st ->
+                    st.copy(
+                        onlineBusy = false,
+                        onlineLoaded = true,
+                        onlineDiff = r.diff,
+                        onlineMessage = r.message,
+                        onlineError = "",
+                        records = nextRecords,
+                    )
+                }
+                showMessage(r.message)
+            }.onFailure { e ->
+                AppLog.error("Online", "$actionName failed record=${LogRedactor.shortId(recordId)} provider=${config.provider}", e)
+                _state.update {
+                    it.copy(onlineBusy = false, onlineError = "操作失败：${e.message ?: "网络不可用"}")
+                }
+            }
+        }
+    }
+
+    fun uploadOnlineRecord(recordId: String) =
+        runOnlineOperation("online_upload", recordId) { c, s, l, d -> SyncService.uploadOnlineRecord(c, s, l, d, recordId) }
+
+    fun pullOnlineRecord(recordId: String) =
+        runOnlineOperation("online_pull", recordId) { c, s, l, d -> SyncService.pullOnlineRecord(c, s, l, d, recordId) }
+
+    fun deleteOnlineRecord(recordId: String) =
+        runOnlineOperation("online_delete", recordId) { c, s, l, d -> SyncService.deleteOnlineRecord(c, s, l, d, recordId) }
+
     /** Applies non-secret settings from a PC-generated QR sync code (ECASE1:...). Returns a summary message. */
     fun applyQrSync(raw: String): String {
         AppLog.action("qr_sync_apply", "chars=${raw.length}")
@@ -1226,19 +1374,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // -------------------------------------------------------- AI guided consultation
 
-    private fun persistConsultDraft(draft: String) {
+    private fun persistConsultDrafts(drafts: Map<String, String>) {
         val current = _state.value.current ?: return
-        if (current.values[ConsultLog.DRAFT_KEY].orEmpty() == draft) return
-        mutateCurrent { it.copy(values = it.values + (ConsultLog.DRAFT_KEY to draft)) }
+        val clean = drafts.filterKeys { it.isNotBlank() }.filterValues { it.isNotBlank() }.mapValues { it.value.take(4000) }
+        val oldStored = ConsultLog.parseDrafts(current.values[ConsultLog.DRAFTS_KEY])
+        val oldHpi = current.values[ConsultLog.DRAFT_KEY].orEmpty()
+        val newHpi = clean["hpi.story"].orEmpty()
+        if (oldStored == clean && oldHpi == newHpi) return
+        val encoded = ConsultLog.encodeDrafts(clean)
+        mutateCurrent {
+            it.copy(values = it.values + (ConsultLog.DRAFTS_KEY to encoded) + (ConsultLog.DRAFT_KEY to newHpi))
+        }
     }
 
-    fun consultUpdateDraft(text: String) {
-        if (_state.value.screen != Screen.CONSULT) return
-        _state.update { it.copy(consultDraft = text) }
+    fun consultUpdateDraft(fieldId: String, text: String) {
+        if (_state.value.screen != Screen.CONSULT || fieldId.isBlank()) return
+        val next = _state.value.consultDrafts.toMutableMap()
+        next[fieldId] = text.take(4000)
+        _state.update { it.copy(consultDrafts = next) }
         consultDraftJob?.cancel()
         consultDraftJob = viewModelScope.launch {
             delay(450)
-            persistConsultDraft(_state.value.consultDraft)
+            persistConsultDrafts(_state.value.consultDrafts)
         }
     }
 
@@ -1246,8 +1403,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val record = s.current ?: return
         val template = templateFor(record.templateId) ?: return
-        val draftAtRequest = s.consultDraft
-        AppLog.info("Consult", "request_next record=${LogRedactor.shortId(record.id)} asked=${log.size} retry=${retryHint.isNotBlank()} draftLen=${draftAtRequest.length}")
+        val draftAtRequest = s.consultDrafts
+        val targets = ConsultTargets.targets(template, record)
+        val targetIds = targets.map { it.fieldId }.toSet()
+        AppLog.info("Consult", "request_next record=${LogRedactor.shortId(record.id)} asked=${log.size} retry=${retryHint.isNotBlank()} draftFields=${draftAtRequest.count { it.value.isNotBlank() }}")
         val messages = AiPrompts.consultMessages(template, record, s.catalog, log, draftAtRequest, retryHint)
         val settings = s.aiSettings
         val key = s.apiKey
@@ -1274,36 +1433,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         // 模型重复提问或一次问了多个问题时，自动要求重试一次（仅一问、且不重复）。
                         val retryMessages = AiPrompts.consultMessages(
                             template, record, s.catalog, log, draftAtRequest,
-                            "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿；如果现病史要素已基本覆盖，请直接 finished=true，不要继续重复提问。",
+                            "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过的单一问题（按现病史→专科问诊→既往史→个人史→婚育史/月经史→家族史顺序推进），并更新 drafts；如果采集范围内章节已覆盖，请直接 finished=true，不要继续重复提问。",
                         )
                         content = consultChat(retryMessages)
                         step = AiParser.parseConsult(content)
                     }
                     if (!step.finished) {
                         val stillBad = ConsultRules.needsRetry(step.question, asked)
-                        val draftForStep = step.draft.trim().ifEmpty { draftAtRequest }
+                        val draftForStep = draftAtRequest.filterValues { it.isNotBlank() } + step.drafts.filterValues { it.isNotBlank() }
                         val fallback = if (stillBad) ConsultRules.nextFallbackQuestion(asked) else null
+                        val fieldFallback = if (stillBad && fallback == null) ConsultTargets.nextFieldFallback(targets, draftForStep, asked) else null
+                        val nextFallback = fallback ?: fieldFallback
                         if (log.size >= ConsultRules.MAX_QUESTIONS ||
-                            (stillBad && (log.size >= ConsultRules.MIN_FORCE_FINISH_AFTER || fallback == null))
+                            (stillBad && nextFallback == null)
                         ) {
                             // 模型持续重复/多问或已达到最大问题数：自动结束，避免无限重复。
                             step = ConsultStep(
                                 stage = "问诊小结",
-                                question = "已完成现病史主要要素采集。",
+                                question = "已完成本次问诊范围内的主要信息采集。",
                                 options = emptyList(),
                                 finished = true,
                                 summary = ConsultRules.autoFinishedSummary(log.size),
-                                draft = draftForStep,
+                                draft = draftForStep["hpi.story"].orEmpty(),
+                                drafts = draftForStep,
                             )
-                        } else if (fallback != null) {
-                            // 模型仍重复时，由本地按未覆盖的现病史维度给出下一个确定的问题，保证继续推进。
+                        } else if (nextFallback != null) {
+                            // 模型仍重复时，由本地按未覆盖的维度/字段给出下一个确定的问题，保证继续推进。
                             step = ConsultStep(
-                                stage = fallback.stage,
-                                question = fallback.question,
-                                options = fallback.options,
+                                stage = nextFallback.stage,
+                                question = nextFallback.question,
+                                options = nextFallback.options,
                                 finished = false,
                                 summary = "",
-                                draft = draftForStep,
+                                draft = draftForStep["hpi.story"].orEmpty(),
+                                drafts = draftForStep,
                             )
                         }
                     }
@@ -1311,26 +1474,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             result.onSuccess { step ->
-                AppLog.info(
-                    "Consult",
-                    "next success asked=${log.size} finished=${step.finished} stage=${step.stage} questionLen=${step.question.length} " +
-                        "options=${step.options.size} draftLen=${step.draft.length}",
-                )
                 val currentState = _state.value
                 if (currentState.current?.id == record.id) {
-                    val currentDraft = currentState.consultDraft
-                    val aiDraft = step.draft.trim()
-                    // 若用户未在请求期间手动修改草稿，则采用 AI 返回的最新草稿；否则保留用户修改，避免覆盖输入。
-                    val nextDraft = if (aiDraft.isNotEmpty() && currentDraft == draftAtRequest) aiDraft else currentDraft
+                    val currentDrafts = currentState.consultDrafts
+                    val mergedRaw = ConsultTargets.mergeDrafts(draftAtRequest, step.drafts, currentDrafts)
+                    val merged = mergedRaw.filterKeys { it in targetIds }.mapValues { it.value.take(4000) }
+                    val nextStep = step.copy(drafts = merged, draft = merged["hpi.story"].orEmpty())
+                    AppLog.info(
+                        "Consult",
+                        "next success asked=${log.size} finished=${nextStep.finished} stage=${nextStep.stage} questionLen=${nextStep.question.length} " +
+                            "options=${nextStep.options.size} draftFields=${merged.count { it.value.isNotBlank() }}",
+                    )
                     _state.update {
                         it.copy(
                             consultBusy = false,
                             consultError = "",
-                            consultStep = step,
-                            consultDraft = nextDraft,
+                            consultStep = nextStep,
+                            consultDrafts = merged,
                         )
                     }
-                    if (nextDraft != currentDraft) persistConsultDraft(nextDraft)
+                    if (merged != currentDrafts) persistConsultDrafts(merged)
                 } else {
                     _state.update { it.copy(consultBusy = false) }
                 }
@@ -1359,10 +1522,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(consultError = "请先填写主诉，再开始 AI 智能问诊。") }
             return
         }
-        val storedDraft = record.values[ConsultLog.DRAFT_KEY].orEmpty()
-        AppLog.action("consult_start", "record=${LogRedactor.shortId(record.id)} existingLog=${ConsultLog.parse(record.values[ConsultLog.KEY]).size} storedDraftLen=${storedDraft.length}")
-        if (s.consultDraft.isEmpty() && storedDraft.isNotEmpty()) {
-            _state.update { it.copy(consultDraft = storedDraft) }
+        val storedDrafts = ConsultLog.loadDrafts(record.values[ConsultLog.DRAFTS_KEY], record.values[ConsultLog.DRAFT_KEY])
+        AppLog.action("consult_start", "record=${LogRedactor.shortId(record.id)} existingLog=${ConsultLog.parse(record.values[ConsultLog.KEY]).size} storedFields=${storedDrafts.size}")
+        if (s.consultDrafts.isEmpty() && storedDrafts.isNotEmpty()) {
+            _state.update { it.copy(consultDrafts = storedDrafts) }
         }
         requestConsultNext(ConsultLog.parse(record.values[ConsultLog.KEY]))
     }
@@ -1376,8 +1539,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             answer = text,
             topic = _state.value.consultStep?.stage.orEmpty(),
         )
-        AppLog.action("consult_submit", "record=${LogRedactor.shortId(rec.id)} index=${log.size} questionLen=${question.trim().length} answerLen=${text.length} draftLen=${_state.value.consultDraft.length}")
-        persistConsultDraft(_state.value.consultDraft)
+        AppLog.action("consult_submit", "record=${LogRedactor.shortId(rec.id)} index=${log.size} questionLen=${question.trim().length} answerLen=${text.length} draftFields=${_state.value.consultDrafts.count { it.value.isNotBlank() }}")
+        consultDraftJob?.cancel()
+        persistConsultDrafts(_state.value.consultDrafts)
         mutateCurrent { it.copy(values = it.values + (ConsultLog.KEY to ConsultLog.encode(log))) }
         requestConsultNext(log)
     }
@@ -1386,6 +1550,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val rec = _state.value.current ?: return
         if (_state.value.consultBusy) return
         AppLog.action("consult_retry", "record=${LogRedactor.shortId(rec.id)}")
+        consultDraftJob?.cancel()
+        persistConsultDrafts(_state.value.consultDrafts)
         requestConsultNext(ConsultLog.parse(rec.values[ConsultLog.KEY]))
     }
 
@@ -1393,29 +1559,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.consultBusy) return
         AppLog.action("consult_restart", "record=${LogRedactor.shortId(_state.value.current?.id)}")
         consultDraftJob?.cancel()
-        mutateCurrent { it.copy(values = it.values - ConsultLog.KEY - ConsultLog.DRAFT_KEY) }
-        _state.update { it.copy(consultStep = null, consultError = "", consultDraft = "") }
+        mutateCurrent { it.copy(values = it.values - ConsultLog.KEY - ConsultLog.DRAFT_KEY - ConsultLog.DRAFTS_KEY) }
+        _state.update { it.copy(consultStep = null, consultError = "", consultDrafts = emptyMap()) }
         consultStart()
     }
 
-    fun consultApplyDraft(draft: String, closeAfter: Boolean = false) {
-        val text = draft.trim()
-        if (text.isEmpty()) {
-            showMessage("现病史草稿为空，请先填写或等待 AI 生成草稿")
+    fun consultApplyDrafts(drafts: Map<String, String>, closeAfter: Boolean = false) {
+        val s = _state.value
+        val record = s.current ?: return
+        val template = templateFor(record.templateId) ?: return
+        val targets = ConsultTargets.targets(template, record)
+        val updates = ConsultTargets.buildApplyUpdates(targets, drafts)
+        if (updates.isEmpty()) {
+            showMessage("问诊草稿为空，请先填写或等待 AI 生成草稿")
             return
         }
-        AppLog.action("consult_apply_draft", "chars=${text.length} closeAfter=$closeAfter")
+        val clean = drafts.filterKeys { it in updates.keys }.mapValues { it.value.trim().take(4000) }
+        AppLog.action("consult_apply_draft", "fields=${updates.size} chars=${updates.values.sumOf { it.length }} closeAfter=$closeAfter")
         consultDraftJob?.cancel()
+        val encoded = ConsultLog.encodeDrafts(clean)
+        val hpi = updates["hpi.story"].orEmpty()
         mutateCurrent {
-            it.copy(values = it.values + ("hpi.story" to text) + (ConsultLog.DRAFT_KEY to text))
+            it.copy(values = it.values + updates + mapOf(ConsultLog.DRAFTS_KEY to encoded, ConsultLog.DRAFT_KEY to hpi))
         }
-        _state.update { it.copy(consultDraft = text) }
+        _state.update { it.copy(consultDrafts = clean) }
         flushSave()
         if (closeAfter) {
             _state.update { it.copy(screen = Screen.EDITOR, consultError = "") }
-            showMessage("已写入现病史，可在病历编辑页继续核对修改")
+            showMessage("已写入 ${updates.size} 个字段，可在病历编辑页继续核对修改")
         } else {
-            showMessage("已写入现病史，可返回病历编辑页继续核对修改")
+            showMessage("已写入 ${updates.size} 个字段，可返回病历编辑页继续核对修改")
         }
     }
 

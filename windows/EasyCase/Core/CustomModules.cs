@@ -14,12 +14,34 @@ public static class CustomModules
     public const string PeSectionId = "pe";
     public static readonly HashSet<string> AllowedTypes = new() { "text", "textarea", "number", "decimal", "select", "multi" };
 
-    /// <summary>Normalizes a user-edited physical examination template (stored under <see cref="PeOverrideId"/>).</summary>
-    public static SectionDef? NormalizeExamOverride(SectionDef section)
+    public static readonly HashSet<string> EditableTypes = new() { "text", "textarea", "number", "decimal", "select", "multi", "date", "computed" };
+
+    public static string OverrideId(string sectionId) => OverridePrefix + (sectionId ?? "").Trim();
+
+    public static string OverrideTargetId(string? storedId)
     {
-        var title = (section.Title ?? "").Trim();
-        if (title.Length > 40) title = title[..40];
-        if (title.Length == 0) title = "体格检查";
+        var id = (storedId ?? "").Trim();
+        return id.StartsWith(OverridePrefix, StringComparison.Ordinal) ? id[OverridePrefix.Length..].Trim() : "";
+    }
+
+    /// <summary>Backward-compatible helper for the 体格检查 section (stored under <see cref="PeOverrideId"/>).</summary>
+    public static SectionDef? NormalizeExamOverride(SectionDef section) => NormalizeOverride(PeSectionId, section, null);
+
+    /// <summary>
+    /// Normalizes a user-edited template section override (stored under `override.&lt;sectionId&gt;`).
+    /// Keeps built-in field IDs/metadata when they still match <paramref name="original"/>, and generates safe IDs for new fields.
+    /// </summary>
+    public static SectionDef? NormalizeOverride(string sectionId, SectionDef section, SectionDef? original = null)
+    {
+        var sid = (sectionId ?? "").Trim();
+        if (sid.Length == 0) sid = PeSectionId;
+        var defaultTitle = (original?.Title ?? "").Trim();
+        if (defaultTitle.Length == 0) defaultTitle = sid == PeSectionId ? "体格检查" : sid;
+        var title = Cut(section.Title, 40);
+        if (title.Length == 0) title = defaultTitle.Length > 40 ? defaultTitle[..40] : defaultTitle;
+        var originalFields = (original?.Fields ?? new List<FieldDef>()).Where(f => f is not null).GroupBy(f => f.Id ?? "").ToDictionary(g => g.Key, g => g.First());
+        var idPrefix = sid == PeSectionId ? "pe." : sid + ".";
+        var newPrefix = sid == PeSectionId ? "pe.custom" : sid + ".custom";
         var used = new HashSet<string>();
         var fields = new List<FieldDef>();
         var sourceFields = section.Fields ?? new List<FieldDef>();
@@ -31,19 +53,24 @@ public static class CustomModules
             if (label.Length > 40) label = label[..40];
             if (label.Length == 0) continue;
             var fid = (f.Id ?? "").Trim();
-            if (!fid.StartsWith("pe.", StringComparison.Ordinal) || fid.Length > 64 || used.Contains(fid))
-                fid = $"pe.custom.f{idx + 1}";
+            originalFields.TryGetValue(fid, out var orig);
+            var keepId = fid.Length > 0 && fid.Length <= 64 && !used.Contains(fid) &&
+                         (orig is not null || fid.StartsWith(idPrefix, StringComparison.Ordinal) || (sid == PeSectionId && fid.StartsWith("pe.", StringComparison.Ordinal)));
+            if (!keepId) fid = $"{newPrefix}.f{idx + 1}";
             var suffix = 1;
             while (used.Contains(fid))
             {
                 suffix++;
-                fid = $"pe.custom.f{idx + 1}x{suffix}";
+                fid = $"{newPrefix}.f{idx + 1}x{suffix}";
             }
             used.Add(fid);
+            originalFields.TryGetValue(fid, out var matchedOriginal);
             var type = (f.Type ?? "").Trim().ToLowerInvariant();
-            if (!AllowedTypes.Contains(type)) type = "textarea";
+            if (!EditableTypes.Contains(type)) type = sid == PeSectionId ? "textarea" : "text";
+            if (type == "computed" && (matchedOriginal is null || matchedOriginal.Type != "computed") && string.IsNullOrWhiteSpace(f.Formula))
+                type = sid == PeSectionId ? "textarea" : "text";
             var options = (f.Options ?? new List<string>()).Select(o => (o ?? "").Trim()).Where(o => o.Length > 0).Distinct().ToList();
-            if ((type == "select" || type == "multi") && options.Count == 0) type = "textarea";
+            if ((type == "select" || type == "multi") && options.Count == 0) type = sid == PeSectionId ? "textarea" : "text";
             var normal = Cut(f.Normal, 1000);
             var suggestions = (f.Suggestions ?? new List<string>()).Select(x => (x ?? "").Trim()).Where(x => x.Length > 0).Distinct().Take(30).ToList();
             fields.Add(new FieldDef
@@ -58,16 +85,20 @@ public static class CustomModules
                 Options = options,
                 Suggestions = suggestions,
                 Normal = normal.Length > 0 ? normal : null,
+                AppliesTo = matchedOriginal?.AppliesTo,
+                WarnLow = matchedOriginal?.WarnLow,
+                WarnHigh = matchedOriginal?.WarnHigh,
+                Formula = matchedOriginal is not null && matchedOriginal.Type == "computed" ? matchedOriginal.Formula : Cut(f.Formula, 120),
                 Rows = f.Rows.HasValue ? Math.Clamp(f.Rows.Value, 1, 12) : (type == "textarea" ? 1 : null),
             });
         }
         if (fields.Count == 0) return null;
         return new SectionDef
         {
-            Id = PeOverrideId,
+            Id = OverrideId(sid),
             Title = title,
             Subtitle = Cut(section.Subtitle, 80),
-            NormalPreset = true,
+            NormalPreset = original?.NormalPreset ?? (sid == PeSectionId),
             Fields = fields,
         };
     }
@@ -142,7 +173,7 @@ public static class CustomModules
         if (customByTemplate is null || customByTemplate.Count == 0) return baseCatalog;
         var templates = baseCatalog.Templates.Select(tpl =>
         {
-            var peOverride = (SectionDef?)null;
+            var overrides = new Dictionary<string, SectionDef>();
             var extra = new List<SectionDef>();
             if (customByTemplate.TryGetValue(tpl.Id, out var list) && list is not null)
             {
@@ -151,10 +182,17 @@ public static class CustomModules
                 {
                     var sec = list[i];
                     if (sec is null) continue;
-                    if (sec.Id == PeOverrideId)
+                    if (sec.Id.StartsWith(OverridePrefix, StringComparison.Ordinal))
                     {
-                        var peNorm = NormalizeExamOverride(sec);
-                        if (peNorm is not null) peOverride = peNorm;
+                        var targetId = OverrideTargetId(sec.Id);
+                        if (targetId.Length == 0) continue;
+                        var original = tpl.Sections.FirstOrDefault(s => s.Id == targetId);
+                        var overrideNorm = NormalizeOverride(targetId, sec, original);
+                        if (overrideNorm is not null) overrides[targetId] = new SectionDef
+                        {
+                            Id = targetId, Title = overrideNorm.Title, Subtitle = overrideNorm.Subtitle,
+                            NormalPreset = overrideNorm.NormalPreset, Fields = overrideNorm.Fields,
+                        };
                         continue;
                     }
                     if (!sec.Id.StartsWith(Prefix, StringComparison.Ordinal)) continue;
@@ -164,18 +202,10 @@ public static class CustomModules
                     if (norm is not null && norm.Id.StartsWith(Prefix, StringComparison.Ordinal) && seen.Add(norm.Id)) extra.Add(norm);
                 }
             }
-            if (extra.Count == 0 && peOverride is null) return tpl;
-            var sections = tpl.Sections.ToList();
-            if (peOverride is not null)
-            {
-                var peIndex = sections.FindIndex(s => s.Id == PeSectionId);
-                if (peIndex >= 0) sections[peIndex] = new SectionDef
-                {
-                    Id = PeSectionId, Title = peOverride.Title, Subtitle = peOverride.Subtitle,
-                    NormalPreset = true, Fields = peOverride.Fields,
-                };
-                else sections.Add(peOverride);
-            }
+            if (extra.Count == 0 && overrides.Count == 0) return tpl;
+            var existingIds = tpl.Sections.Select(s => s.Id).ToHashSet();
+            var sections = tpl.Sections.Select(s => overrides.TryGetValue(s.Id, out var replaced) ? replaced : s).ToList();
+            sections.AddRange(overrides.Where(kv => !existingIds.Contains(kv.Key)).Select(kv => kv.Value));
             sections.AddRange(extra);
             return new Template
             {
@@ -198,4 +228,5 @@ public static class CustomModules
             Templates = templates,
         };
     }
+
 }

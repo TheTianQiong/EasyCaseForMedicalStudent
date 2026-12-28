@@ -5,11 +5,13 @@ import app.easycase.core.AiPrompts
 import app.easycase.core.AiUsage
 import app.easycase.core.AiUsageDoc
 import app.easycase.core.ConsultLog
+import app.easycase.core.ConsultTargets
 import app.easycase.core.CustomModules
 import app.easycase.core.DocBlock
 import app.easycase.core.LogRedactor
 import app.easycase.core.MedicalDocumentBuilder
 import app.easycase.core.OcrPresets
+import app.easycase.core.OnlineRecordsLogic
 import app.easycase.core.QrPayload
 import app.easycase.core.QrSettingsData
 import app.easycase.core.QrSync
@@ -497,18 +499,25 @@ class CoreTest {
         val record = baseRecord("cardiology").copy(
             values = mapOf("chief.complaint" to "胸痛2小时", "_consult.log" to ConsultLog.encode(log))
         )
-        val messages = AiPrompts.consultMessages(cardio, record, catalog, log, draft = "患者2小时前情绪激动后突发胸痛，持续约30分钟。")
+        val drafts = mapOf("hpi.story" to "患者2小时前情绪激动后突发胸痛，持续约30分钟。", "past.allergy" to "否认食物及药物过敏史")
+        val messages = AiPrompts.consultMessages(cardio, record, catalog, log, drafts)
         assertEquals(2, messages.size)
         val userMsg = messages.last().content
         assertTrue(userMsg.contains("【主诉】胸痛2小时"))
         assertTrue(userMsg.contains("情绪激动后"))
-        assertTrue(userMsg.contains("【当前现病史草稿") && userMsg.contains("患者2小时前情绪激动后突发胸痛"))
-        assertTrue(userMsg.contains("【已问过的问题") && userMsg.contains("【注意】既往史"))
+        assertTrue(userMsg.contains("【本次问诊采集范围与当前草稿") && userMsg.contains("past.allergy") && userMsg.contains("cardio.symptoms"))
+        assertTrue(userMsg.contains("【当前草稿（JSON") && userMsg.contains("否认食物及药物过敏史"))
+        assertTrue(userMsg.contains("【已问过的问题") && userMsg.contains("现病史 → 专科问诊 → 既往史"))
+        val targetBlock = userMsg.substringAfter("【本次问诊采集范围与当前草稿").substringBefore("【当前草稿（JSON")
+        assertFalse(targetBlock.contains("- pe.general") || targetBlock.contains("- aux.results") || targetBlock.contains("- diag.primary") || targetBlock.contains("- cardio.exam"))
+        assertTrue(targetBlock.contains("- hpi.story") && targetBlock.contains("- past.allergy") && targetBlock.contains("- cardio.symptoms"))
         assertFalse(messages.joinToString(" | ") { it.content }.contains("测试患者"))
-        assertTrue(messages.first().content.contains("一次只问一个问题"))
-        assertTrue(messages.first().content.contains("严禁询问既往史"))
-        assertTrue(messages.first().content.contains("每轮都必须更新并输出 draft"))
-        val retryMsgs = AiPrompts.consultMessages(cardio, record, catalog, log, draft = "", retryHint = "只问一个未问过的问题")
+        val system = messages.first().content
+        assertTrue(system.contains("一次只问一个问题"))
+        assertTrue(system.contains("现病史 → 专科问诊 → 既往史 → 个人史"))
+        assertTrue(system.contains("每轮都必须更新并输出 drafts"))
+        assertTrue(system.contains("choice") && system.contains("直接提交"))
+        val retryMsgs = AiPrompts.consultMessages(cardio, record, catalog, log, emptyMap(), "只问一个未问过的问题")
         assertTrue(retryMsgs[1].content.contains("【额外要求】只问一个未问过的问题"))
         assertTrue(app.easycase.core.ConsultRules.isCompoundQuestion("胸痛是什么性质，是否伴有恶心？"))
         assertFalse(app.easycase.core.ConsultRules.isCompoundQuestion("胸痛的起病诱因是什么？"))
@@ -517,16 +526,19 @@ class CoreTest {
         assertTrue(app.easycase.core.ConsultRules.needsRetry("胸痛持续多久，是否伴大汗？", emptyList()))
         assertEquals("onset", app.easycase.core.ConsultRules.questionTopic("本次胸痛是在什么情况下出现的？"))
         assertEquals("nature", app.easycase.core.ConsultRules.questionTopic("这次胸痛是什么性质的疼痛？"))
+        assertEquals("allergy", app.easycase.core.ConsultRules.questionTopic("有无食物或药物过敏史？"))
+        assertEquals("family", app.easycase.core.ConsultRules.questionTopic("家族中有无类似疾病史？"))
         assertTrue(app.easycase.core.ConsultRules.isDuplicateQuestion("胸痛的性质是什么？", listOf("胸痛是什么性质的？")))
         assertFalse(app.easycase.core.ConsultRules.isDuplicateQuestion("是否向肩背部放射？", listOf("疼痛是什么性质的？")))
         val fallback = app.easycase.core.ConsultRules.nextFallbackQuestion(listOf("本次胸痛是在什么情况下出现的？"))
         assertTrue(fallback != null)
         assertTrue(app.easycase.core.ConsultRules.questionTopic(fallback!!.question) != "onset")
         assertTrue(fallback.options.size >= 1)
-        assertEquals(8, app.easycase.core.ConsultRules.MAX_QUESTIONS)
-        assertEquals(4, app.easycase.core.ConsultRules.MIN_FORCE_FINISH_AFTER)
+        assertEquals(24, app.easycase.core.ConsultRules.MAX_QUESTIONS)
+        assertEquals(12, app.easycase.core.ConsultRules.MIN_FORCE_FINISH_AFTER)
         assertTrue(app.easycase.core.ConsultRules.autoFinishedSummary(5).contains("为避免重复提问"))
         assertEquals("_consult.draft", ConsultLog.DRAFT_KEY)
+        assertEquals("_consult.drafts", ConsultLog.DRAFTS_KEY)
 
         val step = AiParser.parseConsult(
             """{"stage":"伴随症状","question":"胸痛时是否伴有大汗、恶心或放射痛？","options":[
@@ -545,17 +557,25 @@ class CoreTest {
         assertEquals("text", step.options[0].inputType)
         assertEquals("choice", step.options[3].inputType)
         assertEquals("choice", step.options[4].inputType) // bare text option without hint/placeholder becomes choice
-        assertTrue(messages.first().content.contains("choice") && messages.first().content.contains("直接提交"))
+        assertTrue(step.drafts.isEmpty())
+
+        val structured = AiParser.parseConsult(
+            """{"stage":"既往史 · 过敏史","question":"有无食物或药物过敏史？","options":[],"finished":false,"summary":"","drafts":{"hpi.story":"患者2小时前情绪激动后突发胸骨后压榨样疼痛。","past.allergy":"否认食物及药物过敏史","personal.smoking":"不吸烟"}}"""
+        )
+        assertEquals(3, structured.drafts.size)
+        assertEquals("否认食物及药物过敏史", structured.drafts["past.allergy"])
+        assertEquals("患者2小时前情绪激动后突发胸骨后压榨样疼痛。", structured.draft)
 
         val done = AiParser.parseConsult(
             """```json
-            {"stage":"小结","question":"问诊已较全面。","options":[],"finished":true,"summary":"已覆盖起病、性质、伴随症状与诊治经过，仍需核实既往史。","draft":"患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。"}
+            {"stage":"小结","question":"问诊已较全面。","options":[],"finished":true,"summary":"已覆盖起病、性质、伴随症状与既往史。","draft":"患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。"}
             ```"""
         )
         assertTrue(done.finished)
         assertTrue(done.options.isEmpty())
         assertTrue(done.draft.contains("压榨样疼痛"))
-        assertTrue(done.summary.contains("仍需核实"))
+        assertEquals("患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。", done.drafts["hpi.story"])
+        assertTrue(done.summary.contains("已覆盖"))
 
         val plain = AiParser.parseConsult("请继续询问胸痛的放射部位和伴随症状。")
         assertFalse(plain.finished)
@@ -567,6 +587,196 @@ class CoreTest {
         assertEquals("情绪激动后", parsedLog[0].answer)
         assertEquals("30分钟", parsedLog[1].answer)
         assertTrue(ConsultLog.parse("bad json").isEmpty())
+
+        val round = ConsultLog.parseDrafts(ConsultLog.encodeDrafts(drafts))
+        assertEquals(drafts, round)
+        assertEquals(mapOf("hpi.story" to "旧草稿"), ConsultLog.loadDrafts(null, "旧草稿"))
+        assertEquals(drafts, ConsultLog.loadDrafts(ConsultLog.encodeDrafts(drafts), "旧草稿"))
+    }
+
+    @Test
+    fun consultTargetsDraftMergeAndFallback() {
+        val cardio = template("cardiology")
+        val female = baseRecord("gynecology", "female")
+        val gyne = template("gynecology")
+        val gyneTargets = ConsultTargets.targets(gyne, female)
+        val ids = gyneTargets.map { it.fieldId }.toSet()
+        assertTrue("hpi.story" in ids && "gyn.menstrual" in ids && "gyn.obstetric" in ids && "gyn.symptoms" in ids)
+        assertTrue("past.allergy" in ids && "personal.smoking" in ids && "family.history" in ids)
+        assertFalse("pe.general" in ids || "aux.results" in ids || "diag.primary" in ids || "plan.treatment" in ids || "gyn.exam.vulva" in ids)
+
+        val femaleCardio = ConsultTargets.targets(cardio, baseRecord("cardiology", "female")).map { it.fieldId }.toSet()
+        val maleCardio = ConsultTargets.targets(cardio, baseRecord("cardiology", "male")).map { it.fieldId }.toSet()
+        assertTrue("repro.menstrual" in femaleCardio && "cardio.symptoms" in femaleCardio)
+        assertFalse("repro.menstrual" in maleCardio)
+        assertTrue("past.allergy" in maleCardio && "family.history" in maleCardio)
+
+        val targets = ConsultTargets.targets(cardio, baseRecord("cardiology", "female"))
+        assertEquals("胸痛；心悸", ConsultTargets.normalizeValue("multi", listOf("胸痛", "心悸", "水肿"), "胸痛、心悸"))
+        assertEquals("I级：日常活动不受限", ConsultTargets.normalizeValue("select", listOf("无呼吸困难", "I级：日常活动不受限", "II级：一般活动受限"), "I级"))
+        val updates = ConsultTargets.buildApplyUpdates(targets, mapOf(
+            "hpi.story" to " 患者胸痛2小时 ",
+            "cardio.symptoms" to "胸痛、心悸",
+            "past.allergy" to "",
+            "not.a.target" to "忽略",
+        ))
+        assertEquals(setOf("hpi.story", "cardio.symptoms"), updates.keys)
+        assertEquals("患者胸痛2小时", updates["hpi.story"])
+        assertEquals("胸痛；心悸", updates["cardio.symptoms"])
+        assertEquals("胸痛；心悸", ConsultTargets.normalizeValue("multi", listOf("胸痛", "心悸"), "胸痛；心悸；不存在"))
+
+        val base = mapOf("hpi.story" to "患者胸痛2小时", "past.allergy" to "否认")
+        val incoming = mapOf("hpi.story" to "患者胸痛2小时，伴大汗", "past.allergy" to "否认食物及药物过敏史", "personal.smoking" to "不吸烟")
+        val current = mapOf("hpi.story" to "患者胸痛2小时", "past.allergy" to "医生手改的过敏史")
+        val merged = ConsultTargets.mergeDrafts(base, incoming, current)
+        assertEquals("患者胸痛2小时，伴大汗", merged["hpi.story"]) // untouched by user -> adopt AI update
+        assertEquals("医生手改的过敏史", merged["past.allergy"]) // manual edit preserved
+        assertEquals("不吸烟", merged["personal.smoking"]) // new field from AI
+
+        val fallback = ConsultTargets.nextFieldFallback(targets, mapOf("hpi.story" to "已有"), emptyList())
+        assertTrue(fallback != null)
+        assertEquals("任意文本", ConsultTargets.normalizeValue("text", emptyList(), "任意文本")) // plain text stays unchanged
+        assertTrue(fallback!!.options.isNotEmpty())
+    }
+
+    @Test
+    fun genericSectionTemplateOverrides() {
+        val base = template("general_internal")
+        val past = base.sections.first { it.id == "past" }
+        val override = SectionDef(
+            id = CustomModules.overrideId("past"),
+            title = "既往史（本院格式）",
+            subtitle = "按本院要求",
+            fields = listOf(
+                FieldDef(id = "past.health", label = "一般健康状况（本院）", type = "text", required = true, normal = "良好"),
+                FieldDef(id = "", label = "家族聚集史", type = "select", required = false, options = listOf("无", "有")),
+                FieldDef(id = "", label = "备注", type = "textarea"),
+            ),
+        )
+        val merged = CustomModules.merge(catalog, mapOf("general_internal" to listOf(override)))
+        val tpl = merged.templates.first { it.id == "general_internal" }
+        val mp = tpl.sections.first { it.id == "past" }
+        assertEquals("既往史（本院格式）", mp.title)
+        assertEquals("按本院要求", mp.subtitle)
+        assertEquals(3, mp.fields.size)
+        assertEquals("past.health", mp.fields[0].id)
+        assertEquals("一般健康状况（本院）", mp.fields[0].label)
+        assertTrue(mp.fields[1].id.startsWith("past.custom."))
+        assertEquals(listOf("无", "有"), mp.fields[1].options)
+        assertTrue(mp.fields[2].id.startsWith("past.custom."))
+        // Other sections and templates remain unchanged.
+        assertEquals(base.sections.size, tpl.sections.size)
+        assertEquals("体格检查", tpl.sections.first { it.id == "pe" }.title)
+        assertEquals(
+            catalog.templates.first { it.id == "cardiology" }.sections.first { it.id == "past" }.title,
+            merged.templates.first { it.id == "cardiology" }.sections.first { it.id == "past" }.title,
+        )
+
+        // Specialist focus override (cardiology) works too, preserving original field ids.
+        val cardio = template("cardiology")
+        val focusOverride = SectionDef(
+            id = CustomModules.overrideId("cardio_focus"),
+            title = "心血管专科问诊",
+            fields = listOf(
+                FieldDef(id = "cardio.symptoms", label = "心血管症状（本院）", type = "multi", required = true, options = listOf("胸痛", "心悸")),
+                FieldDef(id = "cardio.symptoms", label = "重复ID", type = "text"),
+                FieldDef(id = "", label = "起病诱因", type = "textarea"),
+            ),
+        )
+        val merged2 = CustomModules.merge(catalog, mapOf("cardiology" to listOf(focusOverride)))
+        val cf = merged2.templates.first { it.id == "cardiology" }.sections.first { it.id == "cardio_focus" }
+        assertEquals("心血管专科问诊", cf.title)
+        assertEquals("cardio.symptoms", cf.fields[0].id)
+        assertTrue(cf.fields[1].id.startsWith("cardio_focus.custom."))
+        assertTrue(cf.fields[2].id.startsWith("cardio_focus.custom."))
+        assertEquals(3, cf.fields.size)
+        assertEquals("pe", merged2.templates.first { it.id == "cardiology" }.sections.first { it.id == "pe" }.id)
+        assertEquals(cardio.sections.size, merged2.templates.first { it.id == "cardiology" }.sections.size)
+
+        // Gender restriction metadata is preserved for existing fields.
+        val reproOverride = SectionDef(
+            id = CustomModules.overrideId("repro"),
+            title = "婚育史",
+            fields = listOf(
+                FieldDef(id = "repro.marital", label = "婚姻生育", type = "text"),
+                FieldDef(id = "repro.menstrual", label = "月经史（本院）", type = "textarea"),
+            ),
+        )
+        val merged3 = CustomModules.merge(catalog, mapOf("general_internal" to listOf(reproOverride)))
+        val repro = merged3.templates.first { it.id == "general_internal" }.sections.first { it.id == "repro" }
+        assertEquals("female", repro.fields.first { it.id == "repro.menstrual" }.appliesTo)
+
+        // Generic helper returns null for invalid overrides; old PE wrapper still returns override.pe.
+        assertTrue(CustomModules.normalizeOverride("past", SectionDef(title = "x", fields = emptyList())) == null)
+        val legacy = CustomModules.normalizeExamOverride(SectionDef(id = "override.pe", title = "查体", fields = listOf(FieldDef(label = "一般"))))!!
+        assertEquals(CustomModules.PE_OVERRIDE_ID, legacy.id)
+    }
+
+    @Test
+    fun onlineRecordCompareAndMutations() {
+        val localRec = baseRecord("general_internal").copy(id = "local", updatedAt = "2026-12-27T01:00:00.000Z", values = mapOf("chief.complaint" to "咳嗽"))
+        val cloudRec = baseRecord("general_internal").copy(id = "cloud", updatedAt = "2026-12-27T02:00:00.000Z", values = mapOf("chief.complaint" to "发热"))
+        val sameLocal = localRec.copy(id = "same", updatedAt = "2026-12-27T03:00:00.000Z")
+        val sameCloud = sameLocal.copy(patient = PatientInfo(name = "云端同一份", gender = "male"))
+        val diffLocal = localRec.copy(id = "diff", updatedAt = "2026-12-27T04:00:00.000Z")
+        val diffCloud = diffLocal.copy(updatedAt = "2026-12-27T05:00:00.000Z")
+        val deletedCloud = cloudRec.copy(id = "gone", updatedAt = "2026-12-27T06:00:00.000Z")
+        val tomb = DeletedRecord(id = "gone", deletedAt = "2026-12-27T07:00:00.000Z")
+
+        val diff = OnlineRecordsLogic.compare(
+            listOf(localRec, sameLocal, diffLocal),
+            listOf(cloudRec, sameCloud, diffCloud, deletedCloud),
+            emptyList(),
+            listOf(tomb),
+        )
+        assertEquals(4, diff.total)
+        assertEquals(1, diff.localOnly)
+        assertEquals(1, diff.cloudOnly)
+        assertEquals(1, diff.same)
+        assertEquals(1, diff.different)
+        assertTrue(diff.items.none { it.id == "gone" })
+        val diffItem = diff.items.first { it.id == "diff" }
+        assertEquals("2026-12-27T04:00:00.000Z", diffItem.localUpdatedAt)
+        assertEquals("2026-12-27T05:00:00.000Z", diffItem.cloudUpdatedAt)
+        assertEquals("2026-12-27T05:00:00.000Z", diffItem.latestUpdatedAt)
+        assertEquals("local_only", diff.items.first { it.id == "local" }.status)
+        assertEquals("cloud_only", diff.items.first { it.id == "cloud" }.status)
+        assertEquals("same", diff.items.first { it.id == "same" }.status)
+
+        // Upload replaces the cloud copy and clears its tombstone; other cloud records stay.
+        val uploaded = OnlineRecordsLogic.uploadRecord(listOf(cloudRec, diffCloud), listOf(tomb.copy(id = "diff"), tomb), diffLocal)
+        assertEquals(2, uploaded.records.size)
+        assertEquals("2026-12-27T04:00:00.000Z", uploaded.records.first { it.id == "diff" }.updatedAt)
+        assertEquals(1, uploaded.deleted.size)
+        assertEquals("gone", uploaded.deleted[0].id)
+
+        // Pull replaces the local copy and clears the local tombstone.
+        val pulled = OnlineRecordsLogic.pullRecord(listOf(localRec, diffLocal), listOf(tomb.copy(id = "cloud"), tomb), cloudRec)
+        assertEquals(3, pulled.records.size)
+        assertEquals("cloud", pulled.records.first { it.id == "cloud" }.id)
+        assertEquals(1, pulled.deleted.size)
+        assertEquals("gone", pulled.deleted[0].id)
+
+        // Delete removes the record from both sides and writes the same tombstone timestamp on both sides.
+        val deleted = OnlineRecordsLogic.deleteRecord(
+            listOf(localRec, diffLocal),
+            listOf(cloudRec, diffLocal.copy(updatedAt = "2026-12-27T05:00:00.000Z")),
+            listOf(tomb),
+            emptyList(),
+            "diff",
+            "2026-12-27T08:00:00.000Z",
+        )
+        assertTrue(deleted.localRecords.none { it.id == "diff" })
+        assertTrue(deleted.remoteRecords.none { it.id == "diff" })
+        assertEquals("2026-12-27T08:00:00.000Z", deleted.localDeleted.first { it.id == "diff" }.deletedAt)
+        assertEquals("2026-12-27T08:00:00.000Z", deleted.remoteDeleted.first { it.id == "diff" }.deletedAt)
+        assertEquals(2, deleted.localDeleted.size)
+        assertEquals(1, deleted.remoteDeleted.size)
+
+        // Deleted cloud copy hidden by tombstone; newer record resurrects over an older tombstone.
+        assertTrue(OnlineRecordsLogic.findActiveRemoteRecord(listOf(deletedCloud), listOf(tomb), "gone") == null)
+        val resurrected = deletedCloud.copy(updatedAt = "2026-12-27T09:00:00.000Z")
+        assertEquals("gone", OnlineRecordsLogic.findActiveRemoteRecord(listOf(resurrected), listOf(tomb), "gone")?.id)
     }
 
     @Test

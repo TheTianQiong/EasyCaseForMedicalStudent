@@ -348,8 +348,13 @@ data class ConsultStep(
     val finished: Boolean = false,
     val summary: String = "",
     val draft: String = "",
+    val drafts: Map<String, String> = emptyMap(),
     val plainText: String = "",
 )
+
+/** Structured multi-section consultation drafts keyed by field id (e.g. hpi.story / past.allergy / cardio.symptoms). */
+@Serializable
+data class ConsultDrafts(val fields: Map<String, String> = emptyMap())
 
 /** Configuration of an optional online helper (visual OCR or speech-to-text); credentials stay encrypted on device. */
 @Serializable

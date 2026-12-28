@@ -627,4 +627,106 @@ public static class SyncService
             AppliedSettingsUpdatedAt = appliedAt,
         };
     }
+    // -------------------------------------------------- online record management
+
+    private static string EncodeBackup(IReadOnlyList<CaseRecord> records) =>
+        AppJson.Serialize(new BackupEnvelope { Records = records.ToList(), ExportedAt = RecordEngine.NowIso() });
+
+    private static string EncodeDeletedDoc(IReadOnlyList<DeletedRecord> deleted) =>
+        AppJson.Serialize(new DeletedEnvelope { Kind = SyncLogic.KindDeleted, UpdatedAt = RecordEngine.NowIso(), Deleted = deleted.ToList() });
+
+    private static RemoteSyncClient RequireOnlineClient(SyncConfig config, SyncSecrets secrets)
+    {
+        if (config.Provider != "webdav" && config.Provider != "s3")
+            throw new SyncException("请先在同步与备份中选择并保存同步方式（WebDAV 或 S3）");
+        return new RemoteSyncClient(config, secrets);
+    }
+
+    public static async Task<OnlineLoadResult> LoadOnlineAsync(SyncConfig config, SyncSecrets secrets, IReadOnlyList<CaseRecord> localRecords, IReadOnlyList<DeletedRecord> localDeleted)
+    {
+        var remote = RequireOnlineClient(config, secrets);
+        var remoteRecords = ParseRecords(await remote.GetTextAsync(SyncLogic.RecordsFile));
+        var remoteDeleted = ParseDeleted(await remote.GetTextAsync(SyncLogic.DeletedFile));
+        return new OnlineLoadResult
+        {
+            RemoteRecords = remoteRecords,
+            RemoteDeleted = remoteDeleted,
+            Diff = OnlineRecordsLogic.Compare(localRecords, remoteRecords, localDeleted, remoteDeleted),
+        };
+    }
+
+    public static async Task<OnlineOperationResult> UploadOnlineRecordAsync(SyncConfig config, SyncSecrets secrets, IReadOnlyList<CaseRecord> localRecords, IReadOnlyList<DeletedRecord> localDeleted, string recordId)
+    {
+        var record = localRecords.FirstOrDefault(r => r.Id == recordId)
+            ?? throw new SyncException("本机未找到该病历，无法上传");
+        var remote = RequireOnlineClient(config, secrets);
+        var remoteRecords = ParseRecords(await remote.GetTextAsync(SyncLogic.RecordsFile));
+        var remoteDeletedText = await remote.GetTextAsync(SyncLogic.DeletedFile);
+        var remoteDeleted = ParseDeleted(remoteDeletedText);
+        var uploaded = OnlineRecordsLogic.UploadRecord(remoteRecords, remoteDeleted, record);
+        await remote.PutTextAsync(SyncLogic.RecordsFile, EncodeBackup(uploaded.Records));
+        if (!SameDeleted(uploaded.Deleted, remoteDeleted) || (string.IsNullOrWhiteSpace(remoteDeletedText) && uploaded.Deleted.Count > 0))
+            await remote.PutTextAsync(SyncLogic.DeletedFile, EncodeDeletedDoc(uploaded.Deleted));
+        var newLocalDeleted = localDeleted.Where(t => t.Id != recordId).ToList();
+        return new OnlineOperationResult
+        {
+            LocalRecords = null,
+            LocalDeleted = newLocalDeleted,
+            RemoteRecords = uploaded.Records,
+            RemoteDeleted = uploaded.Deleted,
+            Diff = OnlineRecordsLogic.Compare(localRecords, uploaded.Records, newLocalDeleted, uploaded.Deleted),
+            Message = "已上传病历到云端存档",
+        };
+    }
+
+    public static async Task<OnlineOperationResult> PullOnlineRecordAsync(SyncConfig config, SyncSecrets secrets, IReadOnlyList<CaseRecord> localRecords, IReadOnlyList<DeletedRecord> localDeleted, string recordId)
+    {
+        var remote = RequireOnlineClient(config, secrets);
+        var remoteRecords = ParseRecords(await remote.GetTextAsync(SyncLogic.RecordsFile));
+        var remoteDeleted = ParseDeleted(await remote.GetTextAsync(SyncLogic.DeletedFile));
+        var cloud = OnlineRecordsLogic.FindActiveRemoteRecord(remoteRecords, remoteDeleted, recordId)
+            ?? throw new SyncException("云端未找到该病历（可能已被删除），请刷新在线列表");
+        var pulled = OnlineRecordsLogic.PullRecord(localRecords, localDeleted, cloud);
+        return new OnlineOperationResult
+        {
+            LocalRecords = pulled.Records,
+            LocalDeleted = pulled.Deleted,
+            RemoteRecords = remoteRecords,
+            RemoteDeleted = remoteDeleted,
+            Diff = OnlineRecordsLogic.Compare(pulled.Records, remoteRecords, pulled.Deleted, remoteDeleted),
+            Message = "已从云端拉取病历到本机",
+        };
+    }
+
+    public static async Task<OnlineOperationResult> DeleteOnlineRecordAsync(SyncConfig config, SyncSecrets secrets, IReadOnlyList<CaseRecord> localRecords, IReadOnlyList<DeletedRecord> localDeleted, string recordId, string? nowIso = null)
+    {
+        var remote = RequireOnlineClient(config, secrets);
+        var remoteRecords = ParseRecords(await remote.GetTextAsync(SyncLogic.RecordsFile));
+        var remoteDeleted = ParseDeleted(await remote.GetTextAsync(SyncLogic.DeletedFile));
+        var deleted = OnlineRecordsLogic.DeleteRecord(localRecords, remoteRecords, localDeleted, remoteDeleted, recordId, nowIso ?? RecordEngine.NowIso());
+        // Write the tombstone first, then remove the record, so other devices cannot resurrect it mid-way.
+        await remote.PutTextAsync(SyncLogic.DeletedFile, EncodeDeletedDoc(deleted.RemoteDeleted));
+        await remote.PutTextAsync(SyncLogic.RecordsFile, EncodeBackup(deleted.RemoteRecords));
+        return new OnlineOperationResult
+        {
+            LocalRecords = deleted.LocalRecords,
+            LocalDeleted = deleted.LocalDeleted,
+            RemoteRecords = deleted.RemoteRecords,
+            RemoteDeleted = deleted.RemoteDeleted,
+            Diff = OnlineRecordsLogic.Compare(deleted.LocalRecords, deleted.RemoteRecords, deleted.LocalDeleted, deleted.RemoteDeleted),
+            Message = "已删除该病历（本机与云端均已清理，并写入删除记录）",
+        };
+    }
+
+    private static bool SameDeleted(IReadOnlyList<DeletedRecord> a, IReadOnlyList<DeletedRecord> b)
+    {
+        if (a.Count != b.Count) return false;
+        var map = OnlineRecordsLogic.LatestTombstones(b);
+        foreach (var t in a)
+        {
+            if (!map.TryGetValue(t.Id, out var other) || string.CompareOrdinal(other.DeletedAt, t.DeletedAt) != 0) return false;
+        }
+        return true;
+    }
+
 }

@@ -210,25 +210,46 @@ object AiPrompts {
         record: CaseRecord,
         catalog: Catalog,
         log: List<app.easycase.data.ConsultEntry>,
-        draft: String = "",
+        drafts: Map<String, String> = emptyMap(),
         retryHint: String = "",
     ): List<ChatTurn> {
         val system = """
-你是“易病历”临床问诊带教助手，正在协助医学生围绕主诉，对患者进行系统、逐步的现病史问诊，并实时维护一份可编辑的现病史草稿。
+你是“易病历”临床问诊带教助手，正在协助医学生围绕主诉完成一次系统问诊，并实时维护按病历字段组织的多章节草稿。
 必须严格遵守：
 1. 一次只问一个问题（一问一答）：每轮的 question 只能包含一个疑问句，最多出现一个问号“？”；禁止“是否……以及……”“有没有……同时……”或一次抛出两个及以上症状/维度；只能追问当前最关键的一个缺失要素。options 只是这同一个问题的回答候选，不是新的问题。
-2. 问诊范围严格限定于现病史：仅包括起病时间与诱因、主要症状的部位/性质/程度/持续时间/频率/加重或缓解因素/演变、伴随症状（每轮只问一个症状或一组密切相关症状）、本次发病后的诊治经过（就诊/自行用药及效果）、发病以来一般情况。严禁询问既往史（既往疾病、手术外伤、输血、传染病、过敏、预防接种、长期用药）、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断、鉴别诊断或诊疗计划；这些内容不属于现病史，即使未填写也不要追问。若回答中夹带上述非现病史信息，只可在 summary 提醒记入相应章节，绝不得写入现病史草稿。
-3. 避免重复询问：先对照【问诊记录】、【已问过的问题】和【现病史草稿】，已问过或已明确覆盖的要素不得再次提问（包括同义改写）；每个要素只问一次。回答为“无/否认”时记录该阴性结果并转入下一个未覆盖要素。优先选择对诊断与鉴别诊断最关键、尚未覆盖的现病史要素；通常 5–8 个有效问题即可覆盖主要要素。当【问诊记录】已有 5 个及以上问题，或你发现下一个候选问题与已问过的问题属于同一要素/同义改写时，不得继续提问，必须直接输出 finished=true（options=[]），把仍需核实的内容写入 summary，并在 draft 中输出完整定稿草稿。
-4. 选项 label 要简短（2–10 个字），分两类：① 可直接作为回答、无需再输入（如“受凉后”“情绪激动后”“无明显诱因”“是”“否”“无”“否认”等），inputType 设为 "choice"，hint 可简短说明，placeholder 留空，点击后直接提交该选项并进入下一问；② 需要医学生补充描述（如“疼痛性质”“放射部位”“本次诊治经过”“其他”等），inputType 设为 "text"，必须给 hint 与 placeholder；需要填写数值（持续时间、次数、剂量、体温等）时 inputType 为 "number" 或 "decimal" 并在 unit 给出单位（如“天”“℃”“分”）。每个问题尽量同时包含 choice 选项与需要补充的 text/number 选项；"其他" 必须给 hint。
-5. 每轮都必须更新并输出 draft（现病史草稿），即使尚未 finished：
-   - 在【当前现病史草稿】基础上增量更新；若医学生已手动修改草稿，必须尽量保留其措辞并只补充/修正新获得的事实，不要整段推翻重写；
-   - draft 只写现病史范围内的已确认事实，以“患者……”开头，按起病时间与诱因→主要症状特点→伴随症状→本次诊治经过→发病以来一般情况组织；不得写入既往史、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断、长期用药等非现病史内容；严禁编造或把问句当作事实；
-   - 尚未问及的重要阳性/阴性信息可暂不写入，或用“【待核实】……”简短标注；finished=true 时给出完整定稿（仍未核实者保留【待核实】标注）。
-6. 当现病史核心要素已基本覆盖或已问 5–8 个有效问题后：finished 设为 true，options 为空数组，question 为简短结束语，summary 总结已覆盖内容、仍需核实之处及建议在其他章节补充的内容（不要写进现病史草稿）。
+2. 采集范围：只采集【本次问诊采集范围与当前草稿】列出的章节与字段，按以下顺序推进并全部覆盖：现病史 → 专科问诊 → 既往史 → 个人史 → 婚育史/月经史 → 家族史 → 儿科病史（如适用）。不得询问主诉、生命体征、体格检查/专科查体、辅助检查、诊断、鉴别诊断或诊疗计划；这些不在采集范围内。若回答中夹带范围外信息，只在 summary 提醒，不写入草稿。
+3. 避免重复询问并推进章节：先对照【问诊记录】、【已问过的问题】和【当前草稿】，已问过或已明确覆盖的要素不得再次提问（包括同义改写）；每个字段至少确认一次。回答为“无/否认”时也要把阴性结果写入对应字段并转入下一个未覆盖字段。若一次回答已同时明确多个字段（如“平素体健，否认高血压糖尿病，无手术过敏史”），可一次写入多个对应字段，不必逐项重复追问。优先覆盖现病史核心要素，再覆盖专科问诊要点、既往史、个人史、婚育史/月经史、家族史与儿科病史；完成一个章节后应进入下一个未覆盖章节，不要停留在同一章节反复提问。通常 10–20 个有效问题即可覆盖，最多不超过 24 个问题。
+4. 选项 label 要简短（2–10 个字），分两类：① 可直接作为回答、无需再输入（如“受凉后”“情绪激动后”“无明显诱因”“是”“否”“无”“否认”等），inputType 设为 "choice"，hint 可简短说明，placeholder 留空，点击后直接提交该选项并进入下一问；② 需要医学生补充描述（如“疼痛性质”“放射部位”“本次诊治经过”“用药情况”“其他”等），inputType 设为 "text"，必须给 hint 与 placeholder；需要填写数值（持续时间、次数、剂量、体温等）时 inputType 为 "number" 或 "decimal" 并在 unit 给出单位（如“天”“℃”“分”）。每个问题尽量同时包含 choice 选项与需要补充的 text/number 选项；"其他" 必须给 hint。
+5. 每轮都必须更新并输出 drafts（对象，键为字段 ID，值为该字段完整草稿），即使尚未 finished：
+   - 只允许使用【本次问诊采集范围与当前草稿】中的字段 ID 作为键；只写已经由患者回答确认的事实，严禁编造或把问句当作事实；
+   - 在【当前草稿】基础上增量更新；若医学生已手动修改某字段草稿，必须保留其措辞，只补充/修正新获得的事实；尚未问到的字段可以省略或保留原值；
+   - hpi.story 以“患者……”开头，按起病时间与诱因→主要症状特点→伴随症状→本次诊治经过→发病以来一般情况组织成完整段落；
+   - 其他字段按对应字段含义简洁规范书写；select/multi 字段优先从对应“可选项”中选择（多个用“；”分隔）；确实不适用时留空或省略，不要写不存在的症状；
+   - 病历已有内容仅作参考，只有患者本次回答确认或补充后才写入/更新草稿；finished=true 时给出所有已采集字段的完整定稿草稿。
+6. 当采集范围内所有章节的核心信息已确认，或已问 20–24 个问题：finished 设为 true，options 为空数组，question 为简短结束语，summary 总结已覆盖的章节/字段、仍需核实之处与未采集项（不要写进草稿）。
 7. 绝不编造患者回答；不替代上级医师决策；涉及危急征象时在 question 或 summary 中提醒立即按临床规范处置。
 8. 只输出一个 JSON 对象，不要 Markdown 代码块，不要输出 JSON 以外的文字。结构如下：
-{"stage": "起病与诱因", "question": "这一个问题的完整表述（只含一个问号）", "options": [{"label": "受凉后", "hint": "受凉后起病", "placeholder": "", "inputType": "choice", "unit": ""}, {"label": "持续时间", "hint": "填写症状已持续多久", "placeholder": "3", "inputType": "number", "unit": "天"}, {"label": "疼痛性质", "hint": "描述疼痛的性质", "placeholder": "压榨样、刺痛、胀痛等", "inputType": "text", "unit": ""}], "finished": false, "summary": "阶段小结（可选）", "draft": "基于当前草稿更新后的现病史草稿（每轮都要输出，仅限现病史）"}
+{"stage": "既往史 · 过敏史", "question": "这一个问题的完整表述（只含一个问号）", "options": [{"label": "受凉后", "hint": "受凉后起病", "placeholder": "", "inputType": "choice", "unit": ""}, {"label": "持续时间", "hint": "填写症状已持续多久", "placeholder": "3", "inputType": "number", "unit": "天"}, {"label": "过敏药物", "hint": "请描述过敏药物及反应", "placeholder": "如：青霉素过敏，皮疹", "inputType": "text", "unit": ""}], "finished": false, "summary": "阶段小结（可选）", "drafts": {"hpi.story": "现病史完整草稿", "past.allergy": "否认食物及药物过敏史"}}
         """.trim()
+        val targets = ConsultTargets.targets(template, record)
+        val targetText = buildString {
+            var lastSection = ""
+            for (t in targets) {
+                if (t.sectionId != lastSection) {
+                    lastSection = t.sectionId
+                    appendLine("▍${t.sectionTitle}（${ConsultTargets.kindLabel(t.sectionId)}，sectionId=${t.sectionId}）")
+                }
+                val existing = record.values[t.fieldId]?.trim().orEmpty()
+                val current = drafts[t.fieldId]?.trim().orEmpty()
+                append("  - ${t.fieldId}「${t.label}」[${t.type}]")
+                if (t.options.isNotEmpty()) append(" 可选项：${t.options.joinToString("、")}")
+                appendLine()
+                if (t.hint.isNotBlank()) appendLine("      字段提示：${t.hint.replace("\n", " ").take(160)}")
+                if (existing.isNotEmpty()) appendLine("      病历已有：${existing.replace("\n", " ").take(260)}")
+                appendLine("      当前草稿：${current.replace("\n", " ").take(320).ifEmpty { "（暂无）" }}")
+            }
+        }.ifBlank { "（当前模板没有可采集的病史/专科问诊字段）" }
+        val draftJson = AppJson.encodeToString(app.easycase.data.ConsultDrafts.serializer(), app.easycase.data.ConsultDrafts(drafts.filterValues { it.isNotBlank() }))
         val logText = if (log.isEmpty()) "（尚无问诊记录）" else log.mapIndexed { i, e ->
             "${i + 1}. 问题：${e.question.replace("\n", " ")}\n   回答：${e.answer.replace("\n", " ")}"
         }.joinToString("\n")
@@ -240,18 +261,21 @@ object AiPrompts {
             appendLine()
             appendLine()
             appendLine("【主诉】${record.values["chief.complaint"]?.trim().orEmpty().ifEmpty { "（未填写）" }}")
-            appendLine("【当前现病史草稿（医学生可手动修改；请在此基础上更新并尽量保留其措辞）】")
-            appendLine(draft.trim().ifEmpty { "（尚无草稿）" })
+            appendLine("【本次问诊采集范围与当前草稿（必须按顺序覆盖全部章节，只允许写入这些字段ID）】")
+            appendLine(targetText)
+            appendLine("【当前草稿（JSON，医学生可手动修改；请在此基础上增量更新并尽量保留其措辞）】")
+            appendLine(draftJson)
             appendLine("【问诊记录】")
             appendLine(logText)
             appendLine("【已问过的问题（禁止重复或同义改写再次询问）】")
             appendLine(askedText)
-            appendLine("【注意】既往史、个人史、婚育史/月经史、家族史、体格检查、辅助检查、诊断与诊疗计划不属于现病史问诊范围，即使未填写也不要询问，也不要写入现病史草稿。")
+            appendLine("【顺序要求】请按 现病史 → 专科问诊 → 既往史 → 个人史 → 婚育史/月经史 → 家族史 → 儿科病史 的顺序推进；每一轮只问一个最关键的问题，完成一个章节后进入下一个尚未覆盖的章节，最终覆盖采集范围内的所有章节。")
+            appendLine("【注意】主诉、生命体征、体格检查/专科查体、辅助检查、诊断、鉴别诊断与诊疗计划不属于问诊采集范围，即使未填写也不要询问，也不要写入 drafts。")
             if (retryHint.isNotBlank()) {
                 appendLine("【额外要求】$retryHint")
             }
             appendLine()
-            append("请按要求只提出一个尚未问过的现病史单一问题，并同时输出更新后的现病史草稿；若已较全面则输出 finished=true 与定稿草稿。只输出 JSON。")
+            append("请按要求只提出一个尚未问过的单一问题，并同时输出更新后的 drafts；若采集范围内各章节核心信息已较全面则输出 finished=true 与完整定稿 drafts。只输出 JSON。")
         }
         return listOf(ChatTurn("system", system), ChatTurn("user", user))
     }
@@ -280,6 +304,7 @@ ${buildContext(template, record, catalog)}
 object ConsultLog {
     const val KEY = "_consult.log"
     const val DRAFT_KEY = "_consult.draft"
+    const val DRAFTS_KEY = "_consult.drafts"
 
     fun parse(raw: String?): List<app.easycase.data.ConsultEntry> {
         if (raw.isNullOrBlank()) return emptyList()
@@ -298,12 +323,182 @@ object ConsultLog {
             kotlinx.serialization.builtins.ListSerializer(app.easycase.data.ConsultEntry.serializer()),
             entries,
         )
+
+    fun parseDrafts(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val doc = AppJson.decodeFromString(app.easycase.data.ConsultDrafts.serializer(), raw)
+            doc.fields.filterKeys { it.isNotBlank() }.filterValues { it.isNotBlank() }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun encodeDrafts(fields: Map<String, String>): String =
+        AppJson.encodeToString(
+            app.easycase.data.ConsultDrafts.serializer(),
+            app.easycase.data.ConsultDrafts(fields.filterKeys { it.isNotBlank() }.filterValues { it.isNotBlank() }),
+        )
+
+    /** Loads structured drafts, migrating the legacy single HPI draft (`_consult.draft`) when needed. */
+    fun loadDrafts(storedDraftsRaw: String?, legacyDraftRaw: String?): Map<String, String> {
+        val parsed = parseDrafts(storedDraftsRaw)
+        if (parsed.isNotEmpty()) return parsed
+        val legacy = legacyDraftRaw?.trim().orEmpty()
+        return if (legacy.isNotEmpty()) mapOf("hpi.story" to legacy) else emptyMap()
+    }
+}
+
+/** One editable draft target in the multi-section consultation (history / specialist inquiry fields only). */
+data class ConsultTarget(
+    val sectionId: String,
+    val sectionTitle: String,
+    val fieldId: String,
+    val label: String,
+    val type: String,
+    val options: List<String>,
+    val hint: String,
+    val placeholder: String,
+)
+
+/**
+ * Selects the fields covered by one comprehensive AI consultation: 现病史、专科问诊(*_focus)、
+ * 既往史、个人史、婚育史/月经史、家族史及儿科病史等，不包含主诉/查体/辅助检查/诊断/计划。
+ */
+object ConsultTargets {
+    private val EXTRA_HISTORY_SECTIONS = setOf("peds_family", "peds_birth", "peds_feed", "peds_growth")
+
+    fun isTargetSection(sectionId: String): Boolean {
+        val id = sectionId.trim()
+        return id == "hpi" || id == "past" || id == "personal" || id == "repro" || id == "family" ||
+            id.endsWith("_focus") || id in EXTRA_HISTORY_SECTIONS
+    }
+
+    fun kindLabel(sectionId: String): String = when {
+        sectionId == "hpi" -> "现病史"
+        sectionId == "past" -> "既往史"
+        sectionId == "personal" -> "个人史"
+        sectionId == "repro" -> "婚育史与月经史"
+        sectionId == "family" || sectionId == "peds_family" -> "家族史"
+        sectionId.endsWith("_focus") -> "专科问诊"
+        else -> "儿科病史"
+    }
+
+    fun appliesTo(field: app.easycase.data.FieldDef, patient: app.easycase.data.PatientInfo): Boolean {
+        val only = field.appliesTo?.trim().orEmpty()
+        if (only.isEmpty()) return true
+        if (only.equals("female", ignoreCase = true) && patient.gender.equals("male", ignoreCase = true)) return false
+        return true
+    }
+
+    fun targets(template: Template, record: CaseRecord): List<ConsultTarget> {
+        val out = mutableListOf<ConsultTarget>()
+        for (section in template.sections) {
+            if (!isTargetSection(section.id)) continue
+            for (field in section.fields) {
+                if (field.id.isBlank() || field.type == "computed") continue
+                if (!appliesTo(field, record.patient)) continue
+                out.add(
+                    ConsultTarget(
+                        sectionId = section.id,
+                        sectionTitle = section.title.ifBlank { kindLabel(section.id) },
+                        fieldId = field.id,
+                        label = field.label.ifBlank { field.id },
+                        type = field.type,
+                        options = field.options,
+                        hint = field.hint,
+                        placeholder = field.placeholder,
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    /** Normalizes select/multi values against the field's options; unknown free text is kept for select fields. */
+    fun normalizeValue(type: String, options: List<String>, raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return ""
+        val t = type.lowercase()
+        if (t != "multi" && t != "select") return text
+        if (options.isEmpty()) return text
+        fun match(part: String): String? {
+            val p = part.trim()
+            if (p.isEmpty()) return null
+            options.firstOrNull { it == p }?.let { return it }
+            options.firstOrNull { it.contains(p, ignoreCase = true) || (p.length >= 2 && p.contains(it, ignoreCase = true)) }?.let { return it }
+            return null
+        }
+        if (t == "select") {
+            val exact = options.firstOrNull { it == text }
+            if (exact != null) return exact
+            // A select answer may be an option fragment or embed the option label inside a longer sentence.
+            return options.firstOrNull { text.contains(it, ignoreCase = true) }
+                ?: options.firstOrNull { it.contains(text, ignoreCase = true) }
+                ?: text
+        }
+        val parts = text.split('；', ';', '、', ',', '，', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+        val matched = parts.mapNotNull { match(it) }.toSet()
+        if (matched.isEmpty()) return text
+        return options.filter { it in matched }.joinToString("；").ifEmpty { text }
+    }
+
+    /** Builds the record updates from drafts, keeping only valid target fields with non-blank values. */
+    fun buildApplyUpdates(targets: List<ConsultTarget>, drafts: Map<String, String>): Map<String, String> {
+        val updates = linkedMapOf<String, String>()
+        for (t in targets) {
+            val raw = drafts[t.fieldId]?.trim().orEmpty()
+            if (raw.isEmpty()) continue
+            val value = normalizeValue(t.type, t.options, raw).take(4000).trim()
+            if (value.isNotEmpty()) updates[t.fieldId] = value
+        }
+        return updates
+    }
+
+    /**
+     * Merges AI-updated drafts with local manual edits: a field is replaced by AI only when the user
+     * did not manually change it since the request was sent.
+     */
+    fun mergeDrafts(requestBase: Map<String, String>, incoming: Map<String, String>, current: Map<String, String>): Map<String, String> {
+        val merged = current.toMutableMap()
+        for ((k, v) in incoming) {
+            if (k.isBlank() || v.isBlank()) continue
+            if ((current[k] ?: "") == (requestBase[k] ?: "")) merged[k] = v.trim().take(4000)
+        }
+        return merged.filterKeys { it.isNotBlank() }.filterValues { it.isNotBlank() }
+    }
+
+    /** Deterministic fallback when the model keeps repeating and static fallback questions are exhausted. */
+    fun nextFieldFallback(targets: List<ConsultTarget>, drafts: Map<String, String>, asked: List<String>): ConsultRules.FallbackQuestion? {
+        for (t in targets) {
+            if (!drafts[t.fieldId].isNullOrBlank()) continue
+            val stage = "${ConsultTargets.kindLabel(t.sectionId)} · ${t.label}"
+            val question = if (t.type == "select" || t.type == "multi") {
+                "关于「${t.label}」，目前情况如何？"
+            } else {
+                "请补充「${t.label}」的具体情况？"
+            }
+            if (ConsultRules.isDuplicateQuestion(question, asked)) continue
+            val options = mutableListOf<app.easycase.data.ConsultOption>()
+            val yesNo = t.fieldId.startsWith("past.") || t.sectionId == "family" || t.sectionId == "peds_family"
+            if (yesNo) {
+                options.add(app.easycase.data.ConsultOption(label = "否认/无", hint = "明确否认或无症状", placeholder = "", inputType = "choice", unit = ""))
+            }
+            val choices = if (t.options.isNotEmpty()) t.options.take(6) else emptyList()
+            for (o in choices) {
+                options.add(app.easycase.data.ConsultOption(label = o.take(24), hint = "选择：$o", placeholder = "", inputType = "choice", unit = ""))
+            }
+            options.add(app.easycase.data.ConsultOption(label = "具体描述", hint = t.hint.ifBlank { "补充${t.label}的具体情况" }, placeholder = t.placeholder.ifBlank { "请填写实际情况" }, inputType = "text", unit = ""))
+            return ConsultRules.FallbackQuestion(stage = stage, question = question, options = options.take(8))
+        }
+        return null
+    }
 }
 
 /** Pure heuristics for keeping AI consultation to one non-repeated HPI question at a time. */
 object ConsultRules {
-    const val MAX_QUESTIONS = 8
-    const val MIN_FORCE_FINISH_AFTER = 4
+    const val MAX_QUESTIONS = 24
+    const val MIN_FORCE_FINISH_AFTER = 12
 
     private val INTERROGATIVES = listOf(
         "为什么", "为何", "多久", "多长时间", "几天", "多少", "什么", "怎样", "怎么", "如何",
@@ -330,6 +525,19 @@ object ConsultRules {
         val q = (question ?: "").trim()
         if (q.isEmpty()) return ""
         return when {
+            hasAny(q, "过敏") -> "allergy"
+            hasAny(q, "预防接种", "疫苗", "接种") -> "vaccination"
+            hasAny(q, "传染病", "肝炎", "结核", "艾滋", "梅毒", "疟疾") -> "infectious"
+            hasAny(q, "手术", "外伤", "输血") -> "surgery"
+            hasAny(q, "家族", "遗传") -> "family"
+            hasAny(q, "月经", "初潮", "经期", "经量", "绝经", "LMP") -> "menstrual"
+            hasAny(q, "婚育", "婚姻", "生育", "妊娠", "孕产", "分娩") -> "marital"
+            hasAny(q, "吸烟", "抽烟", "烟龄", "吸烟史") -> "smoking"
+            hasAny(q, "饮酒", "喝酒", "酗酒", "饮酒史") -> "alcohol"
+            hasAny(q, "毒品", "吸毒", "嗜好") -> "drugs"
+            hasAny(q, "职业", "工作环境", "居住", "毒物", "放射性", "接触史") -> "occupation"
+            hasAny(q, "长期服", "长期用药", "目前用药", "正在服") -> "medication"
+            hasAny(q, "既往", "慢性病", "基础疾病", "患病史") -> "past_disease"
             hasAny(q, "加重", "缓解") -> "modify"
             hasAny(q, "诱因", "起病", "出现", "发作", "诱发", "起病情况") -> "onset"
             hasAny(q, "部位", "哪里", "哪儿", "位置") -> "site"
@@ -481,6 +689,107 @@ object ConsultRules {
                 freeText("一般情况欠佳", "具体描述变化", "如：精神差，食欲下降，睡眠差"),
             ),
         ),
+        FallbackQuestion(
+            "既往史 · 一般健康与疾病史", "平素健康状况如何，是否患有高血压、糖尿病等慢性疾病？",
+            listOf(
+                choice("平素体健", "平素体健，否认慢性疾病"),
+                choice("高血压", "有高血压病史"),
+                choice("糖尿病", "有糖尿病史"),
+                freeText("其他疾病", "填写具体疾病及控制情况", "如：冠心病3年，规律服药"),
+            ),
+        ),
+        FallbackQuestion(
+            "既往史 · 传染病史", "既往有无肝炎、结核等传染病史？",
+            listOf(
+                choice("否认传染病史", "否认肝炎、结核等传染病史"),
+                choice("乙肝", "乙型病毒性肝炎史"),
+                choice("结核", "结核病史"),
+                freeText("其他传染病", "填写具体传染病及治疗情况", "如：结核已治愈"),
+            ),
+        ),
+        FallbackQuestion(
+            "既往史 · 手术外伤输血史", "既往有无手术、外伤或输血史？",
+            listOf(
+                choice("均否认", "否认手术、外伤及输血史"),
+                freeText("手术/外伤/输血", "填写时间、原因及经过", "如：2018年阑尾切除术，无输血"),
+            ),
+        ),
+        FallbackQuestion(
+            "既往史 · 过敏史", "有无食物或药物过敏史？",
+            listOf(
+                choice("否认过敏史", "否认食物及药物过敏史"),
+                choice("青霉素过敏", "青霉素类药物过敏"),
+                choice("头孢过敏", "头孢类药物过敏"),
+                freeText("其他过敏", "填写过敏原及过敏表现", "如：磺胺类药物过敏，皮疹"),
+            ),
+        ),
+        FallbackQuestion(
+            "既往史 · 预防接种史", "预防接种情况如何？",
+            listOf(
+                choice("按期接种", "预防接种按期进行"),
+                choice("未接种/不详", "预防接种情况不详"),
+                freeText("具体说明", "填写接种情况", "如：乙肝疫苗已全程接种"),
+            ),
+        ),
+        FallbackQuestion(
+            "既往史 · 目前用药", "目前是否长期服用药物？",
+            listOf(
+                choice("无长期用药", "目前未长期服用药物"),
+                freeText("用药情况", "填写药物名称、剂量及疗程", "如：氨氯地平5mg每日1次"),
+            ),
+        ),
+        FallbackQuestion(
+            "个人史 · 吸烟史", "吸烟情况如何？",
+            listOf(
+                choice("不吸烟", "否认吸烟史"),
+                choice("已戒烟", "既往吸烟，现已戒烟"),
+                freeText("吸烟量", "填写每日支数及烟龄", "如：每日20支，20年"),
+            ),
+        ),
+        FallbackQuestion(
+            "个人史 · 饮酒史", "饮酒情况如何？",
+            listOf(
+                choice("不饮酒", "否认饮酒史"),
+                choice("已戒酒", "既往饮酒，现已戒酒"),
+                freeText("饮酒量", "填写种类、每日量及年限", "如：白酒每日100ml，10年"),
+            ),
+        ),
+        FallbackQuestion(
+            "个人史 · 职业与接触史", "职业、居住环境及毒物/放射性物质接触情况如何？",
+            listOf(
+                choice("无特殊接触", "居住及工作环境良好，无疫区、毒物及放射性物质接触"),
+                freeText("具体说明", "填写职业、居住地及接触史", "如：农民，居住农村，无特殊接触"),
+            ),
+        ),
+        FallbackQuestion(
+            "个人史 · 特殊嗜好", "有无毒品或特殊嗜好史？",
+            listOf(
+                choice("均否认", "否认毒品及特殊嗜好史"),
+                freeText("具体说明", "填写具体情况", ""),
+            ),
+        ),
+        FallbackQuestion(
+            "婚育史 · 婚姻与生育", "婚姻及生育情况如何？",
+            listOf(
+                choice("未婚未育", "未婚未育"),
+                choice("已婚已育", "已婚已育"),
+                freeText("具体情况", "填写结婚年龄、配偶及子女情况", "如：26岁结婚，育有1子"),
+            ),
+        ),
+        FallbackQuestion(
+            "婚育史 · 月经史", "月经情况如何（初潮年龄、经期/周期、末次月经）？",
+            listOf(
+                choice("已绝经", "已绝经，填写绝经年龄"),
+                freeText("月经情况", "填写初潮、周期、经期、经量及末次月经", "如：14岁初潮，5/28天，LMP 2026-12-10"),
+            ),
+        ),
+        FallbackQuestion(
+            "家族史", "家族中有无类似疾病、遗传性疾病或传染病史？",
+            listOf(
+                choice("否认家族史", "否认家族遗传病及类似疾病史"),
+                freeText("家族史", "填写亲属疾病情况", "如：父亲患高血压"),
+            ),
+        ),
     )
 
     /** Deterministic next question used when the model keeps repeating; returns null if all fallback topics are covered. */
@@ -493,7 +802,7 @@ object ConsultRules {
     }
 
     fun autoFinishedSummary(answered: Int): String =
-        "已记录 $answered 个现病史问题；为避免重复提问，本次问诊自动结束。请核对现病史草稿，仍需核实的内容可在草稿中直接补充后写入病历。"
+        "已记录 $answered 个问诊问题；为避免重复提问，本次问诊自动结束。请核对各章节草稿，仍需核实的内容可在草稿中直接补充后一次性写入病历。"
 }
 
 object AiParser {
@@ -615,14 +924,27 @@ object AiParser {
                 if (options.size >= 8) break
             }
         }
-        val draft = str(root["draft"])
+        val drafts = linkedMapOf<String, String>()
+        (root["drafts"] as? JsonObject)?.let { obj ->
+            for ((rawKey, rawValue) in obj) {
+                val key = rawKey.trim()
+                val value = str(rawValue)
+                if (key.isNotEmpty() && value.isNotEmpty()) drafts[key] = value.take(4000)
+            }
+        }
+        if (drafts.isEmpty()) {
+            val legacyDraft = str(root["draft"])
+            if (legacyDraft.isNotEmpty()) drafts["hpi.story"] = legacyDraft.take(4000)
+        }
+        val draft = drafts["hpi.story"].orEmpty()
         return app.easycase.data.ConsultStep(
             stage = str(root["stage"]).ifEmpty { if (finished) "问诊小结" else "问诊方向" },
-            question = str(root["question"]).ifEmpty { if (finished) "现病史问诊已较为全面。" else "下一步想了解哪个方向？" },
+            question = str(root["question"]).ifEmpty { if (finished) "本次问诊已采集完成。" else "下一步想了解哪个方向？" },
             options = options,
             finished = finished,
             summary = str(root["summary"]),
             draft = draft,
+            drafts = drafts,
         )
     }
 

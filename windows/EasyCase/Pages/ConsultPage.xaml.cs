@@ -8,8 +8,9 @@ using Microsoft.UI.Xaml.Media;
 namespace EasyCase.Pages;
 
 /// <summary>
-/// Dedicated AI guided HPI consultation page: one single non-repeated HPI question per turn,
-/// with a live editable HPI draft on the right that AI updates after every answer.
+/// Dedicated AI guided consultation page: one single non-repeated question per turn across HPI,
+/// specialist inquiry and history sections (现病史/专科问诊/既往史/个人史/婚育史/家族史等),
+/// with live editable per-field drafts on the right that AI updates after every answer.
 /// </summary>
 public sealed partial class ConsultPage : Page
 {
@@ -23,13 +24,14 @@ public sealed partial class ConsultPage : Page
     private string _answer = "";
     private bool _showHistory;
     private TextBox? _answerBox;
-    private TextBox? _draftBox;
     private bool _suppressDraft;
     private Button? _applyBtn;
     private Button? _restartBtn;
     private StackPanel _questionHost = null!;
     private ScrollViewer _questionScroll = null!;
-    private string _draft = "";
+    private StackPanel _draftHost = null!;
+    private readonly Dictionary<string, string> _drafts = new();
+    private List<ConsultTarget> _targets = new();
 
     public ConsultPage()
     {
@@ -58,7 +60,14 @@ public sealed partial class ConsultPage : Page
             return;
         }
 
-        _draft = RecordEngine.ValueOf(_record.Values, ConsultLog.DraftKey);
+        _targets = ConsultTargets.Targets(_template, _record);
+        _drafts.Clear();
+        foreach (var (key, value) in ConsultLog.LoadDrafts(
+                     RecordEngine.ValueOf(_record.Values, ConsultLog.DraftsKey),
+                     RecordEngine.ValueOf(_record.Values, ConsultLog.DraftKey)))
+        {
+            if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)) _drafts[key] = value;
+        }
         RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
@@ -74,7 +83,7 @@ public sealed partial class ConsultPage : Page
         titles.Children.Add(Ui.Txt("AI 引导式问诊", "M3PageTitle"));
         var chief = RecordEngine.ValueOf(_record.Values, "chief.complaint").Trim();
         titles.Children.Add(Ui.Caption(
-            $"{_record.Patient.Name.Trim().IfBlank("未命名患者")} · {_template.Name} · 主诉：{(chief.Length > 0 ? chief : "（未填写）")} · 一次只问一个现病史问题"));
+            $"{_record.Patient.Name.Trim().IfBlank("未命名患者")} · {_template.Name} · 主诉：{(chief.Length > 0 ? chief : "（未填写）")} · 现病史/专科问诊/既往史等一次问清"));
         Grid.SetColumn(titles, 1);
         top.Children.Add(titles);
         _restartBtn = Ui.SecondaryButton("重新问诊", async (_, _) => await RestartAsync(), Ico.Refresh);
@@ -135,76 +144,124 @@ public sealed partial class ConsultPage : Page
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(new TextBlock { Text = "现病史草稿", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush"), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new TextBlock { Text = "问诊草稿（分章节可修改）", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush"), VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(Ui.Chip("实时更新 · 可修改", Ui.Brush("M3TertiaryContainerBrush"), Ui.Brush("M3OnTertiaryContainerBrush")));
         grid.Children.Add(head);
 
-        var caption = Ui.Caption("AI 每得到一个回答都会把内容整理进草稿；你可以直接在下方修改，后续提问会基于你的草稿继续完善。");
+        var caption = Ui.Caption("AI 每得到一个回答都会把内容整理进对应章节字段；你可以直接在下方修改，后续提问会基于你的草稿继续完善。全部问完后可一次性写入病历。");
         caption.Margin = new Thickness(0, 2, 0, 2);
         Grid.SetRow(caption, 1);
         grid.Children.Add(caption);
 
-        _draftBox = new TextBox
+        _draftHost = new StackPanel { Spacing = 10 };
+        var draftScroll = new ScrollViewer
         {
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            IsSpellCheckEnabled = false,
-            FontSize = 14,
-            PlaceholderText = "主诉与现病史信息会随着问答逐步出现在这里，也可以手动输入…",
-            Text = _draft,
-            MinHeight = 160,
-            Padding = new Thickness(10, 8, 10, 8),
-            CornerRadius = new CornerRadius(10),
+            Content = _draftHost,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        ScrollViewer.SetVerticalScrollBarVisibility(_draftBox, ScrollBarVisibility.Auto);
-        ScrollViewer.SetHorizontalScrollBarVisibility(_draftBox, ScrollBarVisibility.Disabled);
-        _draftBox.TextChanged += (_, _) =>
-        {
-            if (_suppressDraft) return;
-            _draft = _draftBox?.Text ?? "";
-            if (_record is not null)
-            {
-                var id = _record.Id;
-                Store.Mutate(rec =>
-                {
-                    if (rec.Id == id) rec.Values[ConsultLog.DraftKey] = _draft;
-                });
-            }
-            UpdateApplyEnabled();
-        };
-        Grid.SetRow(_draftBox, 2);
-        grid.Children.Add(_draftBox);
+        Grid.SetRow(draftScroll, 2);
+        grid.Children.Add(draftScroll);
+        RebuildDraftPanel();
 
         var actions = new StackPanel { Spacing = 6 };
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        _applyBtn = Ui.PrimaryButton("写入现病史并返回病历", async (_, _) => await ApplyDraftAsync(), Ico.Save);
-        _applyBtn.IsEnabled = _draft.Trim().Length > 0;
+        _applyBtn = Ui.PrimaryButton("写入病历并返回", async (_, _) => await ApplyDraftsAsync(), Ico.Save);
         btnRow.Children.Add(_applyBtn);
         actions.Children.Add(btnRow);
-        actions.Children.Add(Ui.Caption("写入后返回病历编辑页，可继续核对修改或补充既往史、个人史等章节；草稿同时保存在本机病历中。"));
+        actions.Children.Add(Ui.Caption("将一次写入所有非空草稿字段；返回病历编辑页后可继续逐项核对修改，草稿同时保存在本机病历中。"));
         Grid.SetRow(actions, 3);
         grid.Children.Add(actions);
 
         return grid;
     }
 
-    private string CurrentDraft() => _draftBox?.Text ?? _draft;
-
-    private void SetDraft(string text)
+    private void RebuildDraftPanel()
     {
-        _draft = text ?? "";
-        if (_draftBox is not null)
+        if (_draftHost is null) return;
+        _draftHost.Children.Clear();
+        _suppressDraft = true;
+        try
         {
-            _suppressDraft = true;
-            _draftBox.Text = _draft;
+            if (!_drafts.Any(kv => !string.IsNullOrWhiteSpace(kv.Value)))
+            {
+                _draftHost.Children.Add(Ui.Caption("问诊开始后，现病史、专科问诊、既往史、个人史、婚育史/月经史、家族史等草稿会随着问答逐步出现在这里。"));
+                return;
+            }
+            foreach (var group in _targets.GroupBy(t => t.SectionId))
+            {
+                var visible = group.Where(t => _drafts.ContainsKey(t.FieldId)).ToList();
+                if (visible.Count == 0) continue;
+                _draftHost.Children.Add(new TextBlock
+                {
+                    Text = visible[0].SectionTitle,
+                    FontSize = 14,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Ui.Brush("M3PrimaryBrush"),
+                });
+                foreach (var target in visible)
+                {
+                    var captured = target;
+                    var value = _drafts.TryGetValue(target.FieldId, out var existing) ? existing : "";
+                    var isLong = target.Type == "textarea" || target.FieldId is "hpi.story" or "family.history" or "peds.family.history";
+                    var stack = new StackPanel { Spacing = 4 };
+                    stack.Children.Add(new TextBlock { Text = target.Label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush") });
+                    var placeholder = target.Type == "multi"
+                        ? "多个选项用“；”分隔"
+                        : (!string.IsNullOrWhiteSpace(target.Placeholder) ? target.Placeholder : (target.Options.Count > 0 ? "从可选项中选择" : $"请填写{target.Label}"));
+                    var box = new TextBox
+                    {
+                        AcceptsReturn = isLong,
+                        TextWrapping = TextWrapping.Wrap,
+                        IsSpellCheckEnabled = false,
+                        FontSize = 13.5,
+                        PlaceholderText = placeholder,
+                        Text = value,
+                        MinHeight = isLong ? 72 : 0,
+                        MaxHeight = 200,
+                        Padding = new Thickness(10, 7, 10, 7),
+                        CornerRadius = new CornerRadius(10),
+                    };
+                    ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+                    ScrollViewer.SetHorizontalScrollBarVisibility(box, ScrollBarVisibility.Disabled);
+                    box.TextChanged += (_, _) =>
+                    {
+                        if (_suppressDraft) return;
+                        var text = box.Text ?? "";
+                        if (text.Length > 4000) text = text[..4000];
+                        if (string.IsNullOrWhiteSpace(text)) _drafts.Remove(captured.FieldId);
+                        else _drafts[captured.FieldId] = text;
+                        PersistDraft();
+                        UpdateApplyEnabled();
+                    };
+                    stack.Children.Add(box);
+                    if (target.Options.Count > 0)
+                        stack.Children.Add(Ui.Caption("可选项：" + string.Join("、", target.Options).Take(120)));
+                    else if (!string.IsNullOrWhiteSpace(target.Hint))
+                        stack.Children.Add(Ui.Caption(target.Hint.Length > 120 ? target.Hint[..120] : target.Hint));
+                    _draftHost.Children.Add(Ui.SoftPanel(stack, Ui.Brush("M3CardBrush"), 10, 10, Ui.Brush("M3OutlineSoftBrush")));
+                }
+            }
+        }
+        finally
+        {
             _suppressDraft = false;
         }
         UpdateApplyEnabled();
     }
 
+    private Dictionary<string, string> CurrentDrafts()
+    {
+        var copy = new Dictionary<string, string>();
+        foreach (var (key, value) in _drafts)
+            if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)) copy[key] = value;
+        return copy;
+    }
+
     private void UpdateApplyEnabled()
     {
-        if (_applyBtn is not null) _applyBtn.IsEnabled = CurrentDraft().Trim().Length > 0 && !_busy;
+        var updates = _targets.Count > 0 ? ConsultTargets.BuildApplyUpdates(_targets, CurrentDrafts()) : new Dictionary<string, string>();
+        if (_applyBtn is not null) _applyBtn.IsEnabled = updates.Count > 0 && !_busy;
         if (_restartBtn is not null)
         {
             var chief = _record is null ? "" : RecordEngine.ValueOf(_record.Values, "chief.complaint").Trim();
@@ -216,13 +273,22 @@ public sealed partial class ConsultPage : Page
     {
         if (_record is null) return;
         var id = _record.Id;
-        var draft = CurrentDraft();
-        _draft = draft;
+        var clean = CurrentDrafts();
+        var encoded = ConsultLog.EncodeDrafts(clean);
+        clean.TryGetValue("hpi.story", out var hpi);
+        hpi ??= "";
+        if (RecordEngine.ValueOf(_record.Values, ConsultLog.DraftsKey) == encoded &&
+            RecordEngine.ValueOf(_record.Values, ConsultLog.DraftKey) == hpi) return;
         Store.Mutate(rec =>
         {
-            if (rec.Id == id) rec.Values[ConsultLog.DraftKey] = draft;
+            if (rec.Id != id) return;
+            rec.Values[ConsultLog.DraftsKey] = encoded;
+            rec.Values[ConsultLog.DraftKey] = hpi;
         });
     }
+
+    private static string HpiOf(Dictionary<string, string> drafts) =>
+        drafts.TryGetValue("hpi.story", out var hpi) ? hpi : "";
 
     private async Task ConsultStartAsync()
     {
@@ -240,16 +306,28 @@ public sealed partial class ConsultPage : Page
             return;
         }
         _error = "";
+        if (_drafts.Count == 0)
+        {
+            foreach (var (key, value) in ConsultLog.LoadDrafts(
+                         RecordEngine.ValueOf(_record.Values, ConsultLog.DraftsKey),
+                         RecordEngine.ValueOf(_record.Values, ConsultLog.DraftKey)))
+            {
+                if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)) _drafts[key] = value;
+            }
+            if (_drafts.Count > 0) RebuildDraftPanel();
+        }
         var log = ConsultLog.Parse(RecordEngine.ValueOf(_record.Values, ConsultLog.Key));
-        AppLog.Action("consult_start", $"record={LogRedactor.ShortId(_record.Id)} existingLog={log.Count} draftLen={CurrentDraft().Length}");
+        AppLog.Action("consult_start", $"record={LogRedactor.ShortId(_record.Id)} existingLog={log.Count} storedFields={_drafts.Count}");
         await RequestNextAsync(log);
     }
 
     private async Task RequestNextAsync(List<ConsultEntry> log)
     {
         if (_record is null || _template is null || _busy) return;
-        var draftAtRequest = CurrentDraft();
-        AppLog.Info("Consult", $"request_next record={LogRedactor.ShortId(_record.Id)} asked={log.Count} draftLen={draftAtRequest.Length}");
+        var draftAtRequest = CurrentDrafts();
+        var targets = _targets.Count > 0 ? _targets : ConsultTargets.Targets(_template, _record);
+        var targetIds = targets.Select(t => t.FieldId).ToHashSet();
+        AppLog.Info("Consult", $"request_next record={LogRedactor.ShortId(_record.Id)} asked={log.Count} draftFields={draftAtRequest.Count}");
         var messages = AiPrompts.ConsultMessages(_template, _record, Store.Catalog, log, draftAtRequest);
         var recordId = _record.Id;
         _busy = true;
@@ -284,59 +362,63 @@ public sealed partial class ConsultPage : Page
                 // 模型重复提问或一次问了多个问题时，自动要求重试一次（仅一问、且不重复）。
                 var retryMessages = AiPrompts.ConsultMessages(
                     _template, _record, Store.Catalog, log, draftAtRequest,
-                    "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过、仅针对现病史的单一问题，并更新现病史草稿；如果现病史要素已基本覆盖，请直接 finished=true，不要继续重复提问。");
+                    "上一轮问题与已问过的问题重复，或一次包含了多个问题。请只提出一个尚未问过的单一问题（按现病史→专科问诊→既往史→个人史→婚育史/月经史→家族史顺序推进），并更新 drafts；如果采集范围内章节已覆盖，请直接 finished=true，不要继续重复提问。");
                 content = await ConsultChatAsync(retryMessages);
                 step = AiParser.ParseConsult(content);
             }
             if (!step.Finished)
             {
                 var stillBad = ConsultRules.NeedsRetry(step.Question, asked);
-                var draftForStep = string.IsNullOrWhiteSpace(step.Draft) ? draftAtRequest : step.Draft.Trim();
+                var draftForStep = new Dictionary<string, string>(draftAtRequest);
+                if (step.Drafts is not null)
+                    foreach (var (key, value) in step.Drafts)
+                        if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)) draftForStep[key] = value;
                 var fallback = stillBad ? ConsultRules.NextFallbackQuestion(asked) : null;
-                if (log.Count >= ConsultRules.MaxQuestions ||
-                    (stillBad && (log.Count >= ConsultRules.MinForceFinishAfter || fallback is null)))
+                var fieldFallback = stillBad && fallback is null ? ConsultTargets.NextFieldFallback(targets, draftForStep, asked) : null;
+                var nextFallback = fallback ?? fieldFallback;
+                if (log.Count >= ConsultRules.MaxQuestions || (stillBad && nextFallback is null))
                 {
                     // 模型持续重复/多问或已达到最大问题数：自动结束，避免无限重复。
                     step = new ConsultStep
                     {
                         Stage = "问诊小结",
-                        Question = "已完成现病史主要要素采集。",
+                        Question = "已完成本次问诊范围内的主要信息采集。",
                         Options = new List<ConsultOption>(),
                         Finished = true,
                         Summary = ConsultRules.AutoFinishedSummary(log.Count),
-                        Draft = draftForStep,
+                        Draft = HpiOf(draftForStep),
+                        Drafts = draftForStep,
                     };
                 }
-                else if (fallback is not null)
+                else if (nextFallback is not null)
                 {
-                    // 模型仍重复时，由本地按未覆盖的现病史维度给出下一个确定的问题，保证继续推进。
+                    // 模型仍重复时，由本地按未覆盖的维度/字段给出下一个确定的问题，保证继续推进。
                     step = new ConsultStep
                     {
-                        Stage = fallback.Stage,
-                        Question = fallback.Question,
-                        Options = fallback.Options,
+                        Stage = nextFallback.Stage,
+                        Question = nextFallback.Question,
+                        Options = nextFallback.Options,
                         Finished = false,
                         Summary = "",
-                        Draft = draftForStep,
+                        Draft = HpiOf(draftForStep),
+                        Drafts = draftForStep,
                     };
                 }
             }
             if (_record?.Id != recordId) return;
-            AppLog.Info("Consult", $"next success asked={log.Count} finished={step.Finished} stage={step.Stage} questionLen={step.Question.Length} options={step.Options.Count} draftLen={(step.Draft ?? "").Length}");
+            var currentDrafts = CurrentDrafts();
+            var mergedRaw = ConsultTargets.MergeDrafts(draftAtRequest, step.Drafts ?? new Dictionary<string, string>(), currentDrafts);
+            var merged = mergedRaw.Where(kv => targetIds.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value.Length > 4000 ? kv.Value[..4000] : kv.Value);
+            step.Drafts = merged;
+            step.Draft = HpiOf(merged);
+            AppLog.Info("Consult", $"next success asked={log.Count} finished={step.Finished} stage={step.Stage} questionLen={step.Question.Length} options={step.Options.Count} draftFields={merged.Count}");
             _step = step;
             _selectedLabel = "";
             _answer = "";
-            var aiDraft = (step.Draft ?? "").Trim();
-            if (aiDraft.Length > 0 && CurrentDraft() == draftAtRequest)
-            {
-                SetDraft(aiDraft);
-                PersistDraft();
-            }
-            else if (CurrentDraft() != draftAtRequest)
-            {
-                // 用户在请求期间手动修改了草稿：保留用户修改，不覆盖。
-                PersistDraft();
-            }
+            _drafts.Clear();
+            foreach (var (key, value) in merged) _drafts[key] = value;
+            PersistDraft();
+            RebuildDraftPanel();
         }
         catch (Exception e)
         {
@@ -360,6 +442,7 @@ public sealed partial class ConsultPage : Page
         if (_busy || _record is null) return;
         if (_step is { Finished: true }) return;
         AppLog.Action("consult_retry", $"record={LogRedactor.ShortId(_record.Id)}");
+        PersistDraft();
         var log = ConsultLog.Parse(RecordEngine.ValueOf(_record.Values, ConsultLog.Key));
         if (log.Count == 0) await ConsultStartAsync();
         else await RequestNextAsync(log);
@@ -373,7 +456,7 @@ public sealed partial class ConsultPage : Page
         PersistDraft();
         var log = ConsultLog.Parse(RecordEngine.ValueOf(_record.Values, ConsultLog.Key));
         log.Add(new ConsultEntry { Question = (question ?? "").Trim(), Answer = text, Topic = _step?.Stage ?? "" });
-        AppLog.Action("consult_submit", $"record={LogRedactor.ShortId(_record.Id)} index={log.Count} questionLen={(question ?? "").Trim().Length} answerLen={text.Length} draftLen={CurrentDraft().Length}");
+        AppLog.Action("consult_submit", $"record={LogRedactor.ShortId(_record.Id)} index={log.Count} questionLen={(question ?? "").Trim().Length} answerLen={text.Length} draftFields={CurrentDrafts().Count}");
         var encoded = ConsultLog.Encode(log);
         var id = _record.Id;
         Store.Mutate(rec =>
@@ -386,9 +469,9 @@ public sealed partial class ConsultPage : Page
     private async Task RestartAsync()
     {
         if (_busy || _record is null) return;
-        if (CurrentDraft().Trim().Length > 0 || ConsultLog.Parse(RecordEngine.ValueOf(_record.Values, ConsultLog.Key)).Count > 0)
+        if (CurrentDrafts().Count > 0 || ConsultLog.Parse(RecordEngine.ValueOf(_record.Values, ConsultLog.Key)).Count > 0)
         {
-            if (!await Ui.ConfirmAsync("重新问诊？", "将清空当前问诊记录与现病史草稿，重新从主诉开始问诊。是否继续？", "重新开始")) return;
+            if (!await Ui.ConfirmAsync("重新问诊？", "将清空当前问诊记录与全部章节草稿，重新从主诉开始问诊。是否继续？", "重新开始")) return;
         }
         AppLog.Action("consult_restart", $"record={LogRedactor.ShortId(_record.Id)}");
         _step = null;
@@ -402,28 +485,46 @@ public sealed partial class ConsultPage : Page
             if (rec.Id != id) return;
             rec.Values.Remove(ConsultLog.Key);
             rec.Values.Remove(ConsultLog.DraftKey);
+            rec.Values.Remove(ConsultLog.DraftsKey);
         });
-        SetDraft("");
+        _drafts.Clear();
+        RebuildDraftPanel();
         await ConsultStartAsync();
     }
 
-    private async Task ApplyDraftAsync()
+    private async Task ApplyDraftsAsync()
     {
-        if (_record is null) return;
-        var draft = CurrentDraft().Trim();
-        if (draft.Length == 0) return;
-        var existing = RecordEngine.ValueOf(_record.Values, "hpi.story").Trim();
-        if (existing.Length > 0 && existing != draft)
+        if (_record is null || _template is null) return;
+        var targets = _targets.Count > 0 ? _targets : ConsultTargets.Targets(_template, _record);
+        var drafts = CurrentDrafts();
+        var updates = ConsultTargets.BuildApplyUpdates(targets, drafts);
+        if (updates.Count == 0) return;
+        var labelByField = targets.ToDictionary(t => t.FieldId, t => t.Label);
+        var conflicts = updates.Where(kv =>
         {
-            if (!await Ui.ConfirmAsync("替换现病史内容？", "现病史字段已有内容，将用当前草稿覆盖。是否继续？", "替换并返回")) return;
+            var existing = RecordEngine.ValueOf(_record.Values, kv.Key).Trim();
+            return existing.Length > 0 && existing != kv.Value;
+        }).ToList();
+        if (conflicts.Count > 0)
+        {
+            var names = string.Join("、", conflicts.Take(5).Select(kv => labelByField.TryGetValue(kv.Key, out var l) ? l : kv.Key));
+            if (conflicts.Count > 5) names += $"等 {conflicts.Count} 项";
+            if (!await Ui.ConfirmAsync("覆盖已有病历内容？",
+                    $"以下 {conflicts.Count} 个字段已有内容且与草稿不同：{names}。继续将用当前草稿覆盖这些字段，其余非空草稿会写入对应字段。是否继续？",
+                    "覆盖并写入")) return;
         }
-        AppLog.Action("consult_apply_draft", $"chars={draft.Length}");
+        var clean = drafts.Where(kv => updates.ContainsKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
+        var encoded = ConsultLog.EncodeDrafts(clean);
+        clean.TryGetValue("hpi.story", out var appliedHpi);
+        appliedHpi ??= "";
+        AppLog.Action("consult_apply_draft", $"fields={updates.Count} chars={updates.Values.Sum(v => v.Length)}");
         var id = _record.Id;
         Store.Mutate(rec =>
         {
             if (rec.Id != id) return;
-            rec.Values["hpi.story"] = draft;
-            rec.Values[ConsultLog.DraftKey] = draft;
+            foreach (var (fieldId, value) in updates) rec.Values[fieldId] = value;
+            rec.Values[ConsultLog.DraftsKey] = encoded;
+            rec.Values[ConsultLog.DraftKey] = appliedHpi;
         });
         App.MainWindow?.BackToEditor();
     }
@@ -444,7 +545,7 @@ public sealed partial class ConsultPage : Page
         var headerTitle = new TextBlock { Text = "当前问题", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush"), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(headerTitle, 1);
         header.Children.Add(headerTitle);
-        var progress = Ui.Caption($"已回答 {log.Count} 问 · 仅限现病史");
+        var progress = Ui.Caption($"已回答 {log.Count} 问 · 现病史/专科问诊/既往史等");
         progress.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(progress, 2);
         header.Children.Add(progress);
@@ -471,7 +572,7 @@ public sealed partial class ConsultPage : Page
         }
         else if (_step is null)
         {
-            _questionHost.Children.Add(Ui.Caption("点击「开始问诊」获取第一个现病史问题。"));
+            _questionHost.Children.Add(Ui.Caption("点击「开始问诊」获取第一个问题。"));
             var startBtn = Ui.PrimaryButton("开始问诊", async (_, _) => await ConsultStartAsync(), Ico.Sparkle);
             startBtn.HorizontalAlignment = HorizontalAlignment.Left;
             _questionHost.Children.Add(startBtn);
@@ -489,7 +590,7 @@ public sealed partial class ConsultPage : Page
             summary.Children.Add(new TextBlock { Text = "问诊小结", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnPrimaryContainerBrush") });
             summary.Children.Add(Ui.Txt(_step.Summary.Length > 0 ? _step.Summary : _step.Question, "M3Caption", Ui.Brush("M3OnPrimaryContainerBrush")));
             _questionHost.Children.Add(Ui.SoftPanel(summary, Ui.Brush("M3PrimaryContainerBrush"), 12, 12));
-            _questionHost.Children.Add(Ui.Caption("本次问诊已完成。请核对并修改右侧现病史草稿，然后写入病历；既往史、个人史、家族史等请返回病历对应章节填写。"));
+            _questionHost.Children.Add(Ui.Caption("本次问诊已完成。请核对并修改右侧各章节草稿，然后一次性写入病历对应字段。"));
             var again = Ui.SecondaryButton("重新问诊", async (_, _) => await RestartAsync(), Ico.Refresh);
             again.HorizontalAlignment = HorizontalAlignment.Left;
             _questionHost.Children.Add(again);
@@ -506,7 +607,7 @@ public sealed partial class ConsultPage : Page
                 Foreground = Ui.Brush("M3OnSurfaceBrush"),
                 TextWrapping = TextWrapping.Wrap,
             });
-            _questionHost.Children.Add(Ui.Caption("每次只问一个现病史问题；带「直接下一步」的选项点击即可提交，其余选项需填写内容后提交。"));
+            _questionHost.Children.Add(Ui.Caption("每次只问一个最关键的问题；带「直接下一步」的选项点击即可提交，其余选项需填写内容后提交。"));
 
             if (_step.Options.Count == 0)
             {
@@ -601,7 +702,7 @@ public sealed partial class ConsultPage : Page
                 _questionHost.Children.Add(Ui.SoftPanel(hist, Ui.Brush("M3CardBrush"), 10, 12, Ui.Brush("M3OutlineSoftBrush")));
             }
         }
-        _questionHost.Children.Add(Ui.Caption("AI 生成的问题与现病史草稿仅供参考，请结合患者实际回答逐项核对后使用；涉及危急征象请立即按临床规范处置。"));
+        _questionHost.Children.Add(Ui.Caption("AI 生成的问题与各章节草稿仅供参考，请结合患者实际回答逐项核对后使用；涉及危急征象请立即按临床规范处置。"));
     }
 
     private UIElement BuildAnswerBox(ConsultStep step, ConsultOption option)
@@ -655,7 +756,7 @@ public sealed partial class ConsultPage : Page
             await SubmitAsync(step.Question, value);
         }, Ico.Send);
         actions.Children.Add(submit);
-        actions.Children.Add(Ui.Caption("回答保存在本机并整理进右侧现病史草稿"));
+        actions.Children.Add(Ui.Caption("回答保存在本机并整理进右侧章节草稿"));
         stack.Children.Add(actions);
         return Ui.SoftPanel(stack, Ui.Brush("M3CardBrush"), 12, 12, Ui.Brush("M3OutlineSoftBrush"));
     }

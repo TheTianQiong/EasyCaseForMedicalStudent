@@ -48,12 +48,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import app.easycase.core.ConsultLog
+import app.easycase.core.ConsultTargets
 import app.easycase.core.appendDictation
 import app.easycase.data.ConsultOption
 
 /**
- * Dedicated AI guided HPI questioning page: one question at a time, strictly limited to HPI,
- * with a live editable HPI draft that is updated after each answer.
+ * Dedicated AI guided consultation page: one question at a time across HPI, specialist inquiry and
+ * history sections (现病史/专科问诊/既往史/个人史/婚育史/家族史等), with live editable per-field drafts.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -77,18 +78,24 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
     var confirmApply by remember { mutableStateOf(false) }
     val selected = step?.options?.firstOrNull { it.label == selectedLabel && it.inputType != "choice" }
     val scroll = rememberScrollState()
-    val existingHpi = record.values["hpi.story"].orEmpty().trim()
+    val targets = remember(template.id, record.patient.gender, record.values) { ConsultTargets.targets(template, record) }
+    val pendingUpdates = ConsultTargets.buildApplyUpdates(targets, state.consultDrafts)
+    val conflictTargets = targets.filter { t ->
+        val next = pendingUpdates[t.fieldId] ?: return@filter false
+        val existing = record.values[t.fieldId].orEmpty().trim()
+        existing.isNotEmpty() && existing != next
+    }
 
     fun requestApply() {
-        val text = state.consultDraft.trim()
-        if (text.isEmpty()) {
-            vm.showMessage("现病史草稿为空，请先填写或等待 AI 生成草稿")
+        val updates = ConsultTargets.buildApplyUpdates(targets, state.consultDrafts)
+        if (updates.isEmpty()) {
+            vm.showMessage("问诊草稿为空，请先填写或等待 AI 生成草稿")
             return
         }
-        if (existingHpi.isNotEmpty() && existingHpi != text) {
+        if (conflictTargets.isNotEmpty()) {
             confirmApply = true
         } else {
-            vm.consultApplyDraft(text, closeAfter = true)
+            vm.consultApplyDrafts(state.consultDrafts, closeAfter = true)
         }
     }
 
@@ -106,7 +113,7 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                     Column {
                         Text("AI 引导式问诊", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "${template.shortName.ifBlank { template.name }} · 一问一答 · 实时草稿可修改",
+                            "${template.shortName.ifBlank { template.name }} · 现病史/专科问诊/既往史等一次问清 · 草稿可修改",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -166,7 +173,7 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                         when {
                             chief.isBlank() && state.consultError.isBlank() -> {
                                 Text(
-                                    "请先返回病历填写「主诉」，AI 才能围绕主诉开始现病史问诊。",
+                                    "请先返回病历填写「主诉」，AI 才能围绕主诉开始系统问诊。",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                                 OutlinedButton(onClick = { vm.closeConsult() }, shape = RoundedCornerShape(12.dp)) { Text("返回病历填写主诉") }
@@ -207,7 +214,7 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                                 }
                             }
                             step == null -> {
-                                Text("点击「开始问诊」获取第一个现病史问题。", style = MaterialTheme.typography.bodySmall)
+                                Text("点击「开始问诊」获取第一个问题。", style = MaterialTheme.typography.bodySmall)
                                 Button(onClick = { vm.consultStart() }, enabled = !state.consultBusy, shape = RoundedCornerShape(12.dp)) {
                                     Text("开始问诊")
                                 }
@@ -238,7 +245,7 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                                     }
                                 }
                                 Text(
-                                    "本次问诊已完成。请核对并修改下方现病史草稿，然后写入病历；既往史、个人史、家族史等请返回病历对应章节填写。",
+                                    "本次问诊已完成。请核对并修改下方各章节草稿，然后一次性写入病历对应字段。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -252,7 +259,7 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                                 }
                                 Text(step.question, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "每次只问一个现病史问题；带「直接下一步」的选项点击即可提交，其余选项需填写内容。",
+                                    "每次只问一个最关键的问题；带「直接下一步」的选项点击即可提交，其余选项需填写内容后提交。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -315,7 +322,7 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                     }
                 }
 
-                // ---------------- Live editable draft ----------------
+                // ---------------- Live editable per-section drafts ----------------
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -324,7 +331,7 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("现病史草稿", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            Text("问诊草稿（分章节可修改）", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                             StatusBadge(
                                 if (state.consultBusy) "AI 更新中…" else "实时更新 · 可修改",
                                 MaterialTheme.colorScheme.tertiaryContainer,
@@ -332,34 +339,69 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                             )
                         }
                         Text(
-                            "AI 每得到一个回答都会把内容整理进草稿；你可以直接在本框修改，后续提问会基于你的草稿继续完善。",
+                            "AI 每得到一个回答都会把内容整理进对应章节字段；你可以直接在各输入框修改，后续提问会基于你的草稿继续完善。全部问完后可一次性写入病历。",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        OutlinedTextField(
-                            value = state.consultDraft,
-                            onValueChange = { vm.consultUpdateDraft(it) },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("主诉与现病史信息会随着问答逐步出现在这里，也可以手动输入或语音补充…") },
-                            minLines = 8,
-                            maxLines = 20,
-                            shape = RoundedCornerShape(12.dp),
-                        )
+                        val hasDrafts = targets.any { !state.consultDrafts[it.fieldId].isNullOrBlank() }
+                        if (!hasDrafts) {
+                            Text(
+                                "问诊开始后，现病史、专科问诊、既往史、个人史、婚育史/月经史、家族史等草稿会随着问答逐步出现在这里。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            targets.groupBy { it.sectionId }.forEach { (_, sectionTargets) ->
+                                val visible = sectionTargets.filter { state.consultDrafts.containsKey(it.fieldId) }
+                                if (visible.isNotEmpty()) {
+                                    val sectionTitle = visible.first().sectionTitle
+                                    Text(sectionTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                    visible.forEach { target ->
+                                        val value = state.consultDrafts[target.fieldId].orEmpty()
+                                        val isLong = target.type == "textarea" || target.fieldId == "hpi.story" || target.fieldId == "family.history" || target.fieldId == "peds.family.history"
+                                        OutlinedTextField(
+                                            value = value,
+                                            onValueChange = { vm.consultUpdateDraft(target.fieldId, it) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            label = { Text(target.label) },
+                                            placeholder = {
+                                                Text(
+                                                    if (target.type == "multi") "多个选项用“；”分隔"
+                                                    else target.placeholder.ifBlank { if (target.options.isNotEmpty()) "从可选项中选择" else "请填写${target.label}" }
+                                                )
+                                            },
+                                            supportingText = if (target.options.isNotEmpty()) {
+                                                { Text("可选项：${target.options.joinToString("、").take(120)}", style = MaterialTheme.typography.labelSmall) }
+                                            } else if (target.hint.isNotBlank()) {
+                                                { Text(target.hint.take(120), style = MaterialTheme.typography.labelSmall) }
+                                            } else null,
+                                            minLines = if (isLong) 3 else 1,
+                                            maxLines = if (isLong) 10 else 4,
+                                            shape = RoundedCornerShape(12.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             VoiceInputChip(vm, onText = { text ->
-                                vm.consultUpdateDraft(appendDictation(state.consultDraft, text))
+                                vm.consultUpdateDraft("hpi.story", appendDictation(state.consultDrafts["hpi.story"].orEmpty(), text))
                             })
                             Spacer(Modifier.weight(1f))
-                            Text("${state.consultDraft.length} 字", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "${pendingUpdates.size} 个字段 · ${pendingUpdates.values.sumOf { it.length }} 字",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { requestApply() },
-                                enabled = state.consultDraft.isNotBlank() && !state.consultBusy,
+                                enabled = pendingUpdates.isNotEmpty() && !state.consultBusy,
                                 shape = RoundedCornerShape(12.dp),
-                            ) { Text("写入现病史并返回病历") }
+                            ) { Text("写入病历并返回") }
                             Text(
-                                "写入后返回病历编辑页，可继续修改或补充既往史等章节",
+                                "将一次写入所有非空草稿字段，返回后仍可逐项核对修改",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
@@ -395,7 +437,7 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
                     }
                 }
                 Text(
-                    "AI 生成的问诊问题与现病史草稿仅供参考，请结合患者实际回答逐项核对后使用；涉及危急征象请立即按临床规范处置。",
+                    "AI 生成的问诊问题与各章节草稿仅供参考，请结合患者实际回答逐项核对后使用；涉及危急征象请立即按临床规范处置。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -403,15 +445,16 @@ fun ConsultScreen(vm: AppViewModel, state: AppState) {
         }
 
         if (confirmApply) {
+            val names = conflictTargets.take(5).joinToString("、") { it.label } + if (conflictTargets.size > 5) "等 ${conflictTargets.size} 项" else ""
             AlertDialog(
                 onDismissRequest = { confirmApply = false },
-                title = { Text("替换现病史内容？") },
-                text = { Text("现病史字段已有内容，将用当前草稿覆盖。是否继续？") },
+                title = { Text("覆盖已有病历内容？") },
+                text = { Text("以下 ${conflictTargets.size} 个字段已有内容且与草稿不同：$names。继续将用当前草稿覆盖这些字段，其余非空草稿会写入对应字段。是否继续？") },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmApply = false
-                        vm.consultApplyDraft(state.consultDraft.trim(), closeAfter = true)
-                    }) { Text("替换并返回") }
+                        vm.consultApplyDrafts(state.consultDrafts, closeAfter = true)
+                    }) { Text("覆盖并写入") }
                 },
                 dismissButton = { TextButton(onClick = { confirmApply = false }) { Text("取消") } },
             )

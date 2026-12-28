@@ -44,6 +44,9 @@ internal static class Program
         Run("comprehensivePhysicalExamAndUserOverride", PhysicalExamOverrideTests);
         Run("aiUsageRecordingAndSummary", AiUsageTests);
         Run("syncDeletionTombstones", SyncTombstoneTests);
+        Run("consultTargetsDraftMergeAndFallback", ConsultTargetsTests);
+        Run("genericSectionTemplateOverrides", GenericSectionOverrideTests);
+        Run("onlineRecordCompareAndMutations", OnlineRecordsTests);
         Run("logRedactorMasksSensitiveValues", LogRedactorTests);
 
         Console.WriteLine();
@@ -570,16 +573,27 @@ internal static class Program
         var record = BaseRecord("cardiology");
         record.Values["chief.complaint"] = "胸痛2小时";
         record.Values[ConsultLog.Key] = ConsultLog.Encode(log);
-        var messages = AiPrompts.ConsultMessages(cardio, record, _catalog, log, draft: "患者2小时前情绪激动后突发胸痛，持续约30分钟。");
+        var drafts = new Dictionary<string, string>
+        {
+            ["hpi.story"] = "患者2小时前情绪激动后突发胸痛，持续约30分钟。",
+            ["past.allergy"] = "否认食物及药物过敏史",
+        };
+        var messages = AiPrompts.ConsultMessages(cardio, record, _catalog, log, drafts);
         Eq(2, messages.Count);
         var user = messages[1].Content;
         Assert(user.Contains("【主诉】胸痛2小时"), "prompt includes chief complaint");
         Assert(user.Contains("情绪激动后") && user.Contains("30分钟"), "prompt includes log answers");
-        Assert(user.Contains("【当前现病史草稿") && user.Contains("患者2小时前情绪激动后突发胸痛"), "prompt includes editable draft");
-        Assert(user.Contains("【已问过的问题") && user.Contains("【注意】既往史"), "prompt lists asked questions and HPI-only scope");
+        Assert(user.Contains("【本次问诊采集范围与当前草稿") && user.Contains("past.allergy") && user.Contains("cardio.symptoms"), "prompt includes multi-section target range");
+        Assert(user.Contains("【当前草稿（JSON") && user.Contains("否认食物及药物过敏史"), "prompt includes structured drafts");
+        Assert(user.Contains("【已问过的问题") && user.Contains("现病史 → 专科问诊 → 既往史"), "prompt lists asked questions and section order");
+        var targetBlock = user[(user.IndexOf("【本次问诊采集范围与当前草稿", StringComparison.Ordinal) + 1)..user.IndexOf("【当前草稿（JSON", StringComparison.Ordinal)];
+        Assert(!targetBlock.Contains("- pe.general") && !targetBlock.Contains("- aux.results") && !targetBlock.Contains("- diag.primary") && !targetBlock.Contains("- cardio.exam"), "prompt range excludes exam/aux/diagnosis/plan");
+        Assert(targetBlock.Contains("- hpi.story") && targetBlock.Contains("- past.allergy") && targetBlock.Contains("- cardio.symptoms"), "prompt range includes target fields");
         Assert(!string.Join(" | ", messages.Select(m => m.Content)).Contains("测试患者"), "patient name must not be sent");
-        Assert(messages[0].Content.Contains("一次只问一个问题") && messages[0].Content.Contains("严禁询问既往史") && messages[0].Content.Contains("每轮都必须更新并输出 draft"), "system prompt enforces single HPI question and draft every turn");
-        var retryMsgs = AiPrompts.ConsultMessages(cardio, record, _catalog, log, draft: "", retryHint: "只问一个未问过的问题");
+        var system = messages[0].Content;
+        Assert(system.Contains("一次只问一个问题") && system.Contains("现病史 → 专科问诊 → 既往史 → 个人史") && system.Contains("每轮都必须更新并输出 drafts"), "system prompt enforces single question and multi-section drafts");
+        Assert(system.Contains("choice") && system.Contains("直接提交"), "system prompt explains choice options");
+        var retryMsgs = AiPrompts.ConsultMessages(cardio, record, _catalog, log, new Dictionary<string, string>(), "只问一个未问过的问题");
         Assert(retryMsgs[1].Content.Contains("【额外要求】只问一个未问过的问题"), "retry hint appended");
         Assert(ConsultRules.IsCompoundQuestion("胸痛是什么性质，是否伴有恶心？"), "compound question detected");
         Assert(!ConsultRules.IsCompoundQuestion("胸痛的起病诱因是什么？"), "single question accepted");
@@ -588,16 +602,19 @@ internal static class Program
         Assert(ConsultRules.NeedsRetry("胸痛持续多久，是否伴大汗？", Array.Empty<string>()), "needs retry for compound");
         Eq("onset", ConsultRules.QuestionTopic("本次胸痛是在什么情况下出现的？"));
         Eq("nature", ConsultRules.QuestionTopic("这次胸痛是什么性质的疼痛？"));
+        Eq("allergy", ConsultRules.QuestionTopic("有无食物或药物过敏史？"));
+        Eq("family", ConsultRules.QuestionTopic("家族中有无类似疾病史？"));
         Assert(ConsultRules.IsDuplicateQuestion("胸痛的性质是什么？", new[] { "胸痛是什么性质的？" }), "same HPI topic with paraphrase is duplicate");
         Assert(!ConsultRules.IsDuplicateQuestion("是否向肩背部放射？", new[] { "疼痛是什么性质的？" }), "different HPI topic accepted");
         var fallback = ConsultRules.NextFallbackQuestion(new[] { "本次胸痛是在什么情况下出现的？" });
         Assert(fallback is not null, "fallback question available");
         Assert(ConsultRules.QuestionTopic(fallback!.Question) != "onset", "fallback skips asked onset topic");
         Assert(fallback.Options.Count >= 1, "fallback question has options");
-        Eq(8, ConsultRules.MaxQuestions);
-        Eq(4, ConsultRules.MinForceFinishAfter);
+        Eq(24, ConsultRules.MaxQuestions);
+        Eq(12, ConsultRules.MinForceFinishAfter);
         Assert(ConsultRules.AutoFinishedSummary(5).Contains("为避免重复提问"), "auto finish summary");
         Eq("_consult.draft", ConsultLog.DraftKey);
+        Eq("_consult.drafts", ConsultLog.DraftsKey);
 
         var step = AiParser.ParseConsult("{\"stage\":\"伴随症状\",\"question\":\"胸痛时是否伴有大汗、恶心或放射痛？\",\"options\":[{\"label\":\"伴大汗\",\"hint\":\"请描述出汗程度\",\"placeholder\":\"大汗淋漓\",\"inputType\":\"text\",\"unit\":\"\"},{\"label\":\"持续时间\",\"hint\":\"填写持续了多少分钟\",\"placeholder\":\"30\",\"inputType\":\"number\",\"unit\":\"分钟\"},{\"label\":\"无明显诱因\",\"hint\":\"无明确诱因\",\"placeholder\":\"\",\"inputType\":\"choice\",\"unit\":\"\"},{\"label\":\"否认\",\"hint\":\"\",\"placeholder\":\"\",\"inputType\":\"text\",\"unit\":\"\"}],\"finished\":false,\"summary\":\"\",\"draft\":\"\"}");
         Assert(!step.Finished, "not finished");
@@ -608,12 +625,18 @@ internal static class Program
         Eq("text", step.Options[0].InputType);
         Eq("choice", step.Options[2].InputType, "explicit choice option");
         Eq("choice", step.Options[3].InputType, "bare text option without hint/placeholder becomes choice");
-        Assert(messages[0].Content.Contains("choice") && messages[0].Content.Contains("直接提交"), "system prompt explains choice options");
+        Eq(0, step.Drafts.Count);
 
-        var done = AiParser.ParseConsult("```json\n{\"stage\":\"小结\",\"question\":\"问诊已较全面。\",\"options\":[],\"finished\":true,\"summary\":\"已覆盖起病、性质、伴随症状，仍需核实既往史。\",\"draft\":\"患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。\"}\n```");
+        var structured = AiParser.ParseConsult("{\"stage\":\"既往史 · 过敏史\",\"question\":\"有无食物或药物过敏史？\",\"options\":[],\"finished\":false,\"summary\":\"\",\"drafts\":{\"hpi.story\":\"患者2小时前情绪激动后突发胸骨后压榨样疼痛。\",\"past.allergy\":\"否认食物及药物过敏史\",\"personal.smoking\":\"不吸烟\"}}");
+        Eq(3, structured.Drafts.Count);
+        Eq("否认食物及药物过敏史", structured.Drafts["past.allergy"]);
+        Eq("患者2小时前情绪激动后突发胸骨后压榨样疼痛。", structured.Draft);
+
+        var done = AiParser.ParseConsult("```json\n{\"stage\":\"小结\",\"question\":\"问诊已较全面。\",\"options\":[],\"finished\":true,\"summary\":\"已覆盖起病、性质、伴随症状与既往史。\",\"draft\":\"患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。\"}\n```");
         Assert(done.Finished && done.Options.Count == 0, "finished step");
         Assert(done.Draft.Contains("压榨样疼痛"), "draft parsed");
-        Assert(done.Summary.Contains("仍需核实"), "summary parsed");
+        Eq("患者2小时前情绪激动后突发胸骨后压榨样疼痛，持续约30分钟，伴大汗。", done.Drafts["hpi.story"]);
+        Assert(done.Summary.Contains("已覆盖"), "summary parsed");
 
         var plain = AiParser.ParseConsult("请继续询问胸痛的放射部位。");
         Assert(!plain.Finished && plain.Options.Count == 0 && plain.PlainText.Contains("放射部位"), "plain text fallback");
@@ -622,6 +645,199 @@ internal static class Program
         Eq(2, round.Count);
         Eq("30分钟", round[1].Answer);
         Eq(0, ConsultLog.Parse("bad json").Count);
+
+        var draftsRound = ConsultLog.ParseDrafts(ConsultLog.EncodeDrafts(drafts));
+        Eq(2, draftsRound.Count);
+        Eq("否认食物及药物过敏史", draftsRound["past.allergy"]);
+        var migrated = ConsultLog.LoadDrafts(null, "旧草稿");
+        Eq("旧草稿", migrated["hpi.story"]);
+        var loaded = ConsultLog.LoadDrafts(ConsultLog.EncodeDrafts(drafts), "旧草稿");
+        Eq(drafts.Count, loaded.Count);
+    }
+
+    private static void ConsultTargetsTests()
+    {
+        var cardio = T("cardiology");
+        var gyne = T("gynecology");
+        var femaleGyne = BaseRecord("gynecology");
+        femaleGyne.Patient.Gender = "female";
+        var gyneIds = ConsultTargets.Targets(gyne, femaleGyne).Select(t => t.FieldId).ToHashSet();
+        Assert(gyneIds.Contains("hpi.story") && gyneIds.Contains("gyn.menstrual") && gyneIds.Contains("gyn.obstetric") && gyneIds.Contains("gyn.symptoms"), "gynecology targets include HPI and focus fields");
+        Assert(gyneIds.Contains("past.allergy") && gyneIds.Contains("personal.smoking") && gyneIds.Contains("family.history"), "targets include history sections");
+        Assert(!gyneIds.Contains("pe.general") && !gyneIds.Contains("aux.results") && !gyneIds.Contains("diag.primary") && !gyneIds.Contains("plan.treatment") && !gyneIds.Contains("gyn.exam.vulva"), "targets exclude exam/diagnosis/plan");
+
+        var maleRec = BaseRecord("cardiology");
+        var femaleRec = BaseRecord("cardiology");
+        femaleRec.Patient.Gender = "female";
+        var maleIds = ConsultTargets.Targets(cardio, maleRec).Select(t => t.FieldId).ToHashSet();
+        var femaleIds = ConsultTargets.Targets(cardio, femaleRec).Select(t => t.FieldId).ToHashSet();
+        Assert(!maleIds.Contains("repro.menstrual") && femaleIds.Contains("repro.menstrual"), "female-only menstrual field filtered by gender");
+        Assert(maleIds.Contains("past.allergy") && maleIds.Contains("family.history") && maleIds.Contains("cardio.symptoms"), "male targets include other history + focus");
+
+        var targets = ConsultTargets.Targets(cardio, femaleRec);
+        Eq("胸痛；心悸", ConsultTargets.NormalizeValue("multi", new[] { "胸痛", "心悸", "水肿" }, "胸痛、心悸"));
+        Eq("I级：日常活动不受限", ConsultTargets.NormalizeValue("select", new[] { "无呼吸困难", "I级：日常活动不受限", "II级：一般活动受限" }, "I级"));
+        var updates = ConsultTargets.BuildApplyUpdates(targets, new Dictionary<string, string>
+        {
+            ["hpi.story"] = " 患者胸痛2小时 ",
+            ["cardio.symptoms"] = "胸痛、心悸",
+            ["past.allergy"] = "",
+            ["not.a.target"] = "忽略",
+        });
+        Eq(2, updates.Count);
+        Eq("患者胸痛2小时", updates["hpi.story"]);
+        Eq("胸痛；心悸", updates["cardio.symptoms"]);
+        Assert(!updates.ContainsKey("not.a.target"), "unknown field ids ignored");
+
+        var baseD = new Dictionary<string, string> { ["hpi.story"] = "患者胸痛2小时", ["past.allergy"] = "否认" };
+        var incoming = new Dictionary<string, string> { ["hpi.story"] = "患者胸痛2小时，伴大汗", ["past.allergy"] = "否认食物及药物过敏史", ["personal.smoking"] = "不吸烟" };
+        var current = new Dictionary<string, string> { ["hpi.story"] = "患者胸痛2小时", ["past.allergy"] = "医生手改的过敏史" };
+        var merged = ConsultTargets.MergeDrafts(baseD, incoming, current);
+        Eq("患者胸痛2小时，伴大汗", merged["hpi.story"]);
+        Eq("医生手改的过敏史", merged["past.allergy"]);
+        Eq("不吸烟", merged["personal.smoking"]);
+
+        var fieldFallback = ConsultTargets.NextFieldFallback(targets, new Dictionary<string, string> { ["hpi.story"] = "已有" }, Array.Empty<string>());
+        Assert(fieldFallback is not null && fieldFallback.Options.Count > 0, "deterministic target fallback available");
+        Eq("任意文本", ConsultTargets.NormalizeValue("text", Array.Empty<string>(), "任意文本"));
+    }
+
+    private static void GenericSectionOverrideTests()
+    {
+        var baseTpl = T("general_internal");
+        var past = baseTpl.Sections.First(s => s.Id == "past");
+        var over = new SectionDef
+        {
+            Id = CustomModules.OverrideId("past"),
+            Title = "既往史（本院格式）",
+            Subtitle = "按本院要求",
+            Fields = new List<FieldDef>
+            {
+                new() { Id = "past.health", Label = "一般健康状况（本院）", Type = "text", Required = true, Normal = "良好" },
+                new() { Id = "", Label = "家族聚集史", Type = "select", Options = new List<string> { "无", "有" } },
+                new() { Id = "", Label = "备注", Type = "textarea" },
+            },
+        };
+        var merged = CustomModules.Merge(_catalog, new Dictionary<string, List<SectionDef>> { ["general_internal"] = new() { over } });
+        var tpl = merged.Templates.First(t => t.Id == "general_internal");
+        var mp = tpl.Sections.First(s => s.Id == "past");
+        Eq("既往史（本院格式）", mp.Title);
+        Eq("按本院要求", mp.Subtitle);
+        Eq(3, mp.Fields.Count);
+        Eq("past.health", mp.Fields[0].Id);
+        Eq("一般健康状况（本院）", mp.Fields[0].Label);
+        Assert(mp.Fields[1].Id.StartsWith("past.custom.", StringComparison.Ordinal), "new past field gets past.custom id");
+        Eq("无,有", string.Join(",", mp.Fields[1].Options));
+        Assert(mp.Fields[2].Id.StartsWith("past.custom.", StringComparison.Ordinal), "second new field unique id");
+        Eq(baseTpl.Sections.Count, tpl.Sections.Count);
+        Eq("体格检查", tpl.Sections.First(s => s.Id == "pe").Title);
+        Eq(T("cardiology").Sections.First(s => s.Id == "past").Title, merged.Templates.First(t => t.Id == "cardiology").Sections.First(s => s.Id == "past").Title);
+
+        var cardio = T("cardiology");
+        var focusOver = new SectionDef
+        {
+            Id = CustomModules.OverrideId("cardio_focus"),
+            Title = "心血管专科问诊",
+            Fields = new List<FieldDef>
+            {
+                new() { Id = "cardio.symptoms", Label = "心血管症状（本院）", Type = "multi", Required = true, Options = new List<string> { "胸痛", "心悸" } },
+                new() { Id = "cardio.symptoms", Label = "重复ID", Type = "text" },
+                new() { Id = "", Label = "起病诱因", Type = "textarea" },
+            },
+        };
+        var merged2 = CustomModules.Merge(_catalog, new Dictionary<string, List<SectionDef>> { ["cardiology"] = new() { focusOver } });
+        var cf = merged2.Templates.First(t => t.Id == "cardiology").Sections.First(s => s.Id == "cardio_focus");
+        Eq("心血管专科问诊", cf.Title);
+        Eq("cardio.symptoms", cf.Fields[0].Id);
+        Assert(cf.Fields[1].Id.StartsWith("cardio_focus.custom.", StringComparison.Ordinal), "duplicate id renamed");
+        Assert(cf.Fields[2].Id.StartsWith("cardio_focus.custom.", StringComparison.Ordinal), "new focus field id");
+        Eq(cardio.Sections.Count, merged2.Templates.First(t => t.Id == "cardiology").Sections.Count);
+
+        var reproOver = new SectionDef
+        {
+            Id = CustomModules.OverrideId("repro"),
+            Title = "婚育史",
+            Fields = new List<FieldDef>
+            {
+                new() { Id = "repro.marital", Label = "婚姻生育", Type = "text" },
+                new() { Id = "repro.menstrual", Label = "月经史（本院）", Type = "textarea" },
+            },
+        };
+        var merged3 = CustomModules.Merge(_catalog, new Dictionary<string, List<SectionDef>> { ["general_internal"] = new() { reproOver } });
+        var repro = merged3.Templates.First(t => t.Id == "general_internal").Sections.First(s => s.Id == "repro");
+        Eq("female", repro.Fields.First(f => f.Id == "repro.menstrual").AppliesTo);
+
+        Assert(CustomModules.NormalizeOverride("past", new SectionDef { Title = "x", Fields = new List<FieldDef>() }) is null, "empty override rejected");
+        var legacy = CustomModules.NormalizeExamOverride(new SectionDef { Id = "override.pe", Title = "查体", Fields = new List<FieldDef> { new() { Label = "一般" } } })!;
+        Eq(CustomModules.PeOverrideId, legacy.Id);
+    }
+
+    private static void OnlineRecordsTests()
+    {
+        var localRec = BaseRecord("general_internal");
+        localRec.Id = "local"; localRec.UpdatedAt = "2026-12-27T01:00:00.000Z"; localRec.Values["chief.complaint"] = "咳嗽";
+        var cloudRec = BaseRecord("general_internal");
+        cloudRec.Id = "cloud"; cloudRec.UpdatedAt = "2026-12-27T02:00:00.000Z"; cloudRec.Values["chief.complaint"] = "发热";
+        var sameLocal = BaseRecord("general_internal");
+        sameLocal.Id = "same"; sameLocal.UpdatedAt = "2026-12-27T03:00:00.000Z";
+        var sameCloud = BaseRecord("general_internal");
+        sameCloud.Id = "same"; sameCloud.UpdatedAt = "2026-12-27T03:00:00.000Z";
+        var diffLocal = BaseRecord("general_internal");
+        diffLocal.Id = "diff"; diffLocal.UpdatedAt = "2026-12-27T04:00:00.000Z";
+        var diffCloud = BaseRecord("general_internal");
+        diffCloud.Id = "diff"; diffCloud.UpdatedAt = "2026-12-27T05:00:00.000Z";
+        var deletedCloud = BaseRecord("general_internal");
+        deletedCloud.Id = "gone"; deletedCloud.UpdatedAt = "2026-12-27T06:00:00.000Z";
+        var tomb = new DeletedRecord { Id = "gone", DeletedAt = "2026-12-27T07:00:00.000Z" };
+
+        var diff = OnlineRecordsLogic.Compare(
+            new[] { localRec, sameLocal, diffLocal },
+            new[] { cloudRec, sameCloud, diffCloud, deletedCloud },
+            Array.Empty<DeletedRecord>(),
+            new[] { tomb });
+        Eq(4, diff.Total);
+        Eq(1, diff.LocalOnly);
+        Eq(1, diff.CloudOnly);
+        Eq(1, diff.Same);
+        Eq(1, diff.Different);
+        Assert(diff.Items.All(i => i.Id != "gone"), "cloud tombstoned copy hidden");
+        var diffItem = diff.Items.First(i => i.Id == "diff");
+        Eq("2026-12-27T04:00:00.000Z", diffItem.LocalUpdatedAt);
+        Eq("2026-12-27T05:00:00.000Z", diffItem.CloudUpdatedAt);
+        Eq("2026-12-27T05:00:00.000Z", diffItem.LatestUpdatedAt);
+        Eq("local_only", diff.Items.First(i => i.Id == "local").Status);
+        Eq("cloud_only", diff.Items.First(i => i.Id == "cloud").Status);
+        Eq("same", diff.Items.First(i => i.Id == "same").Status);
+
+        var uploaded = OnlineRecordsLogic.UploadRecord(new[] { cloudRec, diffCloud }, new[] { new DeletedRecord { Id = "diff", DeletedAt = "2026-12-27T07:00:00.000Z" }, tomb }, diffLocal);
+        Eq(2, uploaded.Records.Count);
+        Eq("2026-12-27T04:00:00.000Z", uploaded.Records.First(r => r.Id == "diff").UpdatedAt);
+        Eq(1, uploaded.Deleted.Count);
+        Eq("gone", uploaded.Deleted[0].Id);
+
+        var pulled = OnlineRecordsLogic.PullRecord(new[] { localRec, diffLocal }, new[] { new DeletedRecord { Id = "cloud", DeletedAt = "2026-12-27T07:00:00.000Z" }, tomb }, cloudRec);
+        Eq(3, pulled.Records.Count);
+        Eq("cloud", pulled.Records.First(r => r.Id == "cloud").Id);
+        Eq(1, pulled.Deleted.Count);
+        Eq("gone", pulled.Deleted[0].Id);
+
+        var deleted = OnlineRecordsLogic.DeleteRecord(
+            new[] { localRec, diffLocal },
+            new[] { cloudRec, diffCloud },
+            new[] { tomb },
+            Array.Empty<DeletedRecord>(),
+            "diff",
+            "2026-12-27T08:00:00.000Z");
+        Assert(deleted.LocalRecords.All(r => r.Id != "diff") && deleted.RemoteRecords.All(r => r.Id != "diff"), "delete removes both copies");
+        Eq("2026-12-27T08:00:00.000Z", deleted.LocalDeleted.First(t => t.Id == "diff").DeletedAt);
+        Eq("2026-12-27T08:00:00.000Z", deleted.RemoteDeleted.First(t => t.Id == "diff").DeletedAt);
+        Eq(2, deleted.LocalDeleted.Count);
+        Eq(1, deleted.RemoteDeleted.Count);
+
+        Assert(OnlineRecordsLogic.FindActiveRemoteRecord(new[] { deletedCloud }, new[] { tomb }, "gone") is null, "tombstone hides cloud record");
+        var resurrected = BaseRecord("general_internal");
+        resurrected.Id = "gone"; resurrected.UpdatedAt = "2026-12-27T09:00:00.000Z";
+        Eq("gone", OnlineRecordsLogic.FindActiveRemoteRecord(new[] { resurrected }, new[] { tomb }, "gone")?.Id);
     }
 
     private static void CustomModulesTests()

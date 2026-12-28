@@ -855,6 +855,7 @@ public sealed partial class SettingsPage : Page
             Ui.Txt("隐私与安全提示：同步文件包含患者姓名、住址、医院、床号等病历信息，请使用你信任的存储空间并优先选择 HTTPS；建议开启服务端加密并定期导出本地备份。同步密码/密钥不会写入同步文件；若开启「同步设置时包含 API Key」，API Key 将以明文存入远端 settings.json。", "M3Caption", Ui.Brush("M3OnTertiaryContainerBrush")),
             Ui.Brush("M3TertiaryContainerBrush"), 12, 14));
         stack.Children.Add(_syncActionPanel);
+        stack.Children.Add(BuildOnlineRecordsCard());
 
         void UpdateVisibility()
         {

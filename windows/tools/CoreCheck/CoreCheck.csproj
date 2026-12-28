@@ -22,6 +22,7 @@
     <Compile Include="../../EasyCase/Core/AiClient.cs" Link="Core/AiClient.cs" />
     <Compile Include="../../EasyCase/Core/AiTools.cs" Link="Core/AiTools.cs" />
     <Compile Include="../../EasyCase/Core/SyncClient.cs" Link="Core/SyncClient.cs" />
+    <Compile Include="../../EasyCase/Core/OnlineRecords.cs" Link="Core/OnlineRecords.cs" />
     <Compile Include="../../EasyCase/Core/QrSync.cs" Link="Core/QrSync.cs" />
     <Compile Include="../../EasyCase/Core/SecretProtector.cs" Link="Core/SecretProtector.cs" />
     <Compile Include="../../EasyCase/Core/MedicalDocument.cs" Link="Core/MedicalDocument.cs" />
