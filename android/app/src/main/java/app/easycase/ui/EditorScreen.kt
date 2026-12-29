@@ -7,7 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +33,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -73,7 +79,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,12 +92,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.easycase.core.AppLog
 import app.easycase.core.LogRedactor
@@ -141,6 +153,20 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     val listState = rememberLazyListState()
     val checklistState = rememberLazyListState()
     var pendingExport by remember { mutableStateOf("") }
+    // 层级折叠 / 右侧滑动条状态（按病历保存）
+    val sectionCollapsed = remember(record.id) { mutableStateMapOf<String, Boolean>() }
+    val fieldCollapsed = remember(record.id) { mutableStateMapOf<String, Boolean>() }
+    val fieldRequesters = remember(record.id) { mutableMapOf<String, BringIntoViewRequester>() }
+    var railSubSectionId by remember(record.id) { mutableStateOf<String?>(null) }
+    val activeSectionId by remember(record.id, template) {
+        derivedStateOf {
+            when (val first = listState.firstVisibleItemIndex) {
+                in Int.MIN_VALUE..0 -> "patient"
+                1 -> null
+                else -> template.sections.getOrNull(first - 2)?.id
+            }
+        }
+    }
 
     // ---- Photo OCR state (offline ML Kit Chinese OCR → editable text → AI organize) ----
     var showOcr by rememberSaveable(record.id) { mutableStateOf(false) }
@@ -261,16 +287,64 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         }
         showAi = false
         uiTab = 0
+        railSubSectionId = null
         val listIndex = if (sectionId == "patient") {
             patientExpanded = true
             0
         } else {
             val idx = template.sections.indexOfFirst { it.id == sectionId }
-            if (idx < 0) return else idx + 2
+            if (idx < 0) return else {
+                sectionCollapsed.remove(sectionId)
+                if (fieldId.isNotBlank()) fieldCollapsed.remove(fieldId)
+                idx + 2
+            }
         }
         scope.launch {
-            delay(300)
+            delay(120)
             listState.animateScrollToItem(listIndex)
+            if (fieldId.isNotBlank() && !fieldId.startsWith("patient.")) {
+                delay(220)
+                val requester = fieldRequesters[fieldId]
+                if (requester != null) {
+                    try { requester.bringIntoView() } catch (_: Exception) { }
+                }
+            }
+        }
+    }
+
+    fun jumpToRailSection(sectionId: String, smooth: Boolean) {
+        showAi = false
+        uiTab = 0
+        railSubSectionId = null
+        val listIndex = if (sectionId == "patient") {
+            patientExpanded = true
+            0
+        } else {
+            val idx = template.sections.indexOfFirst { it.id == sectionId }
+            if (idx < 0) return
+            sectionCollapsed.remove(sectionId)
+            idx + 2
+        }
+        scope.launch {
+            if (smooth) listState.animateScrollToItem(listIndex) else listState.scrollToItem(listIndex)
+        }
+    }
+
+    fun jumpToRailField(sectionId: String, fieldId: String) {
+        showAi = false
+        uiTab = 0
+        railSubSectionId = null
+        val idx = template.sections.indexOfFirst { it.id == sectionId }
+        if (idx < 0) return
+        sectionCollapsed.remove(sectionId)
+        fieldCollapsed.remove(fieldId)
+        scope.launch {
+            listState.scrollToItem(idx + 2)
+            delay(180)
+            val requester = fieldRequesters[fieldId]
+            if (requester != null) {
+                try { requester.bringIntoView() } catch (_: Exception) { }
+            }
         }
     }
 
@@ -366,51 +440,111 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         }
 
         if (uiTab == 0) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 40.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item(key = "patient") {
-                    PatientCard(vm, record, state.catalog, progress, patientExpanded) {
-                        patientExpanded = !patientExpanded
+            val allSectionsCollapsed = template.sections.isNotEmpty() && template.sections.all { sectionCollapsed[it.id] == true }
+            val railEntries = remember(template, record.patient.gender) {
+                val patientEntry = RailEntry("patient", "患者", false)
+                val sectionEntries = template.sections.map { sec ->
+                    val hasAvailable = sec.fields.any {
+                        it.type != "computed" && !(it.appliesTo == "female" && record.patient.gender != "female")
+                    }
+                    RailEntry(sec.id, sec.title.take(4), hasAvailable)
+                }
+                listOf(patientEntry) + sectionEntries
+            }
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                    contentPadding = PaddingValues(start = 16.dp, end = 78.dp, top = 12.dp, bottom = 40.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item(key = "patient") {
+                        PatientCard(vm, record, state.catalog, progress, patientExpanded) {
+                            patientExpanded = !patientExpanded
+                        }
+                    }
+                    item(key = "quick-actions") {
+                        QuickActions(
+                            vm = vm,
+                            record = record,
+                            localReport = localReport,
+                            hasKey = state.apiKey.isNotBlank(),
+                            allCollapsed = allSectionsCollapsed,
+                            onToggleCollapseAll = {
+                                if (allSectionsCollapsed) {
+                                    sectionCollapsed.clear()
+                                    fieldCollapsed.clear()
+                                } else {
+                                    template.sections.forEach { sec ->
+                                        sectionCollapsed[sec.id] = true
+                                        sec.fields.forEach { f -> fieldCollapsed[f.id] = true }
+                                    }
+                                }
+                            },
+                            onExport = { showExport = true },
+                            onOpenAi = { showAi = true },
+                            onOcr = { ocrError = ""; showOcr = true },
+                        )
+                    }
+                    itemsIndexed(template.sections, key = { _, s -> s.id }) { index, section ->
+                        SectionCard(
+                            vm = vm,
+                            state = state,
+                            section = section,
+                            index = index,
+                            record = record,
+                            progress = progress,
+                            guideOpen = guideOpen,
+                            collapsed = sectionCollapsed[section.id] == true,
+                            onToggleCollapse = {
+                                sectionCollapsed[section.id] = sectionCollapsed[section.id] != true
+                            },
+                            fieldCollapsed = fieldCollapsed,
+                            onToggleField = { fid ->
+                                fieldCollapsed[fid] = fieldCollapsed[fid] != true
+                            },
+                            fieldRequesters = fieldRequesters,
+                            onToggleGuide = { guideOpen = !guideOpen },
+                            onGenerateHpi = { generateHpi() },
+                        )
+                        // AI 智能问诊入口：位于「主诉」与「现病史」两部分之间，一次采集现病史/专科问诊/既往史等章节。
+                        if (section.id == "chief" && template.sections.any { it.id == "hpi" }) {
+                            AiConsultEntryCard(onOpen = { vm.openConsult() })
+                        }
+                    }
+                    item(key = "editor-footer") {
+                        Text(
+                            "内容修改后自动保存 · 右侧滑动条可快速定位，按住大项向左滑展开小项 · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                 }
-                item(key = "quick-actions") {
-                    QuickActions(
-                        vm = vm,
+
+                // 右侧一级滑动条：点按/上下滑动跳转大项；按住向左滑（或长按）展开该大项下的小项面板。
+                EditorSectionRail(
+                    entries = railEntries,
+                    activeId = activeSectionId,
+                    onTap = { id -> jumpToRailSection(id, smooth = true) },
+                    onScrub = { id -> jumpToRailSection(id, smooth = false) },
+                    onOpenSub = { id -> railSubSectionId = id },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp, top = 8.dp, bottom = 8.dp)
+                        .fillMaxHeight(),
+                )
+
+                val subSection = template.sections.firstOrNull { it.id == railSubSectionId }
+                if (subSection != null) {
+                    RailSubPanel(
+                        section = subSection,
                         record = record,
-                        localReport = localReport,
-                        hasKey = state.apiKey.isNotBlank(),
-                        onExport = { showExport = true },
-                        onOpenAi = { showAi = true },
-                        onOcr = { ocrError = ""; showOcr = true },
-                    )
-                }
-                itemsIndexed(template.sections, key = { _, s -> s.id }) { index, section ->
-                    SectionCard(
-                        vm = vm,
-                        state = state,
-                        section = section,
-                        index = index,
-                        record = record,
-                        progress = progress,
-                        guideOpen = guideOpen,
-                        onToggleGuide = { guideOpen = !guideOpen },
-                        onGenerateHpi = { generateHpi() },
-                    )
-                    // AI 智能问诊入口：位于「主诉」与「现病史」两部分之间，一次采集现病史/专科问诊/既往史等章节。
-                    if (section.id == "chief" && template.sections.any { it.id == "hpi" }) {
-                        AiConsultEntryCard(onOpen = { vm.openConsult() })
-                    }
-                }
-                item(key = "editor-footer") {
-                    Text(
-                        "内容修改后自动保存 · 主诉与现病史之间可打开「AI 智能问诊」一次采集多章节 · 现病史引导式采集默认收起 · 右上角 ✨ 打开 AI 助手",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
+                        onDismiss = { railSubSectionId = null },
+                        onPickField = { field -> jumpToRailField(subSection.id, field.id) },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 68.dp, top = 56.dp, bottom = 56.dp),
                     )
                 }
             }
@@ -811,6 +945,8 @@ private fun QuickActions(
     record: CaseRecord,
     localReport: AiReport,
     hasKey: Boolean,
+    allCollapsed: Boolean,
+    onToggleCollapseAll: () -> Unit,
     onExport: () -> Unit,
     onOpenAi: () -> Unit,
     onOcr: () -> Unit,
@@ -824,6 +960,7 @@ private fun QuickActions(
             )
             ActionChip("导出 / 复制", onClick = onExport)
             ActionChip("拍照识病历", onClick = onOcr)
+            ActionChip(if (allCollapsed) "展开全部" else "收起全部", onClick = onToggleCollapseAll)
             ActionChip(if (hasKey) "AI 审核" else "AI 审核（需配置）", onClick = {
                 onOpenAi()
                 vm.runAi(AiPrompts.MODE_REVIEW)
@@ -906,6 +1043,11 @@ private fun SectionCard(
     record: CaseRecord,
     progress: TemplateProgress,
     guideOpen: Boolean,
+    collapsed: Boolean,
+    onToggleCollapse: () -> Unit,
+    fieldCollapsed: Map<String, Boolean>,
+    onToggleField: (String) -> Unit,
+    fieldRequesters: MutableMap<String, BringIntoViewRequester>,
     onToggleGuide: () -> Unit,
     onGenerateHpi: () -> Unit,
 ) {
@@ -927,7 +1069,12 @@ private fun SectionCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleCollapse() },
+                verticalAlignment = Alignment.Top,
+            ) {
                 Surface(
                     shape = CircleShape,
                     color = if (complete) SuccessColor().copy(alpha = 0.15f) else MaterialTheme.colorScheme.primaryContainer,
@@ -963,7 +1110,7 @@ private fun SectionCard(
                             )
                         }
                     }
-                    if (section.subtitle.isNotBlank()) {
+                    if (section.subtitle.isNotBlank() && !collapsed) {
                         Text(
                             section.subtitle,
                             style = MaterialTheme.typography.bodySmall,
@@ -971,8 +1118,21 @@ private fun SectionCard(
                         )
                     }
                 }
+                Icon(
+                    if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                    contentDescription = if (collapsed) "展开本节" else "收起本节",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
-            if (section.id == "hpi" || normalCount > 0 || hasAnyValue) {
+            if (collapsed) {
+                Text(
+                    "已收起 · 点击标题展开 ${section.fields.count { it.type != "computed" }} 个字段" + if (hasAnyValue) " · 本节已有填写内容" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!collapsed && (section.id == "hpi" || normalCount > 0 || hasAnyValue)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (section.id == "hpi") {
                         ActionChip(if (guideOpen) "收起引导式采集" else "引导式采集", onClick = onToggleGuide)
@@ -987,11 +1147,20 @@ private fun SectionCard(
                     }
                 }
             }
-            if (section.id == "hpi" && guideOpen) {
+            if (!collapsed && section.id == "hpi" && guideOpen) {
                 HpiGuidePanel(vm, state.catalog, record, onGenerate = onGenerateHpi)
             }
-            section.fields.forEach { field ->
-                FieldBlock(vm, record, field)
+            if (!collapsed) {
+                section.fields.forEach { field ->
+                    CollapsibleField(
+                        vm = vm,
+                        record = record,
+                        field = field,
+                        collapsed = fieldCollapsed[field.id] == true,
+                        onToggleCollapse = { onToggleField(field.id) },
+                        fieldRequesters = fieldRequesters,
+                    )
+                }
             }
         }
     }
@@ -1133,18 +1302,39 @@ private fun SuggestionRow(vm: AppViewModel, field: FieldDef, currentValue: Strin
     var pending by remember { mutableStateOf<String?>(null) }
     var nums by remember { mutableStateOf(listOf<String>()) }
     var current by remember { mutableStateOf("") }
+    var open by rememberSaveable(field.id) { mutableStateOf(false) }
     val total = remember(pending) { RecordEngine.countNumTokens(pending) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        suggestions.forEach { raw ->
-            ActionChip(text = RecordEngine.displayTemplate(raw), onClick = {
-                if (RecordEngine.hasNumToken(raw)) {
-                    pending = raw
-                    nums = emptyList()
-                    current = ""
-                } else {
-                    vm.updateValue(field.id, RecordEngine.applySuggestion(field, currentValue, raw))
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextButton(
+            onClick = { open = !open },
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+            modifier = Modifier.height(28.dp),
+        ) {
+            Icon(
+                if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(
+                "常用预填项（${suggestions.size}）" + if (open) " · 收起" else " · 展开",
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        if (open) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                suggestions.forEach { raw ->
+                    ActionChip(text = RecordEngine.displayTemplate(raw), onClick = {
+                        if (RecordEngine.hasNumToken(raw)) {
+                            pending = raw
+                            nums = emptyList()
+                            current = ""
+                        } else {
+                            vm.updateValue(field.id, RecordEngine.applySuggestion(field, currentValue, raw))
+                        }
+                    })
                 }
-            })
+            }
         }
     }
     val tpl = pending
@@ -1196,7 +1386,7 @@ private fun SuggestionRow(vm: AppViewModel, field: FieldDef, currentValue: Strin
 }
 
 @Composable
-private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
+private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef, showLabel: Boolean = true) {
     val value = record.values[field.id].orEmpty()
     val today = remember { RecordEngine.todayYmd() }
     val label = field.label + if (field.required && field.type != "computed") " *" else ""
@@ -1239,7 +1429,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
             field.type == "multi" || field.type == "select" -> {
                 val isMulti = field.type == "multi"
                 val selected = if (isMulti) RecordEngine.parseMulti(value) else listOf(value).filter { it.isNotBlank() }
-                Text(label, style = MaterialTheme.typography.titleSmall)
+                if (showLabel) Text(label, style = MaterialTheme.typography.titleSmall)
                 if (field.hint.isNotBlank()) {
                     Text(field.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1265,7 +1455,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                     value = value,
                     onValueChange = { vm.updateValue(field.id, it) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(label) },
+                    label = if (showLabel) ({ Text(label) }) else null,
                     placeholder = { Text(field.placeholder.ifBlank { "YYYY-MM-DD" }) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -1285,7 +1475,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                     value = value,
                     onValueChange = { vm.updateValue(field.id, it) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(label) },
+                    label = if (showLabel) ({ Text(label) }) else null,
                     placeholder = if (field.placeholder.isNotBlank()) ({ Text(field.placeholder) }) else null,
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -1303,7 +1493,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                     value = value,
                     onValueChange = { vm.updateValue(field.id, it) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(label) },
+                    label = if (showLabel) ({ Text(label) }) else null,
                     placeholder = if (field.placeholder.isNotBlank()) ({ Text(RecordEngine.displayTemplate(field.placeholder)) }) else null,
                     minLines = field.rows ?: 2,
                     maxLines = 24,
@@ -1322,7 +1512,7 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                     value = value,
                     onValueChange = { vm.updateValue(field.id, it) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(label) },
+                    label = if (showLabel) ({ Text(label) }) else null,
                     placeholder = if (field.placeholder.isNotBlank()) ({ Text(RecordEngine.displayTemplate(field.placeholder)) }) else null,
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -1334,6 +1524,340 @@ private fun FieldBlock(vm: AppViewModel, record: CaseRecord, field: FieldDef) {
                     vm.updateValue(field.id, appendDictation(record.values[field.id].orEmpty(), text))
                 })
                 SuggestionRow(vm, field, value, field.suggestions)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Collapsible field, popup text editor and right-side section rail
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun CollapsibleField(
+    vm: AppViewModel,
+    record: CaseRecord,
+    field: FieldDef,
+    collapsed: Boolean,
+    onToggleCollapse: () -> Unit,
+    fieldRequesters: MutableMap<String, BringIntoViewRequester>,
+) {
+    val value = record.values[field.id].orEmpty()
+    val computed = field.type == "computed"
+    val femaleOnly = field.appliesTo == "female" && record.patient.gender != "female"
+    var showDialog by remember(field.id) { mutableStateOf(false) }
+    val requester = remember(field.id) { BringIntoViewRequester() }
+    SideEffect { fieldRequesters[field.id] = requester }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(requester),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (!computed && !femaleOnly) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(onClick = onToggleCollapse, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                        contentDescription = if (collapsed) "展开字段" else "收起字段",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            field.label + if (field.required) " *" else "",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (field.suggestions.isNotEmpty()) {
+                            Text(
+                                "预填 ${field.suggestions.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    if (collapsed) {
+                        Text(
+                            valuePreview(value),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (field.type == "textarea" || (field.type == "text" && value.length > 40)) {
+                    TextButton(
+                        onClick = { showDialog = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp),
+                    ) { Text("窗口编辑", style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+        }
+        if (!collapsed || computed || femaleOnly) {
+            FieldBlock(vm, record, field, showLabel = computed || femaleOnly)
+        }
+    }
+
+    if (showDialog) {
+        LongTextEditorDialog(
+            field = field,
+            initial = value,
+            onDismiss = { showDialog = false },
+            onSave = { text -> vm.updateValue(field.id, text) },
+        )
+    }
+}
+
+private fun valuePreview(value: String): String {
+    val clean = value.replace('\n', ' ').trim()
+    if (clean.isEmpty()) return "未填写"
+    return if (clean.length > 60) clean.take(60) + "…" else clean
+}
+
+@Composable
+private fun LongTextEditorDialog(
+    field: FieldDef,
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("窗口编辑 · ${field.label}") },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (field.hint.isNotBlank()) {
+                    Text(
+                        field.hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 170.dp, max = 340.dp),
+                    placeholder = if (field.placeholder.isNotBlank()) {
+                        { Text(RecordEngine.displayTemplate(field.placeholder)) }
+                    } else null,
+                    minLines = 7,
+                    maxLines = 16,
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Text(
+                    "${text.length} 字 · 保存后自动写回病历",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(text)
+                onDismiss()
+            }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+private data class RailEntry(
+    val id: String,
+    val label: String,
+    val hasSub: Boolean,
+)
+
+@Composable
+private fun EditorSectionRail(
+    entries: List<RailEntry>,
+    activeId: String?,
+    onTap: (String) -> Unit,
+    onScrub: (String) -> Unit,
+    onOpenSub: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (entries.isEmpty()) return
+    val fontSize = if (entries.size > 14) 8.5.sp else 9.5.sp
+    Box(
+        modifier = modifier
+            .width(56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .pointerInput(entries) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val n = entries.size
+                    fun indexAt(y: Float): Int = ((y / h * n).toInt()).coerceIn(0, n - 1)
+                    var idx = indexAt(down.position.y)
+                    var scrubbed = false
+                    var subOpened = false
+                    val startX = down.position.x
+                    val startY = down.position.y
+                    onTap(entries[idx].id)
+                    down.consume()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val dx = startX - change.position.x
+                        val dy = change.position.y - startY
+                        val held = change.uptimeMillis - down.uptimeMillis
+                        if (!subOpened && entries[idx].hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
+                            subOpened = true
+                            onOpenSub(entries[idx].id)
+                            change.consume()
+                        } else if (!subOpened && kotlin.math.abs(dy) > 8.dp.toPx()) {
+                            val next = indexAt(change.position.y)
+                            if (next != idx) {
+                                idx = next
+                                scrubbed = true
+                                onScrub(entries[next].id)
+                            }
+                            change.consume()
+                        }
+                    }
+                    if (!scrubbed && !subOpened) {
+                        // 单指轻点：onTap 已在按下时跳转
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            verticalArrangement = Arrangement.SpaceEvenly,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            entries.forEach { entry ->
+                val active = entry.id == activeId
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp, vertical = 1.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        entry.label + if (entry.hasSub) "‹" else "",
+                        fontSize = fontSize,
+                        lineHeight = fontSize * 1.15f,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailSubPanel(
+    section: SectionDef,
+    record: CaseRecord,
+    onDismiss: () -> Unit,
+    onPickField: (FieldDef) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fields = section.fields.filter {
+        it.type != "computed" && !(it.appliesTo == "female" && record.patient.gender != "female")
+    }
+    Surface(
+        modifier = modifier.width(196.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+        shadowElevation = 6.dp,
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    section.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭小项面板", modifier = Modifier.size(16.dp))
+                }
+            }
+            Text(
+                "本节小项 · ${fields.size} 项 · 点击跳转",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            if (fields.isEmpty()) {
+                Text("本节没有可填写分项", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    fields.forEach { field ->
+                        val v = record.values[field.id].orEmpty()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onPickField(field) }
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    field.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (v.isNotBlank()) {
+                                    Text(
+                                        valuePreview(v),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (v.isNotBlank()) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = "已填写",
+                                    tint = SuccessColor(),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

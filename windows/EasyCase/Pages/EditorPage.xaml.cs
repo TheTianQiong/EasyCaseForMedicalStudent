@@ -66,11 +66,29 @@ public sealed partial class EditorPage : Page
     private bool _suppressEdits;
     private bool _aiVisible = false;
 
+    // 层级折叠 / 右侧滑动条状态
+    private readonly HashSet<string> _collapsedSections = new();
+    private readonly HashSet<string> _collapsedFields = new();
+    private readonly HashSet<string> _prefillOpen = new();
+    private string _railSubSectionId = "";
+    private Border? _railHost;
+    private Border? _railSubHost;
+    private StackPanel? _railEntriesHost;
+    private string _railActiveId = "";
+    private string _railPressedId = "";
+    private uint _railPointerId;
+    private Windows.Foundation.Point _railDownPoint;
+    private bool _railSubOpened;
+    private string _railLastScrubbedId = "";
+    private DispatcherQueueTimer? _railHoldTimer;
+    private DispatcherQueueTimer? _railActiveTimer;
+    private string? _layoutRecordId;
+
     public EditorPage()
     {
         InitializeComponent();
         Loaded += (_, _) => BuildPage();
-        Unloaded += (_, _) => _toastTimer?.Stop();
+        Unloaded += (_, _) => { _toastTimer?.Stop(); _railActiveTimer?.Stop(); _railHoldTimer?.Stop(); };
     }
 
     // =====================================================================
@@ -103,6 +121,17 @@ public sealed partial class EditorPage : Page
         _sectionCards.Clear();
         _sectionCounters.Clear();
         _guideOpen = false;
+        if (_layoutRecordId != _record.Id)
+        {
+            _layoutRecordId = _record.Id;
+            _collapsedSections.Clear();
+            _collapsedFields.Clear();
+            _prefillOpen.Clear();
+            _railSubSectionId = "";
+            _railPressedId = "";
+            _railPointerId = 0;
+            _railHoldTimer?.Stop();
+        }
         ResetConsultIfRecordChanged();
 
         RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -138,8 +167,15 @@ public sealed partial class EditorPage : Page
         _centerTabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(2, 0, 0, 0) };
         center.Children.Add(_centerTabs);
 
-        _formPanel = new StackPanel { Spacing = 14, Margin = new Thickness(0, 0, 10, 0) };
-        _formScroll = new ScrollViewer { Content = _formPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        _formPanel = new StackPanel { Spacing = 14, Margin = new Thickness(0, 0, 8, 0) };
+        _formScroll = new ScrollViewer
+        {
+            Content = _formPanel,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Margin = new Thickness(0, 0, 58, 0),
+        };
+        _formScroll.ViewChanged += (_, _) => UpdateRailActive();
         Grid.SetRow(_formScroll, 1);
         center.Children.Add(_formScroll);
 
@@ -147,6 +183,57 @@ public sealed partial class EditorPage : Page
         _checklistScroll = new ScrollViewer { Content = _checklistPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Visibility = Visibility.Collapsed };
         Grid.SetRow(_checklistScroll, 1);
         center.Children.Add(_checklistScroll);
+
+        // Right: level-2 sub-item panel (opens to the left of the rail when a section node is pressed/slid left)
+        _railSubHost = new Border
+        {
+            Width = 224,
+            MaxHeight = 640,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 70, 0),
+            Background = Ui.Brush("M3CardBrush"),
+            BorderBrush = Ui.Brush("M3OutlineSoftBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(18),
+            Padding = new Thickness(12, 10, 12, 12),
+            Visibility = Visibility.Collapsed,
+        };
+        try
+        {
+            _railSubHost.Shadow = new ThemeShadow();
+            _railSubHost.Translation = new System.Numerics.Vector3(0, 0, 24);
+        }
+        catch { }
+        Grid.SetRow(_railSubHost, 1);
+        center.Children.Add(_railSubHost);
+
+        // Right: level-1 section scrubber rail
+        _railEntriesHost = new StackPanel { Spacing = 0 };
+        _railHost = new Border
+        {
+            Width = 56,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = new Thickness(0, 6, 8, 10),
+            Background = Ui.Brush("M3CardBrush"),
+            BorderBrush = Ui.Brush("M3OutlineSoftBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(3, 6, 3, 6),
+            Child = _railEntriesHost,
+            IsHitTestVisible = true,
+        };
+        ToolTipService.SetToolTip(_railHost, "点按或上下滑动跳转大项；在某个大项上按住向左滑动（或长按）展开小项");
+        _railHost.PointerPressed += RailHost_PointerPressed;
+        _railHost.PointerMoved += RailHost_PointerMoved;
+        _railHost.PointerReleased += RailHost_PointerReleased;
+        _railHost.PointerCaptureLost += RailHost_PointerCaptureLost;
+        _railHost.PointerCanceled += RailHost_PointerCaptureLost;
+        _railHost.SizeChanged += (_, _) => { LayoutRailNodes(); UpdateRailActive(); };
+        Grid.SetRow(_railHost, 1);
+        center.Children.Add(_railHost);
+
         Grid.SetColumn(center, 1);
         body.Children.Add(center);
 
@@ -274,6 +361,8 @@ public sealed partial class EditorPage : Page
         RefreshCenterTabs();
         RefreshComputed();
         UpdatePatientHeader();
+        RefreshRail();
+        RefreshRailSub();
     }
 
     // =====================================================================
@@ -306,9 +395,11 @@ public sealed partial class EditorPage : Page
 
         _formPanel.Children.Add(new TextBlock
         {
-            Text = "内容修改后自动保存 · 主诉与现病史之间可打开「AI 智能问诊」一次采集多章节 · 现病史引导式采集默认收起 · 左侧目录可快速定位 · 右上角可切换 AI 面板",
+            Text = "内容修改后自动保存 · 右侧滑动条可快速定位大项，在节点上按住向左滑（或长按）展开小项 · 章节/字段/常用预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角可切换 AI 面板",
             FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"), Margin = new Thickness(4, 2, 0, 0),
         });
+        RefreshRail();
+        RefreshRailSub();
     }
 
     private void RebuildFormPreservingScroll()
@@ -323,7 +414,11 @@ public sealed partial class EditorPage : Page
         RefreshComputed();
         UpdatePatientHeader();
         ScheduleAiRefresh();
-        DispatcherQueue.TryEnqueue(() => _formScroll.ChangeView(null, offset, null, true));
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _formScroll.ChangeView(null, offset, null, true);
+            ScheduleRailActiveUpdate();
+        });
     }
 
     // ---------------------------------------------------------- patient card
@@ -602,8 +697,9 @@ public sealed partial class EditorPage : Page
             Padding = new Thickness(16, 14, 16, 16),
         };
         var stack = new StackPanel { Spacing = 10 };
+        var collapsed = _collapsedSections.Contains(section.Id);
 
-        var head = Ui.Columns((0, GridUnitType.Auto), (1, GridUnitType.Star));
+        var head = Ui.Columns((0, GridUnitType.Auto), (1, GridUnitType.Star), (0, GridUnitType.Auto));
         head.ColumnSpacing = 10;
         var badge = new Border
         {
@@ -624,10 +720,39 @@ public sealed partial class EditorPage : Page
         _sectionCounters[section.Id] = counter;
         titleRow.Children.Add(counter);
         titleStack.Children.Add(titleRow);
-        if (section.Subtitle.Length > 0) titleStack.Children.Add(Ui.Caption(section.Subtitle));
+        if (section.Subtitle.Length > 0 && !collapsed) titleStack.Children.Add(Ui.Caption(section.Subtitle));
         Grid.SetColumn(titleStack, 1);
         head.Children.Add(titleStack);
-        stack.Children.Add(head);
+        var chevron = Ui.Glyph(collapsed ? Ico.Down : Ico.Up, 14, Ui.Brush("M3TextSecondaryBrush"));
+        chevron.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(chevron, 2);
+        head.Children.Add(chevron);
+        var headerButton = new Button
+        {
+            Content = head,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            MinWidth = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        ToolTipService.SetToolTip(headerButton, collapsed ? "点击展开本节" : "点击收起本节");
+        headerButton.Click += (_, _) =>
+        {
+            if (!_collapsedSections.Remove(section.Id)) _collapsedSections.Add(section.Id);
+            RebuildFormPreservingScroll();
+        };
+        stack.Children.Add(headerButton);
+
+        if (collapsed)
+        {
+            var fieldCount = section.Fields.Count(f => f.Type != "computed");
+            stack.Children.Add(Ui.Caption($"已收起 · 点击标题展开 {fieldCount} 个字段"));
+            card.Child = stack;
+            return card;
+        }
 
         var normalFields = section.Fields.Where(f => !string.IsNullOrWhiteSpace(f.Normal) && f.Type != "computed" && RecordEngine.IsApplicable(f, _record!.Patient)).ToList();
         var actions = new WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 6 };
@@ -784,16 +909,72 @@ public sealed partial class EditorPage : Page
             return container;
         }
 
+        var collapsed = _collapsedFields.Contains(field.Id);
+        var body = new StackPanel { Spacing = 4 };
+
+        var header = Ui.Columns((0, GridUnitType.Auto), (1, GridUnitType.Star), (0, GridUnitType.Auto));
+        header.ColumnSpacing = 6;
+        var togglePanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        togglePanel.Children.Add(Ui.Glyph(collapsed ? Ico.Down : Ico.Up, 12, Ui.Brush("M3TextSecondaryBrush")));
+        var toggle = new Button
+        {
+            Content = togglePanel,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(4, 2, 4, 2),
+            MinHeight = 0,
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(toggle, collapsed ? "展开字段" : "收起字段");
+        toggle.Click += (_, _) =>
+        {
+            if (!_collapsedFields.Remove(field.Id)) _collapsedFields.Add(field.Id);
+            RebuildFormPreservingScroll();
+        };
+        header.Children.Add(toggle);
+
+        var titleStack = new StackPanel { Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = label, FontSize = 13, FontWeight = FontWeights.SemiBold,
+            Foreground = Ui.Brush("M3OnSurfaceBrush"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+        });
+        if (field.Suggestions.Count > 0) titleRow.Children.Add(Ui.Caption($"预填 {field.Suggestions.Count}"));
+        titleStack.Children.Add(titleRow);
+        if (collapsed)
+        {
+            titleStack.Children.Add(new TextBlock
+            {
+                Text = ValuePreview(value), FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+            });
+        }
+        Grid.SetColumn(titleStack, 1);
+        header.Children.Add(titleStack);
+
+        if (field.Type == "textarea" || (field.Type == "text" && value.Length > 40))
+        {
+            var editBtn = Ui.ActionChip("窗口编辑", async (_, _) => await ShowFieldPopupAsync(field), Ico.Edit);
+            editBtn.Padding = new Thickness(8, 4, 8, 4);
+            editBtn.MinHeight = 0;
+            editBtn.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(editBtn, "在小窗口中输入较多内容");
+            Grid.SetColumn(editBtn, 2);
+            header.Children.Add(editBtn);
+        }
+        container.Children.Add(header);
+        if (!collapsed) container.Children.Add(body);
+
         if (field.Type is "multi" or "select")
         {
             var isMulti = field.Type == "multi";
-            var header = new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3OnSurfaceBrush") };
-            container.Children.Add(header);
-            if (field.Hint.Length > 0) container.Children.Add(Ui.Caption(field.Hint));
+            if (field.Hint.Length > 0) body.Children.Add(Ui.Caption(field.Hint));
             var chipHost = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
-            container.Children.Add(chipHost);
+            body.Children.Add(chipHost);
             var extraHost = new StackPanel();
-            container.Children.Add(extraHost);
+            body.Children.Add(extraHost);
 
             void RefreshChips()
             {
@@ -828,7 +1009,7 @@ public sealed partial class EditorPage : Page
 
         var multiline = field.Type == "textarea";
         var rows = field.Rows ?? (multiline ? 3 : 1);
-        var box = Ui.Input(value, RecordEngine.DisplayTemplate(field.Placeholder), multiline, multiline ? Math.Max(50, rows * 24) : 0).WithHeader(label);
+        var box = Ui.Input(value, RecordEngine.DisplayTemplate(field.Placeholder), multiline, multiline ? Math.Max(50, rows * 24) : 0);
         if (multiline)
         {
             box.MaxHeight = 420;
@@ -852,21 +1033,21 @@ public sealed partial class EditorPage : Page
             today.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(today, 1);
             dateGrid.Children.Add(today);
-            container.Children.Add(dateGrid);
+            body.Children.Add(dateGrid);
         }
         else
         {
-            container.Children.Add(box);
+            body.Children.Add(box);
         }
 
         if (field.Type is "text" or "textarea")
         {
-            container.Children.Add(BuildVoiceButton(
+            body.Children.Add(BuildVoiceButton(
                 () => RecordEngine.ValueOf(_record!.Values, field.Id),
                 text => ApplyExternalValue(field.Id, Dictation.Append(RecordEngine.ValueOf(_record!.Values, field.Id), text))));
         }
 
-        if (field.Hint.Length > 0 && field.Type != "textarea") container.Children.Add(Ui.Caption(field.Hint));
+        if (field.Hint.Length > 0 && field.Type != "textarea") body.Children.Add(Ui.Caption(field.Hint));
 
         box.TextChanged += (_, _) =>
         {
@@ -890,25 +1071,92 @@ public sealed partial class EditorPage : Page
 
         if (field.Suggestions.Count > 0)
         {
-            var wrap = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6, Margin = new Thickness(0, 2, 0, 0) };
-            foreach (var suggestion in field.Suggestions)
-            {
-                var captured = suggestion;
-                wrap.Children.Add(Ui.ActionChip(RecordEngine.DisplayTemplate(suggestion), async (_, _) =>
+            var open = _prefillOpen.Contains(field.Id);
+            var preview = string.Join("、", field.Suggestions.Take(3).Select(RecordEngine.DisplayTemplate));
+            if (preview.Length > 44) preview = preview[..44] + "…";
+            var prefillToggle = Ui.ActionChip(
+                open ? $"常用预填项（{field.Suggestions.Count}）· 收起" : $"常用预填项（{field.Suggestions.Count}）· 展开",
+                (_, _) =>
                 {
-                    string? piece = captured;
-                    if (RecordEngine.HasNumToken(captured))
+                    if (!_prefillOpen.Remove(field.Id)) _prefillOpen.Add(field.Id);
+                    RebuildFormPreservingScroll();
+                },
+                open ? Ico.Up : Ico.Down);
+            prefillToggle.Padding = new Thickness(8, 4, 8, 4);
+            prefillToggle.MinHeight = 0;
+            prefillToggle.HorizontalAlignment = HorizontalAlignment.Left;
+            body.Children.Add(prefillToggle);
+            if (open)
+            {
+                var wrap = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6, Margin = new Thickness(0, 2, 0, 0) };
+                foreach (var suggestion in field.Suggestions)
+                {
+                    var captured = suggestion;
+                    wrap.Children.Add(Ui.ActionChip(RecordEngine.DisplayTemplate(suggestion), async (_, _) =>
                     {
-                        piece = await FillNumberTokensAsync(captured);
-                        if (piece is null) return;
-                    }
-                    var current = RecordEngine.ValueOf(_record!.Values, field.Id);
-                    ApplyExternalValue(field.Id, RecordEngine.ApplySuggestion(field, current, piece));
-                }));
+                        string? piece = captured;
+                        if (RecordEngine.HasNumToken(captured))
+                        {
+                            piece = await FillNumberTokensAsync(captured);
+                            if (piece is null) return;
+                        }
+                        var current = RecordEngine.ValueOf(_record!.Values, field.Id);
+                        ApplyExternalValue(field.Id, RecordEngine.ApplySuggestion(field, current, piece));
+                    }));
+                }
+                body.Children.Add(wrap);
             }
-            container.Children.Add(wrap);
+            else
+            {
+                body.Children.Add(Ui.Caption("预填：" + preview + (field.Suggestions.Count > 3 ? " 等" : "")));
+            }
         }
         return container;
+    }
+
+    private async Task ShowFieldPopupAsync(FieldDef field)
+    {
+        if (_record is null) return;
+        var initial = RecordEngine.ValueOf(_record.Values, field.Id);
+        var box = Ui.Input(initial, RecordEngine.DisplayTemplate(field.Placeholder), multiline: true, minHeight: 220);
+        box.MaxHeight = 420;
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        var stack = new StackPanel { Spacing = 8, MinWidth = 520 };
+        if (field.Hint.Length > 0) stack.Children.Add(Ui.Caption(field.Hint));
+        stack.Children.Add(box);
+        var countText = Ui.Caption($"{initial.Length} 字 · 保存后自动写回病历");
+        box.TextChanged += (_, _) => countText.Text = $"{(box.Text ?? "").Length} 字 · 保存后自动写回病历";
+        stack.Children.Add(countText);
+        stack.Children.Add(BuildVoiceButton(
+            () => box.Text ?? "",
+            text =>
+            {
+                var appended = Dictation.Append(box.Text ?? "", text);
+                box.Text = appended;
+                box.SelectionStart = appended.Length;
+            }));
+        var dialog = new ContentDialog
+        {
+            XamlRoot = RootGrid.XamlRoot,
+            Title = $"窗口编辑 · {field.Label}",
+            Content = stack,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary) return;
+        var text = box.Text ?? "";
+        if (RecordEngine.ValueOf(_record!.Values, field.Id) == text) return;
+        ApplyExternalValue(field.Id, text);
+        RebuildFormPreservingScroll();
+    }
+
+    private static string ValuePreview(string value)
+    {
+        var clean = (value ?? "").Replace('\n', ' ').Trim();
+        if (clean.Length == 0) return "未填写";
+        return clean.Length > 60 ? clean[..60] + "…" : clean;
     }
 
     /// <summary>Prompts for each {{num}} token in a suggestion using a numeric keyboard, then returns the filled template.</summary>
@@ -1133,6 +1381,24 @@ public sealed partial class EditorPage : Page
             ShowToast("已复制病历全文到剪贴板");
         }, Ico.Copy));
         wrap.Children.Add(Ui.ActionChip("拍照识病历", async (_, _) => await StartOcrFlowAsync(), Ico.Document));
+        var allCollapsed = _template.Sections.Count > 0 && _template.Sections.All(sec => _collapsedSections.Contains(sec.Id));
+        wrap.Children.Add(Ui.ActionChip(allCollapsed ? "展开全部" : "收起全部", (_, _) =>
+        {
+            if (allCollapsed)
+            {
+                _collapsedSections.Clear();
+                _collapsedFields.Clear();
+            }
+            else
+            {
+                foreach (var sec in _template.Sections)
+                {
+                    _collapsedSections.Add(sec.Id);
+                    foreach (var f in sec.Fields) _collapsedFields.Add(f.Id);
+                }
+            }
+            RebuildFormPreservingScroll();
+        }, allCollapsed ? Ico.Down : Ico.Up));
         var hasKey = !string.IsNullOrWhiteSpace(Store.ApiKey);
         wrap.Children.Add(Ui.ActionChip(hasKey ? "AI 审核病历" : "AI 审核（需配置）", (_, _) =>
         {
@@ -1199,7 +1465,7 @@ public sealed partial class EditorPage : Page
             var captured = section;
             var done = prog.SectionDone.GetValueOrDefault(section.Id);
             var total = prog.SectionTotal.GetValueOrDefault(section.Id);
-            _tocPanel.Children.Add(BuildTocItem($"{i + 1}. {section.Title}", done, total, () => ScrollToElement(_sectionCards.GetValueOrDefault(captured.Id))));
+            _tocPanel.Children.Add(BuildTocItem($"{i + 1}. {section.Title}", done, total, () => JumpRailSection(captured.Id, smooth: true)));
         }
         _tocPanel.Children.Add(Ui.Divider());
     }
@@ -1253,6 +1519,16 @@ public sealed partial class EditorPage : Page
         {
             _formScroll.Visibility = _centerTab == 0 ? Visibility.Visible : Visibility.Collapsed;
             _checklistScroll.Visibility = _centerTab == 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_railHost is not null) _railHost.Visibility = _centerTab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_centerTab != 0)
+        {
+            _railSubSectionId = "";
+            if (_railSubHost is not null) _railSubHost.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            RefreshRailSub();
         }
     }
 
@@ -1326,6 +1602,438 @@ public sealed partial class EditorPage : Page
         RefreshQuickActions();
         ScheduleAiRefresh();
         DispatcherQueue.TryEnqueue(() => _checklistScroll.ChangeView(null, offset, null, true));
+    }
+
+    // =====================================================================
+    // Right-side section rail (level-1 nodes + level-2 sub-item panel)
+    // =====================================================================
+
+    private sealed class RailNode
+    {
+        public string Id = "";
+        public string Label = "";
+        public string Title = "";
+        public bool HasSub;
+    }
+
+    private List<RailNode> CurrentRailNodes()
+    {
+        var nodes = new List<RailNode>();
+        if (_template is null || _record is null) return nodes;
+        nodes.Add(new RailNode { Id = "patient", Label = "患者", Title = "患者基本信息", HasSub = false });
+        foreach (var section in _template.Sections)
+        {
+            var hasSub = section.Fields.Any(f => f.Type != "computed" && !(f.AppliesTo == "female" && _record.Patient.Gender != "female"));
+            var label = section.Title.Length > 4 ? section.Title[..4] : section.Title;
+            if (hasSub) label += "‹";
+            nodes.Add(new RailNode
+            {
+                Id = section.Id,
+                Label = label,
+                Title = section.Title + (hasSub ? "（按住向左滑或长按展开小项）" : ""),
+                HasSub = hasSub,
+            });
+        }
+        return nodes;
+    }
+
+    private void RefreshRail()
+    {
+        if (_railHost is null || _railEntriesHost is null || _record is null || _template is null) return;
+        _railEntriesHost.Children.Clear();
+        foreach (var node in CurrentRailNodes())
+        {
+            var text = new TextBlock
+            {
+                Text = node.Label, FontSize = 9.5, FontWeight = FontWeights.Normal,
+                Foreground = Ui.Brush("M3TextSecondaryBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
+            };
+            var border = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Tag = node.Id,
+                Child = text,
+                IsHitTestVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            _railEntriesHost.Children.Add(border);
+        }
+        _railActiveId = "";
+        LayoutRailNodes();
+        // Rebuilding the form invalidates child bounds until the next layout pass, so
+        // defer active-section detection instead of computing from stale positions.
+        ScheduleRailActiveUpdate();
+    }
+
+    private void ScheduleRailActiveUpdate()
+    {
+        _railActiveTimer?.Stop();
+        _railActiveTimer = DispatcherQueue.CreateTimer();
+        _railActiveTimer.Interval = TimeSpan.FromMilliseconds(120);
+        _railActiveTimer.IsRepeating = false;
+        _railActiveTimer.Tick += (sender, _) => { sender.Stop(); UpdateRailActive(); };
+        _railActiveTimer.Start();
+    }
+
+    private void LayoutRailNodes()
+    {
+        if (_railHost is null || _railEntriesHost is null) return;
+        var count = _railEntriesHost.Children.Count;
+        if (count == 0) return;
+        var available = Math.Max(60, _railHost.ActualHeight - 12);
+        var each = Math.Max(20, available / count);
+        foreach (var child in _railEntriesHost.Children)
+        {
+            if (child is FrameworkElement element) element.Height = each;
+        }
+    }
+
+    private double? TryTop(FrameworkElement element)
+    {
+        try
+        {
+            if (_formPanel is null) return null;
+            return element.TransformToVisual(_formPanel).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        }
+        catch { return null; }
+    }
+
+    private void UpdateRailActive()
+    {
+        if (_record is null || _template is null || _formScroll is null || _formPanel is null || _centerTab != 0 || _railEntriesHost is null) return;
+        var positions = new List<(string Id, double Y)>();
+        foreach (var section in _template.Sections)
+        {
+            if (_sectionCards.TryGetValue(section.Id, out var card) && TryTop(card) is double y)
+                positions.Add((section.Id, y));
+        }
+        if (positions.Count == 0) return;
+        // Before the first layout pass after a rebuild every child reports Y=0; ignore that
+        // transient state so the highlighted node doesn't jump to the last section.
+        if (positions.All(p => p.Y <= 0.5) && _formScroll.VerticalOffset > 0.5) return;
+        var threshold = _formScroll.VerticalOffset + 72;
+        var active = "patient";
+        foreach (var (id, y) in positions)
+        {
+            if (y <= threshold) active = id;
+        }
+        if (active != _railActiveId) HighlightRail(active);
+    }
+
+    private void HighlightRail(string activeId)
+    {
+        _railActiveId = activeId;
+        if (_railEntriesHost is null) return;
+        foreach (var child in _railEntriesHost.Children)
+        {
+            if (child is not Border border) continue;
+            var isActive = (border.Tag as string) == activeId;
+            border.Background = isActive ? Ui.Brush("M3PrimaryContainerBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            if (border.Child is TextBlock tb)
+            {
+                tb.Foreground = isActive ? Ui.Brush("M3OnPrimaryContainerBrush") : Ui.Brush("M3TextSecondaryBrush");
+                tb.FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+        }
+    }
+
+    private string RailIdAtY(double y)
+    {
+        var nodes = CurrentRailNodes();
+        if (nodes.Count == 0) return "";
+        var h = _railEntriesHost?.ActualHeight ?? 0;
+        if (h <= 1) return nodes[0].Id;
+        var idx = (int)(y / h * nodes.Count);
+        idx = Math.Clamp(idx, 0, nodes.Count - 1);
+        return nodes[idx].Id;
+    }
+
+    private void JumpRailSection(string id, bool smooth)
+    {
+        if (_record is null || _template is null || string.IsNullOrEmpty(id)) return;
+        if (_centerTab != 0)
+        {
+            _centerTab = 0;
+            RefreshCenterTabs();
+            RefreshToc();
+        }
+        _railSubSectionId = "";
+        RefreshRailSub();
+        var layoutChanged = false;
+        if (id == "patient")
+        {
+            if (!_patientExpanded)
+            {
+                _patientExpanded = true;
+                layoutChanged = true;
+            }
+        }
+        else
+        {
+            layoutChanged = _collapsedSections.Remove(id);
+        }
+        if (layoutChanged) RebuildFormPreservingScroll();
+        var target = id == "patient" ? (FrameworkElement?)_patientCard : _sectionCards.GetValueOrDefault(id);
+        if (target is null) return;
+        void DoScroll()
+        {
+            if (smooth)
+            {
+                ScrollToElement(target);
+            }
+            else
+            {
+                try
+                {
+                    target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.06 });
+                }
+                catch { }
+                UpdateRailActive();
+            }
+        }
+        if (layoutChanged) DispatcherQueue.TryEnqueue(DoScroll);
+        else DoScroll();
+    }
+
+    private void JumpRailField(string sectionId, string fieldId)
+    {
+        if (_record is null || _template is null) return;
+        _railSubSectionId = "";
+        RefreshRailSub();
+        if (_centerTab != 0)
+        {
+            _centerTab = 0;
+            RefreshCenterTabs();
+            RefreshToc();
+        }
+        var layoutChanged = _collapsedSections.Remove(sectionId);
+        layoutChanged |= _collapsedFields.Remove(fieldId);
+        if (layoutChanged) RebuildFormPreservingScroll();
+        FrameworkElement? target = _fieldAnchors.GetValueOrDefault(fieldId) ?? _sectionCards.GetValueOrDefault(sectionId);
+        if (target is null) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            ScrollToElement(target);
+            UpdateRailActive();
+        });
+    }
+
+    private void OpenRailSub(string id)
+    {
+        if (_record is null || _template is null) return;
+        var node = CurrentRailNodes().FirstOrDefault(n => n.Id == id);
+        if (node is null || !node.HasSub) return;
+        _railSubSectionId = id;
+        RefreshRailSub();
+    }
+
+    private void RefreshRailSub()
+    {
+        if (_railSubHost is null) return;
+        if (_railSubSectionId.Length == 0 || _template is null || _record is null || _centerTab != 0)
+        {
+            _railSubHost.Visibility = Visibility.Collapsed;
+            _railSubHost.Child = null;
+            return;
+        }
+        var section = _template.Sections.FirstOrDefault(sec => sec.Id == _railSubSectionId);
+        if (section is null)
+        {
+            _railSubSectionId = "";
+            _railSubHost.Visibility = Visibility.Collapsed;
+            _railSubHost.Child = null;
+            return;
+        }
+        var fields = section.Fields.Where(f => f.Type != "computed" && !(f.AppliesTo == "female" && _record.Patient.Gender != "female")).ToList();
+        var stack = new StackPanel { Spacing = 6 };
+        var header = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
+        var title = new TextBlock
+        {
+            Text = section.Title, FontSize = 14, FontWeight = FontWeights.SemiBold,
+            Foreground = Ui.Brush("M3OnSurfaceBrush"), VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+        };
+        header.Children.Add(title);
+        var close = Ui.IconButton(Ico.Close, "关闭小项面板", (_, _) =>
+        {
+            _railSubSectionId = "";
+            RefreshRailSub();
+        });
+        close.Width = 30;
+        close.Height = 30;
+        close.Padding = new Thickness(0);
+        close.MinHeight = 0;
+        close.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(close, 1);
+        header.Children.Add(close);
+        stack.Children.Add(header);
+        stack.Children.Add(Ui.Caption($"本节小项 · {fields.Count} 项 · 点击跳转"));
+        stack.Children.Add(Ui.Divider());
+        if (fields.Count == 0)
+        {
+            stack.Children.Add(Ui.Caption("本节没有可填写分项"));
+        }
+        else
+        {
+            var list = new StackPanel { Spacing = 2 };
+            foreach (var field in fields)
+            {
+                var captured = field;
+                var row = new Grid { ColumnSpacing = 6 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var textStack = new StackPanel { Spacing = 0 };
+                textStack.Children.Add(new TextBlock
+                {
+                    Text = field.Label, FontSize = 12.5, Foreground = Ui.Brush("M3OnSurfaceBrush"),
+                    TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+                });
+                var v = RecordEngine.ValueOf(_record.Values, field.Id);
+                if (v.Length > 0)
+                {
+                    textStack.Children.Add(new TextBlock
+                    {
+                        Text = ValuePreview(v), FontSize = 11, Foreground = Ui.Brush("M3TextSecondaryBrush"),
+                        TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+                    });
+                }
+                row.Children.Add(textStack);
+                if (v.Length > 0)
+                {
+                    var check = Ui.Glyph(Ico.Check, 12, Ui.Brush("M3SuccessBrush"));
+                    check.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(check, 1);
+                    row.Children.Add(check);
+                }
+                var button = new Button
+                {
+                    Content = row,
+                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    MinHeight = 0,
+                    MinWidth = 0,
+                    CornerRadius = new CornerRadius(10),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                };
+                ToolTipService.SetToolTip(button, field.Label);
+                button.Click += (_, _) => JumpRailField(section.Id, captured.Id);
+                list.Children.Add(button);
+            }
+            stack.Children.Add(new ScrollViewer
+            {
+                Content = list,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                MaxHeight = 500,
+            });
+        }
+        _railSubHost.Child = stack;
+        _railSubHost.Visibility = Visibility.Visible;
+    }
+
+    private void StartRailHoldTimer()
+    {
+        _railHoldTimer?.Stop();
+        _railHoldTimer = DispatcherQueue.CreateTimer();
+        _railHoldTimer.Interval = TimeSpan.FromMilliseconds(450);
+        _railHoldTimer.IsRepeating = false;
+        _railHoldTimer.Tick += RailHoldTimer_Tick;
+        _railHoldTimer.Start();
+    }
+
+    private void RailHoldTimer_Tick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_railSubOpened || _railPointerId == 0) return;
+        var node = CurrentRailNodes().FirstOrDefault(n => n.Id == _railPressedId);
+        if (node is { HasSub: true })
+        {
+            _railSubOpened = true;
+            OpenRailSub(node.Id);
+        }
+    }
+
+    private FrameworkElement? RailPointerSurface => (FrameworkElement?)_railEntriesHost ?? _railHost;
+
+    private void RailHost_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_railHost is null || _railEntriesHost is null) return;
+        var surface = RailPointerSurface;
+        if (surface is null) return;
+        var pt = e.GetCurrentPoint(surface);
+        if (!pt.Properties.IsLeftButtonPressed) return;
+        var id = RailIdAtY(pt.Position.Y);
+        if (id.Length == 0) return;
+        _railPointerId = e.Pointer.PointerId;
+        _railDownPoint = pt.Position;
+        _railPressedId = id;
+        _railLastScrubbedId = id;
+        _railSubOpened = false;
+        _railHost.CapturePointer(e.Pointer);
+        e.Handled = true;
+        JumpRailSection(id, smooth: true);
+        StartRailHoldTimer();
+    }
+
+    private void RailHost_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_railHost is null || _railEntriesHost is null || e.Pointer.PointerId != _railPointerId) return;
+        var surface = RailPointerSurface;
+        if (surface is null) return;
+        var pt = e.GetCurrentPoint(surface);
+        var dx = _railDownPoint.X - pt.Position.X;
+        var dy = pt.Position.Y - _railDownPoint.Y;
+        e.Handled = true;
+        if (_railSubOpened) return;
+        var node = CurrentRailNodes().FirstOrDefault(n => n.Id == _railPressedId);
+        if (node is { HasSub: true } && dx > 18)
+        {
+            _railSubOpened = true;
+            _railHoldTimer?.Stop();
+            OpenRailSub(node.Id);
+            return;
+        }
+        if (Math.Abs(dy) > 8)
+        {
+            var id = RailIdAtY(pt.Position.Y);
+            if (id.Length > 0 && id != _railLastScrubbedId)
+            {
+                _railLastScrubbedId = id;
+                _railPressedId = id;
+                JumpRailSection(id, smooth: false);
+                StartRailHoldTimer();
+            }
+        }
+    }
+
+    private void RailHost_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerId != _railPointerId) return;
+        _railHoldTimer?.Stop();
+        _railPointerId = 0;
+        _railPressedId = "";
+        _railLastScrubbedId = "";
+        try { _railHost?.ReleasePointerCapture(e.Pointer); } catch { }
+        e.Handled = true;
+    }
+
+    private void RailHost_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerId == _railPointerId)
+        {
+            _railHoldTimer?.Stop();
+            _railPointerId = 0;
+            _railPressedId = "";
+            _railLastScrubbedId = "";
+        }
     }
 
     // =====================================================================
