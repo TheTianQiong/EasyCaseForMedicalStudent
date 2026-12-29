@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.4.3` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261229003` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.4.4` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261229004` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
-| `android/app/build.gradle.kts` | `versionCode` | `2026122903` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261229003` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.3` / `0.4.3(20261229003)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.3"` / `20261229003L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `versionCode` | `2026122904` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261229004` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.4` / `0.4.4(20261229004)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.4"` / `20261229004L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -386,3 +386,18 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - GitHub Release：`v0.4.3`（资产同名，tag 目标 `main`）。
 - Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.4.3` / build `20261229003`，`releaseDate: 2026-12-29`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
 - 校验值同时保存在 `release/checksums-0.4.3.json`。
+
+
+## 22. 0.4.4(20261229004) 发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.4.4-android.zip`（内含 `easycase-0.4.4.apk`，58,261,813 字节） | 34,351,716 | `c82aef481c44f276d82abf5fa81e5f34eb831d559dde59b51700b368c7eb11bd` | `e9b06567544d94062c0f1c83854edc2d` |
+| `easycase-0.4.4-windows-x64.zip`（529 个文件，自包含 x64） | 95,718,051 | `af04eb27c90e1c0a1d1a75ca72cd8d1160f1a4e826869e662cbdd362fd8c8cf5` | `aa0ea7ba1d487751fb61a26cf247c25d` |
+
+- 版本号：`0.4.4(20261229004)`；Android `versionCode=2026122904`；构建日期 2026-12-29（当日第 4 个版本）。
+- 主要变更：Android 病历导航移除「索」字，改为可选「单字导航条」（信/主/现/专/既/个/婚/家/生/体/专/辅/诊/治…，默认）与「可拖动悬浮图标」两种样式；「设置 → 外观」新增界面材质（经典纯色/毛玻璃/液态玻璃）、OLED 尽力检测与纯黑模式（自动/开启/关闭）、病历导航栏样式选择；透明度对单字导航条空闲状态与悬浮图标生效；Windows 版本同步升级（无本次外观变更，仅版本号与发布产物更新）（详见 `docs/release-notes-0.4.4.md`）。
+- S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.4.4-android.zip`、`.../easycase-0.4.4-windows-x64.zip`。
+- GitHub Release：`v0.4.4`（资产同名，tag 目标 `main`）。
+- Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.4.4` / build `20261229004`，`releaseDate: 2026-12-29`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
+- 校验值同时保存在 `release/checksums-0.4.4.json`。

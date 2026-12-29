@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +64,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
@@ -109,15 +112,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.easycase.core.AppLog
+import app.easycase.core.AppearanceOptions
 import app.easycase.core.LogRedactor
+import app.easycase.core.NavLabels
 import app.easycase.core.AiPrompts
 import app.easycase.core.ConsultLog
 import app.easycase.core.MedicalDocumentBuilder
@@ -140,6 +147,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun EditorScreen(vm: AppViewModel, state: AppState) {
@@ -172,12 +180,24 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     val fieldCollapsed = remember(record.id) { mutableStateMapOf<String, Boolean>() }
     val fieldRequesters = remember(record.id) { mutableMapOf<String, BringIntoViewRequester>() }
     var railSubSectionId by remember(record.id) { mutableStateOf<String?>(null) }
-    // 手机版右侧导航栏默认收起为「索」字窄入口，点击选中后展开为完整导航；不占用病历内容宽度。
+    // 悬浮图标样式：收起时为可拖动图标，点击展开完整导航；单字样式直接显示竖排单字。
     var railExpanded by remember(record.id) { mutableStateOf(false) }
+    var railInteracting by remember(record.id) { mutableStateOf(false) }
+    var floatX by remember(record.id) { mutableStateOf(state.navFloatingX.coerceIn(0f, 1f)) }
+    var floatY by remember(record.id) { mutableStateOf(state.navFloatingY.coerceIn(0f, 1f)) }
+    LaunchedEffect(state.navFloatingX, state.navFloatingY) {
+        floatX = state.navFloatingX.coerceIn(0f, 1f)
+        floatY = state.navFloatingY.coerceIn(0f, 1f)
+    }
+    LaunchedEffect(state.navRailStyle) {
+        if (state.navRailStyle != AppearanceOptions.NAV_STYLE_FLOATING) railExpanded = false
+        railSubSectionId = null
+    }
     LaunchedEffect(uiTab) {
         if (uiTab != 0) {
             railExpanded = false
             railSubSectionId = null
+            railInteracting = false
         }
     }
     val activeSectionId by remember(record.id, template) {
@@ -464,16 +484,18 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         if (uiTab == 0) {
             val allSectionsCollapsed = template.sections.isNotEmpty() && template.sections.all { sectionCollapsed[it.id] == true }
             val railEntries = remember(template, record.patient.gender) {
-                val patientEntry = RailEntry("patient", "患者信息", false)
+                val patientEntry = RailEntry("patient", "患者信息", "信", false)
                 val sectionEntries = template.sections.map { sec ->
                     val hasAvailable = sec.fields.any {
                         it.type != "computed" && !(it.appliesTo == "female" && record.patient.gender != "female")
                     }
-                    RailEntry(sec.id, sec.title, hasAvailable)
+                    RailEntry(sec.id, sec.title, NavLabels.shortLabel(sec.id, sec.title), hasAvailable)
                 }
                 listOf(patientEntry) + sectionEntries
             }
-            Box(Modifier.fillMaxSize()) {
+            val railStyle = AppearanceOptions.normalizeNavStyle(state.navRailStyle)
+            val stripStyle = railStyle == AppearanceOptions.NAV_STYLE_STRIP
+            BoxWithConstraints(Modifier.fillMaxSize()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     state = listState,
@@ -536,7 +558,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     }
                     item(key = "editor-footer") {
                         Text(
-                            "内容修改后自动保存 · 点击右侧「索」字展开导航栏，可快速定位并按住大项向左滑展开小项 · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
+                            "内容修改后自动保存 · 右侧导航（可在设置 → 外观切换单字导航条 / 悬浮图标）可快速定位并按住大项向左滑展开小项 · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),
@@ -544,57 +566,91 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     }
                 }
 
-                // 右侧导航：收起时仅显示一个「索」字窄入口（按设置的不透明度），点击后动画展开完整导航。
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
+                val railMaxHeight = (maxHeight - 16.dp).coerceAtLeast(180.dp)
+                if (stripStyle) {
+                    // 单字导航条：一溜「信、主、现、专、既、个、婚、家、生、体、专、辅…」，点击直达，可按住向左滑/长按展开小项。
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        SingleCharRail(
+                            entries = railEntries,
+                            activeId = activeSectionId,
+                            opacity = if (railSubSectionId != null || railInteracting) 1f else state.navRailOpacity,
+                            onJump = { id -> jumpToRailSection(id, smooth = true) },
+                            onOpenSub = { id -> railSubSectionId = id },
+                            onInteractingChange = { railInteracting = it },
+                            modifier = Modifier.heightIn(max = railMaxHeight),
+                        )
+                    }
+                } else {
+                    // 悬浮图标：可拖到页面任意位置；点击后右侧展开完整导航栏。
+                    val density = LocalDensity.current
+                    val tabPx = with(density) { 44.dp.toPx() }
+                    val maxXPx = (constraints.maxWidth - tabPx).coerceAtLeast(0f)
+                    val maxYPx = (constraints.maxHeight - tabPx).coerceAtLeast(0f)
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !railExpanded,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset { IntOffset((floatX * maxXPx).roundToInt(), (floatY * maxYPx).roundToInt()) },
                         enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = tween(220)),
                         exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(160)),
                     ) {
-                        CollapsedRailTab(
+                        FloatingRailIcon(
                             opacity = state.navRailOpacity,
+                            onDragBy = { dx, dy ->
+                                floatX = if (maxXPx > 0f) (floatX + dx / maxXPx).coerceIn(0f, 1f) else 0f
+                                floatY = if (maxYPx > 0f) (floatY + dy / maxYPx).coerceIn(0f, 1f) else 0f
+                            },
+                            onDragEnd = { vm.setNavFloatingPosition(floatX, floatY) },
                             onClick = { railExpanded = true },
                         )
                     }
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = railExpanded,
-                        enter = expandHorizontally(tween(240), expandFrom = Alignment.End) + fadeIn(tween(220)),
-                        exit = shrinkHorizontally(tween(200), shrinkTowards = Alignment.End) + fadeOut(tween(140)),
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.CenterEnd,
                     ) {
-                        ExpandedSectionRail(
-                            entries = railEntries,
-                            activeId = activeSectionId,
-                            onJump = { id -> jumpToRailSection(id, smooth = true) },
-                            onSelect = {
-                                railExpanded = false
-                                railSubSectionId = null
-                            },
-                            onOpenSub = { id -> railSubSectionId = id },
-                            onCollapse = {
-                                railExpanded = false
-                                railSubSectionId = null
-                            },
-                            modifier = Modifier
-                                .width(108.dp)
-                                .fillMaxHeight(),
-                        )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = railExpanded,
+                            enter = expandHorizontally(tween(240), expandFrom = Alignment.End) + fadeIn(tween(220)),
+                            exit = shrinkHorizontally(tween(200), shrinkTowards = Alignment.End) + fadeOut(tween(140)),
+                        ) {
+                            ExpandedSectionRail(
+                                entries = railEntries,
+                                activeId = activeSectionId,
+                                onJump = { id -> jumpToRailSection(id, smooth = true) },
+                                onSelect = {
+                                    railExpanded = false
+                                    railSubSectionId = null
+                                },
+                                onOpenSub = { id -> railSubSectionId = id },
+                                onCollapse = {
+                                    railExpanded = false
+                                    railSubSectionId = null
+                                },
+                                modifier = Modifier
+                                    .width(108.dp)
+                                    .fillMaxHeight(),
+                            )
+                        }
                     }
                 }
 
                 val railSubSection = template.sections.firstOrNull { it.id == railSubSectionId }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = railExpanded && railSubSection != null,
+                    visible = railSubSection != null && (stripStyle || railExpanded),
                     enter = fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 4 },
                     exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 4 },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 120.dp, top = 56.dp, bottom = 56.dp),
+                        .padding(end = if (stripStyle) 42.dp else 120.dp, top = 56.dp, bottom = 56.dp),
                 ) {
                     if (railSubSection != null) {
                         RailSubPanel(
@@ -1753,39 +1809,158 @@ private fun LongTextEditorDialog(
 private data class RailEntry(
     val id: String,
     val label: String,
+    val shortLabel: String,
     val hasSub: Boolean,
 )
 
 @Composable
-private fun CollapsedRailTab(
+private fun FloatingRailIcon(
     opacity: Float,
+    onDragBy: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val animatedOpacity by animateFloatAsState(
         targetValue = opacity.coerceIn(0.15f, 1f),
         animationSpec = tween(300),
-        label = "railOpacity",
+        label = "floatingRailOpacity",
     )
+    val glass = LocalGlassStyle.current
+    val bgAlpha = when (glass) {
+        AppearanceOptions.GLASS_LIQUID -> 0.58f
+        AppearanceOptions.GLASS_FROSTED -> 0.80f
+        else -> 1f
+    }
     Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .width(30.dp)
-            .height(60.dp)
+        modifier = modifier
+            .size(44.dp)
             .graphicsLayer { alpha = animatedOpacity }
-            .pressScale(),
-        shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 6.dp, bottomEnd = 6.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
+            .pressScale()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var dragging = false
+                    down.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val dx = change.position.x - down.position.x
+                            val dy = change.position.y - down.position.y
+                            if (!dragging && (kotlin.math.abs(dx) > 8.dp.toPx() || kotlin.math.abs(dy) > 8.dp.toPx())) {
+                                dragging = true
+                            }
+                            if (dragging) {
+                                onDragBy(change.position.x - change.previousPosition.x, change.position.y - change.previousPosition.y)
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        if (dragging) onDragEnd() else onClick()
+                    }
+                }
+            },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = bgAlpha),
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
+        shadowElevation = 6.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(
-                "索",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
+            Icon(
+                Icons.Rounded.Menu,
+                contentDescription = "展开病历导航（可拖动）",
+                modifier = Modifier.size(22.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun SingleCharRail(
+    entries: List<RailEntry>,
+    activeId: String?,
+    opacity: Float,
+    onJump: (String) -> Unit,
+    onOpenSub: (String) -> Unit,
+    onInteractingChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (entries.isEmpty()) return
+    val animatedOpacity by animateFloatAsState(
+        targetValue = opacity.coerceIn(0.15f, 1f),
+        animationSpec = tween(260),
+        label = "stripRailOpacity",
+    )
+    val glass = LocalGlassStyle.current
+    val bgAlpha = when (glass) {
+        AppearanceOptions.GLASS_LIQUID -> 0.45f
+        AppearanceOptions.GLASS_FROSTED -> 0.68f
+        else -> 0.94f
+    }
+    Surface(
+        modifier = modifier.graphicsLayer { alpha = animatedOpacity },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = bgAlpha),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        shadowElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 3.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            entries.forEach { entry ->
+                val active = entry.id == activeId
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .pressScale()
+                        .pointerInput(entry.id) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                onInteractingChange(true)
+                                var subOpened = false
+                                onJump(entry.id)
+                                down.consume()
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) break
+                                        val dx = down.position.x - change.position.x
+                                        val dy = change.position.y - down.position.y
+                                        val held = change.uptimeMillis - down.uptimeMillis
+                                        if (!subOpened && entry.hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
+                                            subOpened = true
+                                            onOpenSub(entry.id)
+                                            change.consume()
+                                        }
+                                    }
+                                } finally {
+                                    onInteractingChange(false)
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        entry.shortLabel,
+                        fontSize = 13.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -1802,10 +1977,16 @@ private fun ExpandedSectionRail(
 ) {
     if (entries.isEmpty()) return
     val fontSize = if (entries.size > 14) 9.5.sp else 10.5.sp
+    val glass = LocalGlassStyle.current
+    val cardAlpha = when (glass) {
+        AppearanceOptions.GLASS_LIQUID -> 0.48f
+        AppearanceOptions.GLASS_FROSTED -> 0.72f
+        else -> 0.97f
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.97f),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = cardAlpha),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
         shadowElevation = 6.dp,
     ) {

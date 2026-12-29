@@ -1,7 +1,19 @@
 package app.easycase.ui
 
 import android.os.Build
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -13,14 +25,21 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.easycase.core.AppearanceOptions
 
 /** Appearance presets shared by the settings UI and Theme. `system` follows the Android 12+ wallpaper colors. */
 data class ThemeColorPreset(val id: String, val label: String, val seedHex: String)
@@ -37,6 +56,7 @@ val ThemeColorPresets = listOf(
 )
 
 val LocalAppDarkTheme = staticCompositionLocalOf { false }
+val LocalGlassStyle = staticCompositionLocalOf { AppearanceOptions.GLASS_CLASSIC }
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF0F766E),
@@ -149,6 +169,119 @@ fun schemeFromSeed(seed: Color, dark: Boolean): ColorScheme {
     }
 }
 
+private fun pureBlackScheme(scheme: ColorScheme): ColorScheme = scheme.copy(
+    background = Color.Black,
+    surface = Color.Black,
+    onBackground = Color(0xFFE8E8E8),
+    onSurface = Color(0xFFE8E8E8),
+    surfaceVariant = Color(0xFF121212),
+    onSurfaceVariant = Color(0xFFB8B8B8),
+    outline = Color(0xFF727272),
+    outlineVariant = Color(0xFF262626),
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF050505),
+    surfaceContainer = Color(0xFF0A0A0A),
+    surfaceContainerHigh = Color(0xFF101010),
+    surfaceContainerHighest = Color(0xFF171717),
+)
+
+private fun glassScheme(scheme: ColorScheme, dark: Boolean, liquid: Boolean): ColorScheme {
+    val alpha = if (liquid) {
+        if (dark) listOf(0.38f, 0.30f, 0.24f, 0.32f, 0.40f, 0.24f)
+        else listOf(0.48f, 0.38f, 0.30f, 0.40f, 0.50f, 0.28f)
+    } else {
+        if (dark) listOf(0.60f, 0.50f, 0.42f, 0.50f, 0.58f, 0.40f)
+        else listOf(0.70f, 0.58f, 0.48f, 0.58f, 0.68f, 0.42f)
+    }
+    return scheme.copy(
+        background = Color.Transparent,
+        surface = Color.Transparent,
+        surfaceContainerLowest = scheme.surfaceContainerLowest.copy(alpha = alpha[0]),
+        surfaceContainerLow = scheme.surfaceContainerLow.copy(alpha = alpha[1]),
+        surfaceContainer = scheme.surfaceContainer.copy(alpha = alpha[2]),
+        surfaceContainerHigh = scheme.surfaceContainerHigh.copy(alpha = alpha[3]),
+        surfaceContainerHighest = scheme.surfaceContainerHighest.copy(alpha = alpha[4]),
+        surfaceVariant = scheme.surfaceVariant.copy(alpha = alpha[5]),
+        outlineVariant = scheme.outlineVariant.copy(alpha = if (dark) 0.55f else 0.65f),
+    )
+}
+
+@Composable
+private fun GlassBackdrop(dark: Boolean, liquid: Boolean, pureBlack: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val baseTop = if (pureBlack && dark) {
+        Color.Black
+    } else if (dark) {
+        Color(0xFF0C1514)
+    } else {
+        Color(0xFFF1F8F7)
+    }
+    val baseBottom = if (pureBlack && dark) {
+        Color.Black
+    } else if (dark) {
+        Color(0xFF060B0A)
+    } else {
+        Color(0xFFE0EDF1)
+    }
+    val phase = if (liquid) {
+        val transition = rememberInfiniteTransition(label = "liquidBackdrop")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "liquidPhase",
+        )
+        value
+    } else 0.5f
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(baseTop, baseBottom))),
+    ) {
+        val blobAlphaScale = if (pureBlack && dark) 0.45f else 1f
+        Box(
+            modifier = Modifier
+                .size(340.dp)
+                .offset(x = (-90).dp + if (liquid) (phase * 42).dp else 0.dp, y = (-40).dp + if (liquid) (phase * 28).dp else 0.dp)
+                .blur(90.dp)
+                .background(scheme.primary.copy(alpha = (if (liquid) 0.52f else 0.30f) * blobAlphaScale), CircleShape),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(300.dp)
+                .offset(x = 72.dp, y = 90.dp + if (liquid) (phase * 55).dp else 0.dp)
+                .blur(100.dp)
+                .background(scheme.secondary.copy(alpha = (if (liquid) 0.42f else 0.24f) * blobAlphaScale), CircleShape),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .size(320.dp)
+                .offset(x = (-64).dp, y = 40.dp - if (liquid) (phase * 42).dp else 0.dp)
+                .blur(100.dp)
+                .background(scheme.tertiary.copy(alpha = (if (liquid) 0.30f else 0.16f) * blobAlphaScale), CircleShape),
+        )
+        if (liquid) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (dark) 0.10f else 0.30f),
+                                Color.Transparent,
+                                Color.White.copy(alpha = if (dark) 0.05f else 0.18f),
+                            ),
+                            start = Offset(0f, phase * 260f),
+                            end = Offset(900f, 520f + phase * 200f),
+                        )
+                    ),
+            )
+        }
+    }
+}
+
 fun themeSeedFor(colorId: String): Color? =
     ThemeColorPresets.firstOrNull { it.id == colorId && it.seedHex.isNotEmpty() }
         ?.let { parseHexColor(it.seedHex) }
@@ -189,25 +322,44 @@ fun isAppDarkTheme(themeMode: String): Boolean {
 fun EasyCaseTheme(
     themeMode: String = "system",
     colorId: String = "teal",
+    pureBlack: Boolean = false,
+    glassStyle: String = AppearanceOptions.GLASS_CLASSIC,
     content: @Composable () -> Unit,
 ) {
     val dark = isAppDarkTheme(themeMode)
     val context = LocalContext.current
-    val scheme = remember(dark, colorId) {
-        when {
+    val glass = AppearanceOptions.normalizeGlass(glassStyle)
+    val scheme = remember(dark, colorId, pureBlack, glass) {
+        var base = when {
             colorId == "system" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
             else -> schemeFromSeed(themeSeedFor(colorId) ?: Color(0xFF0F766E), dark)
         }
+        if (dark && pureBlack) base = pureBlackScheme(base)
+        if (glass != AppearanceOptions.GLASS_CLASSIC) {
+            base = glassScheme(base, dark, glass == AppearanceOptions.GLASS_LIQUID)
+        }
+        base
     }
-    CompositionLocalProvider(LocalAppDarkTheme provides dark) {
+    CompositionLocalProvider(
+        LocalAppDarkTheme provides dark,
+        LocalGlassStyle provides glass,
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             shapes = AppShapes,
             typography = AppTypography,
-            content = content,
-        )
+        ) {
+            if (glass != AppearanceOptions.GLASS_CLASSIC) {
+                Box(Modifier.fillMaxSize()) {
+                    GlassBackdrop(dark = dark, liquid = glass == AppearanceOptions.GLASS_LIQUID, pureBlack = pureBlack)
+                    content()
+                }
+            } else {
+                content()
+            }
+        }
     }
 }
 

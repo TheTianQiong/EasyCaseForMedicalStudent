@@ -13,6 +13,8 @@ import app.easycase.core.AiParser
 import app.easycase.core.AiPrompts
 import app.easycase.core.AiUsage
 import app.easycase.core.AiUsageDoc
+import app.easycase.core.AppearanceOptions
+import app.easycase.core.OledSupport
 import app.easycase.core.AppVersion
 import app.easycase.core.ConsultLog
 import app.easycase.core.ConsultRules
@@ -76,7 +78,13 @@ data class AppState(
     // Appearance
     val themeMode: String = "system", // system | light | dark
     val themeColor: String = "teal",  // preset id or "system"
-    val navRailOpacity: Float = 0.55f, // 未展开的病历导航栏（「索」字入口）透明度
+    val navRailOpacity: Float = 0.55f, // 未选中/未展开的病历导航栏透明度
+    val navRailStyle: String = AppearanceOptions.NAV_STYLE_STRIP, // strip 单字导航条 | floating 悬浮图标
+    val navFloatingX: Float = 1f,      // 悬浮图标归一化位置 0..1
+    val navFloatingY: Float = 0.5f,
+    val pureBlackMode: String = AppearanceOptions.PURE_BLACK_AUTO, // auto | on | off
+    val oledDetected: Boolean = false,
+    val glassStyle: String = AppearanceOptions.GLASS_CLASSIC, // classic | frosted | liquid
     // Terms of use
     val termsDoc: TermsDoc = TermsDoc(),
     val termsAccepted: Boolean = false,
@@ -169,6 +177,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 themeMode = store.loadThemeMode(),
                 themeColor = store.loadThemeColor(),
                 navRailOpacity = store.loadNavRailOpacity(),
+                navRailStyle = store.loadNavRailStyle(),
+                navFloatingX = store.loadNavFloatX(),
+                navFloatingY = store.loadNavFloatY(),
+                pureBlackMode = store.loadPureBlackMode(),
+                oledDetected = runCatching { OledSupport.detectOled() }.getOrDefault(false),
+                glassStyle = store.loadGlassStyle(),
                 termsDoc = termsDoc,
                 termsAccepted = termsDoc.version.isNotBlank() && acceptedVersion == termsDoc.version,
                 syncConfig = syncConfig,
@@ -996,6 +1010,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { store.saveNavRailOpacity(v) }
         _state.update { it.copy(navRailOpacity = v) }
         AppLog.action("nav_rail_opacity", "value=$v")
+    }
+
+    fun setNavRailStyle(style: String) {
+        val v = AppearanceOptions.normalizeNavStyle(style)
+        runCatching { store.saveNavRailStyle(v) }
+        _state.update { it.copy(navRailStyle = v) }
+        AppLog.action("nav_rail_style", "style=$v")
+    }
+
+    fun setNavFloatingPosition(x: Float, y: Float) {
+        val nx = x.coerceIn(0f, 1f)
+        val ny = y.coerceIn(0f, 1f)
+        runCatching { store.saveNavFloatingPosition(nx, ny) }
+        _state.update { it.copy(navFloatingX = nx, navFloatingY = ny) }
+    }
+
+    fun setPureBlackMode(mode: String) {
+        val v = AppearanceOptions.normalizePureBlackMode(mode)
+        runCatching { store.savePureBlackMode(v) }
+        _state.update { it.copy(pureBlackMode = v) }
+        AppLog.action("pure_black_mode", "mode=$v oled=${_state.value.oledDetected}")
+    }
+
+    fun setGlassStyle(style: String) {
+        val v = AppearanceOptions.normalizeGlass(style)
+        runCatching { store.saveGlassStyle(v) }
+        _state.update { it.copy(glassStyle = v) }
+        AppLog.action("glass_style", "style=$v")
     }
 
     // ------------------------------------------------------------------- terms

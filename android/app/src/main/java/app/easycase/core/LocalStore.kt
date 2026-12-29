@@ -228,11 +228,40 @@ class LocalStore(context: Context) {
             .apply()
     }
 
-    /** Collapsed record-page navigation rail opacity (Android local appearance setting). */
+    /** Collapsed/unselected record-page navigation opacity (Android local appearance setting). */
     fun loadNavRailOpacity(): Float = prefs.getFloat("nav.railOpacity", 0.55f).coerceIn(0.15f, 1f)
 
     fun saveNavRailOpacity(value: Float) {
         prefs.edit().putFloat("nav.railOpacity", value.coerceIn(0.15f, 1f)).apply()
+    }
+
+    fun loadNavRailStyle(): String = AppearanceOptions.normalizeNavStyle(prefs.getString("nav.style", AppearanceOptions.NAV_STYLE_STRIP))
+
+    fun saveNavRailStyle(style: String) {
+        prefs.edit().putString("nav.style", AppearanceOptions.normalizeNavStyle(style)).apply()
+    }
+
+    fun loadNavFloatX(): Float = prefs.getFloat("nav.floatX", 1f).coerceIn(0f, 1f)
+
+    fun loadNavFloatY(): Float = prefs.getFloat("nav.floatY", 0.5f).coerceIn(0f, 1f)
+
+    fun saveNavFloatingPosition(x: Float, y: Float) {
+        prefs.edit()
+            .putFloat("nav.floatX", x.coerceIn(0f, 1f))
+            .putFloat("nav.floatY", y.coerceIn(0f, 1f))
+            .apply()
+    }
+
+    fun loadPureBlackMode(): String = AppearanceOptions.normalizePureBlackMode(prefs.getString("appearance.pureBlack", AppearanceOptions.PURE_BLACK_AUTO))
+
+    fun savePureBlackMode(mode: String) {
+        prefs.edit().putString("appearance.pureBlack", AppearanceOptions.normalizePureBlackMode(mode)).apply()
+    }
+
+    fun loadGlassStyle(): String = AppearanceOptions.normalizeGlass(prefs.getString("appearance.glass", AppearanceOptions.GLASS_CLASSIC))
+
+    fun saveGlassStyle(style: String) {
+        prefs.edit().putString("appearance.glass", AppearanceOptions.normalizeGlass(style)).apply()
     }
 
     // ---------------------------------------------------------------- terms

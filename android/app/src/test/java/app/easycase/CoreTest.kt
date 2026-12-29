@@ -7,6 +7,9 @@ import app.easycase.core.AiUsage
 import app.easycase.core.AiUsageDevice
 import app.easycase.core.AiUsageDoc
 import app.easycase.core.AiUsageSyncEnvelope
+import app.easycase.core.AppearanceOptions
+import app.easycase.core.NavLabels
+import app.easycase.core.OledSupport
 import app.easycase.core.ConsultLog
 import app.easycase.core.ConsultTargets
 import app.easycase.core.CustomModules
@@ -1196,5 +1199,44 @@ class CoreTest {
         assertEquals("", LogRedactor.sanitize(null))
         assertEquals("a123…56z9", LogRedactor.shortId("a123456z9"))
         assertEquals("***", LogRedactor.shortId("short"))
+    }
+
+    @Test
+    fun appearanceOptionsAndNavLabels() {
+        assertEquals("信", NavLabels.shortLabel("patient", "患者信息"))
+        assertEquals("主", NavLabels.shortLabel("chief", "主诉"))
+        assertEquals("现", NavLabels.shortLabel("hpi", "现病史"))
+        assertEquals("专", NavLabels.shortLabel("internal_focus", "专科问诊"))
+        assertEquals("既", NavLabels.shortLabel("past", "既往史"))
+        assertEquals("个", NavLabels.shortLabel("personal", "个人史"))
+        assertEquals("婚", NavLabels.shortLabel("repro", "婚育史与月经史"))
+        assertEquals("家", NavLabels.shortLabel("family", "家族史"))
+        assertEquals("生", NavLabels.shortLabel("vitals", "生命体征"))
+        assertEquals("体", NavLabels.shortLabel("pe", "体格检查"))
+        assertEquals("专", NavLabels.shortLabel("internal_exam", "专科检查"))
+        assertEquals("辅", NavLabels.shortLabel("aux", "辅助检查"))
+        assertEquals("诊", NavLabels.shortLabel("diagnosis", "诊断与依据"))
+        assertEquals("治", NavLabels.shortLabel("plan", "诊疗计划"))
+        assertEquals("出", NavLabels.shortLabel("peds_birth", "出生史"))
+        assertEquals("急", NavLabels.shortLabel("em_triage", "急诊分诊"))
+        assertEquals("特", NavLabels.shortLabel("custom_section", "特殊记录"))
+
+        assertEquals(AppearanceOptions.GLASS_CLASSIC, AppearanceOptions.normalizeGlass(null))
+        assertEquals(AppearanceOptions.GLASS_FROSTED, AppearanceOptions.normalizeGlass("frosted"))
+        assertEquals(AppearanceOptions.GLASS_LIQUID, AppearanceOptions.normalizeGlass("liquid"))
+        assertEquals(AppearanceOptions.GLASS_CLASSIC, AppearanceOptions.normalizeGlass("unknown"))
+        assertEquals(AppearanceOptions.NAV_STYLE_STRIP, AppearanceOptions.normalizeNavStyle(null))
+        assertEquals(AppearanceOptions.NAV_STYLE_FLOATING, AppearanceOptions.normalizeNavStyle("floating"))
+        assertEquals(AppearanceOptions.NAV_STYLE_STRIP, AppearanceOptions.normalizeNavStyle("other"))
+        assertTrue(AppearanceOptions.effectivePureBlack("auto", true))
+        assertFalse(AppearanceOptions.effectivePureBlack("auto", false))
+        assertTrue(AppearanceOptions.effectivePureBlack("on", false))
+        assertFalse(AppearanceOptions.effectivePureBlack("off", true))
+
+        assertTrue(OledSupport.detectOledFrom(listOf("AMOLED panel"), "Xiaomi", "23127PN0CC"))
+        assertFalse(OledSupport.detectOledFrom(listOf("LCD IPS display"), "Xiaomi", "23127PN0CC"))
+        assertTrue(OledSupport.detectOledFrom(emptyList(), "Google", "Pixel 8"))
+        assertTrue(OledSupport.detectOledFrom(emptyList(), "samsung", "SM-S918B"))
+        assertFalse(OledSupport.detectOledFrom(emptyList(), "Xiaomi", "23127PN0CC"))
     }
 }

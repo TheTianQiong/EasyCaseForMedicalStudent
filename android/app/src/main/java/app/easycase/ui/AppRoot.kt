@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.easycase.core.AppearanceOptions
 
 private data class TabItem(val screen: Screen, val label: String, val icon: ImageVector)
 
@@ -102,10 +103,22 @@ fun EasyCaseRoot(vm: AppViewModel) {
         }
     }
 
-    EasyCaseTheme(themeMode = state.themeMode, colorId = state.themeColor) {
+    val pureBlackActive = AppearanceOptions.effectivePureBlack(state.pureBlackMode, state.oledDetected)
+    EasyCaseTheme(
+        themeMode = state.themeMode,
+        colorId = state.themeColor,
+        pureBlack = pureBlackActive,
+        glassStyle = state.glassStyle,
+    ) {
         val dark = LocalAppDarkTheme.current
         val background = MaterialTheme.colorScheme.background
-        SystemBarsEffect(dark, background)
+        val glass = LocalGlassStyle.current != AppearanceOptions.GLASS_CLASSIC
+        val systemBarBackground = when {
+            glass && dark && pureBlackActive -> Color.Black
+            glass -> if (dark) Color(0xFF060A09) else Color(0xFFEAF3F2)
+            else -> background
+        }
+        SystemBarsEffect(dark, systemBarBackground)
 
         if (state.loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

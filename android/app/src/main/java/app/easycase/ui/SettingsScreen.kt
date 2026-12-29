@@ -88,6 +88,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.easycase.core.AppLog
+import app.easycase.core.AppearanceOptions
 import app.easycase.core.AppVersion
 import app.easycase.core.OcrPresets
 import app.easycase.core.QrCodeReader
@@ -378,7 +379,55 @@ private fun AppearanceDetail(vm: AppViewModel, state: AppState) {
         }
     }
 
-    SettingsCard(title = "病历导航栏透明度", subtitle = "未展开导航栏（仅显示「索」字入口）时的不透明度") {
+    SettingsCard(title = "界面材质", subtitle = "经典纯色 / 毛玻璃 / 液态玻璃") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectChip("经典纯色", state.glassStyle == AppearanceOptions.GLASS_CLASSIC, onClick = { vm.setGlassStyle(AppearanceOptions.GLASS_CLASSIC) })
+            SelectChip("毛玻璃", state.glassStyle == AppearanceOptions.GLASS_FROSTED, onClick = { vm.setGlassStyle(AppearanceOptions.GLASS_FROSTED) })
+            SelectChip("液态玻璃", state.glassStyle == AppearanceOptions.GLASS_LIQUID, onClick = { vm.setGlassStyle(AppearanceOptions.GLASS_LIQUID) })
+        }
+        Text(
+            "毛玻璃：卡片与面板改为半透明磨砂层，透出主题色柔光背景；液态玻璃：更高通透度与流动高光渐变，并带缓慢流动的液态光斑。两种材质都会与当前主题色/深浅色模式配合。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    SettingsCard(title = "纯黑模式（OLED）", subtitle = "检测 OLED 屏幕，深色主题下使用 #000000 纯黑背景") {
+        val pureBlackActive = AppearanceOptions.effectivePureBlack(state.pureBlackMode, state.oledDetected)
+        Text(
+            "屏幕检测：${if (state.oledDetected) "检测到 OLED 屏幕" else "未检测到 OLED（LCD 或无法确认）"} · 当前：${when {
+                !pureBlackActive -> "未启用"
+                state.themeMode == "light" -> "将在深色主题下生效"
+                else -> "已启用纯黑背景"
+            }}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectChip("自动（OLED 时启用）", state.pureBlackMode == AppearanceOptions.PURE_BLACK_AUTO, onClick = { vm.setPureBlackMode(AppearanceOptions.PURE_BLACK_AUTO) })
+            SelectChip("开启", state.pureBlackMode == AppearanceOptions.PURE_BLACK_ON, onClick = { vm.setPureBlackMode(AppearanceOptions.PURE_BLACK_ON) })
+            SelectChip("关闭", state.pureBlackMode == AppearanceOptions.PURE_BLACK_OFF, onClick = { vm.setPureBlackMode(AppearanceOptions.PURE_BLACK_OFF) })
+        }
+        Text(
+            "纯黑模式仅在深色主题下生效，将页面背景与各层卡片底色替换为纯黑 #000000，适合 OLED 屏幕省电与高对比显示。Android 没有公开的 OLED 检测接口，应用会读取屏幕面板信息并结合机型特征做尽力检测，结果供参考，可随时手动开启/关闭。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    SettingsCard(title = "病历导航栏样式", subtitle = "选择单字纵条或可移动的悬浮图标") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectChip("单字导航条", state.navRailStyle == AppearanceOptions.NAV_STYLE_STRIP, onClick = { vm.setNavRailStyle(AppearanceOptions.NAV_STYLE_STRIP) })
+            SelectChip("悬浮图标（可拖动）", state.navRailStyle == AppearanceOptions.NAV_STYLE_FLOATING, onClick = { vm.setNavRailStyle(AppearanceOptions.NAV_STYLE_FLOATING) })
+        }
+        Text(
+            "单字导航条：病历页右侧竖向显示「信、主、现、专、既、个、婚、家、生、体、专、辅、诊、治…」单字，点击直达大项；悬浮图标：收起为一个可拖动到页面任意位置的图标按钮，点击后展开完整导航栏。两种样式都支持按住大项向左滑/长按展开二级小项面板。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    SettingsCard(title = "病历导航栏透明度", subtitle = "未选中/未展开导航栏时的不透明度") {
         var sliderValue by remember(state.navRailOpacity) { mutableStateOf(state.navRailOpacity) }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -399,7 +448,7 @@ private fun AppearanceDetail(vm: AppViewModel, state: AppState) {
             )
         }
         Text(
-            "数值越高越清晰；点击右侧「索」字展开导航栏后为完全不透明，收起后按此透明度显示。该入口悬浮于病历页右侧，不占用内容宽度。",
+            "数值越高越清晰；未选中（单字导航条空闲或悬浮图标未展开）时按此透明度显示，点击展开/操作期间恢复完全不透明。导航栏悬浮在病历页上，不占用内容宽度。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
