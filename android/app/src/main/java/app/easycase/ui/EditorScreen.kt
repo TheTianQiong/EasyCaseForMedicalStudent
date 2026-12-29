@@ -158,6 +158,18 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     val fieldCollapsed = remember(record.id) { mutableStateMapOf<String, Boolean>() }
     val fieldRequesters = remember(record.id) { mutableMapOf<String, BringIntoViewRequester>() }
     var railSubSectionId by remember(record.id) { mutableStateOf<String?>(null) }
+    // 手机版右侧滑动条默认隐藏：仅在页面滑动或按住滑动条时显示，停止后自动收起，不占用表单宽度。
+    var railVisible by remember(record.id) { mutableStateOf(false) }
+    var railInteracting by remember(record.id) { mutableStateOf(false) }
+    LaunchedEffect(listState.isScrollInProgress, railInteracting, railSubSectionId, railVisible) {
+        if (listState.isScrollInProgress || railInteracting) {
+            railVisible = true
+        } else if (railVisible || railSubSectionId != null) {
+            delay(if (railSubSectionId != null) 3500L else 1500L)
+            railVisible = false
+            railSubSectionId = null
+        }
+    }
     val activeSectionId by remember(record.id, template) {
         derivedStateOf {
             when (val first = listState.firstVisibleItemIndex) {
@@ -455,7 +467,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     state = listState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 78.dp, top = 12.dp, bottom = 40.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 40.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "patient") {
@@ -514,7 +526,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     }
                     item(key = "editor-footer") {
                         Text(
-                            "内容修改后自动保存 · 右侧滑动条可快速定位，按住大项向左滑展开小项 · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
+                            "内容修改后自动保存 · 上下滑动页面时右侧显示导航条，可快速定位并按住大项向左滑展开小项 · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),
@@ -522,20 +534,23 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     }
                 }
 
-                // 右侧一级滑动条：点按/上下滑动跳转大项；按住向左滑（或长按）展开该大项下的小项面板。
-                EditorSectionRail(
-                    entries = railEntries,
-                    activeId = activeSectionId,
-                    onTap = { id -> jumpToRailSection(id, smooth = true) },
-                    onScrub = { id -> jumpToRailSection(id, smooth = false) },
-                    onOpenSub = { id -> railSubSectionId = id },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 6.dp, top = 8.dp, bottom = 8.dp)
-                        .fillMaxHeight(),
-                )
+                // 右侧一级滑动条：默认隐藏，页面滑动时临时显示；点按/上下滑动跳转大项，按住向左滑/长按展开小项。
+                if (railVisible) {
+                    EditorSectionRail(
+                        entries = railEntries,
+                        activeId = activeSectionId,
+                        onTap = { id -> jumpToRailSection(id, smooth = true) },
+                        onScrub = { id -> jumpToRailSection(id, smooth = false) },
+                        onOpenSub = { id -> railSubSectionId = id },
+                        onInteractingChange = { railInteracting = it },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 6.dp, top = 8.dp, bottom = 8.dp)
+                            .fillMaxHeight(),
+                    )
+                }
 
-                val subSection = template.sections.firstOrNull { it.id == railSubSectionId }
+                val subSection = if (railVisible) template.sections.firstOrNull { it.id == railSubSectionId } else null
                 if (subSection != null) {
                     RailSubPanel(
                         section = subSection,
@@ -1577,13 +1592,6 @@ private fun CollapsibleField(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (field.suggestions.isNotEmpty()) {
-                            Text(
-                                "预填 ${field.suggestions.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
                     }
                     if (collapsed) {
                         Text(
@@ -1688,6 +1696,7 @@ private fun EditorSectionRail(
     onTap: (String) -> Unit,
     onScrub: (String) -> Unit,
     onOpenSub: (String) -> Unit,
+    onInteractingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) return
@@ -1696,44 +1705,49 @@ private fun EditorSectionRail(
         modifier = modifier
             .width(56.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
             .pointerInput(entries) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val h = size.height.toFloat().coerceAtLeast(1f)
-                    val n = entries.size
-                    fun indexAt(y: Float): Int = ((y / h * n).toInt()).coerceIn(0, n - 1)
-                    var idx = indexAt(down.position.y)
-                    var scrubbed = false
-                    var subOpened = false
-                    val startX = down.position.x
-                    val startY = down.position.y
-                    onTap(entries[idx].id)
-                    down.consume()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        val dx = startX - change.position.x
-                        val dy = change.position.y - startY
-                        val held = change.uptimeMillis - down.uptimeMillis
-                        if (!subOpened && entries[idx].hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
-                            subOpened = true
-                            onOpenSub(entries[idx].id)
-                            change.consume()
-                        } else if (!subOpened && kotlin.math.abs(dy) > 8.dp.toPx()) {
-                            val next = indexAt(change.position.y)
-                            if (next != idx) {
-                                idx = next
-                                scrubbed = true
-                                onScrub(entries[next].id)
+                    onInteractingChange(true)
+                    try {
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        val n = entries.size
+                        fun indexAt(y: Float): Int = ((y / h * n).toInt()).coerceIn(0, n - 1)
+                        var idx = indexAt(down.position.y)
+                        var scrubbed = false
+                        var subOpened = false
+                        val startX = down.position.x
+                        val startY = down.position.y
+                        onTap(entries[idx].id)
+                        down.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val dx = startX - change.position.x
+                            val dy = change.position.y - startY
+                            val held = change.uptimeMillis - down.uptimeMillis
+                            if (!subOpened && entries[idx].hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
+                                subOpened = true
+                                onOpenSub(entries[idx].id)
+                                change.consume()
+                            } else if (!subOpened && kotlin.math.abs(dy) > 8.dp.toPx()) {
+                                val next = indexAt(change.position.y)
+                                if (next != idx) {
+                                    idx = next
+                                    scrubbed = true
+                                    onScrub(entries[next].id)
+                                }
+                                change.consume()
                             }
-                            change.consume()
                         }
-                    }
-                    if (!scrubbed && !subOpened) {
-                        // 单指轻点：onTap 已在按下时跳转
+                        if (!scrubbed && !subOpened) {
+                            // 单指轻点：onTap 已在按下时跳转
+                        }
+                    } finally {
+                        onInteractingChange(false)
                     }
                 }
             },

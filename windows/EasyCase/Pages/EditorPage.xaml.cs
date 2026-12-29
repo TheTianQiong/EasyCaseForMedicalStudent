@@ -66,29 +66,22 @@ public sealed partial class EditorPage : Page
     private bool _suppressEdits;
     private bool _aiVisible = false;
 
-    // 层级折叠 / 右侧滑动条状态
+    // 层级折叠 / 左侧目录展开状态
     private readonly HashSet<string> _collapsedSections = new();
     private readonly HashSet<string> _collapsedFields = new();
     private readonly HashSet<string> _prefillOpen = new();
-    private string _railSubSectionId = "";
-    private Border? _railHost;
-    private Border? _railSubHost;
-    private StackPanel? _railEntriesHost;
-    private string _railActiveId = "";
-    private string _railPressedId = "";
-    private uint _railPointerId;
-    private Windows.Foundation.Point _railDownPoint;
-    private bool _railSubOpened;
-    private string _railLastScrubbedId = "";
-    private DispatcherQueueTimer? _railHoldTimer;
-    private DispatcherQueueTimer? _railActiveTimer;
+    private readonly HashSet<string> _tocExpandedSections = new();
+    private readonly Dictionary<string, Button> _tocActions = new();
+    private ScrollViewer? _tocScroll;
+    private string _tocActiveId = "";
+    private DispatcherQueueTimer? _tocActiveTimer;
     private string? _layoutRecordId;
 
     public EditorPage()
     {
         InitializeComponent();
         Loaded += (_, _) => BuildPage();
-        Unloaded += (_, _) => { _toastTimer?.Stop(); _railActiveTimer?.Stop(); _railHoldTimer?.Stop(); };
+        Unloaded += (_, _) => { _toastTimer?.Stop(); _tocActiveTimer?.Stop(); };
     }
 
     // =====================================================================
@@ -127,10 +120,10 @@ public sealed partial class EditorPage : Page
             _collapsedSections.Clear();
             _collapsedFields.Clear();
             _prefillOpen.Clear();
-            _railSubSectionId = "";
-            _railPressedId = "";
-            _railPointerId = 0;
-            _railHoldTimer?.Stop();
+            _tocExpandedSections.Clear();
+            _tocActions.Clear();
+            _tocActiveId = "";
+            _tocActiveTimer?.Stop();
         }
         ResetConsultIfRecordChanged();
 
@@ -148,6 +141,7 @@ public sealed partial class EditorPage : Page
         // Left: table of contents
         _tocPanel = new StackPanel { Spacing = 2 };
         var tocScroll = new ScrollViewer { Content = _tocPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        _tocScroll = tocScroll;
         var tocCard = new Border
         {
             Background = Ui.Brush("M3CardBrush"),
@@ -173,9 +167,9 @@ public sealed partial class EditorPage : Page
             Content = _formPanel,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Margin = new Thickness(0, 0, 58, 0),
+            Margin = new Thickness(0, 0, 0, 0),
         };
-        _formScroll.ViewChanged += (_, _) => UpdateRailActive();
+        _formScroll.ViewChanged += (_, _) => UpdateTocActive();
         Grid.SetRow(_formScroll, 1);
         center.Children.Add(_formScroll);
 
@@ -183,56 +177,6 @@ public sealed partial class EditorPage : Page
         _checklistScroll = new ScrollViewer { Content = _checklistPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Visibility = Visibility.Collapsed };
         Grid.SetRow(_checklistScroll, 1);
         center.Children.Add(_checklistScroll);
-
-        // Right: level-2 sub-item panel (opens to the left of the rail when a section node is pressed/slid left)
-        _railSubHost = new Border
-        {
-            Width = 224,
-            MaxHeight = 640,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 70, 0),
-            Background = Ui.Brush("M3CardBrush"),
-            BorderBrush = Ui.Brush("M3OutlineSoftBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(12, 10, 12, 12),
-            Visibility = Visibility.Collapsed,
-        };
-        try
-        {
-            _railSubHost.Shadow = new ThemeShadow();
-            _railSubHost.Translation = new System.Numerics.Vector3(0, 0, 24);
-        }
-        catch { }
-        Grid.SetRow(_railSubHost, 1);
-        center.Children.Add(_railSubHost);
-
-        // Right: level-1 section scrubber rail
-        _railEntriesHost = new StackPanel { Spacing = 0 };
-        _railHost = new Border
-        {
-            Width = 56,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Margin = new Thickness(0, 6, 8, 10),
-            Background = Ui.Brush("M3CardBrush"),
-            BorderBrush = Ui.Brush("M3OutlineSoftBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(3, 6, 3, 6),
-            Child = _railEntriesHost,
-            IsHitTestVisible = true,
-        };
-        ToolTipService.SetToolTip(_railHost, "点按或上下滑动跳转大项；在某个大项上按住向左滑动（或长按）展开小项");
-        _railHost.PointerPressed += RailHost_PointerPressed;
-        _railHost.PointerMoved += RailHost_PointerMoved;
-        _railHost.PointerReleased += RailHost_PointerReleased;
-        _railHost.PointerCaptureLost += RailHost_PointerCaptureLost;
-        _railHost.PointerCanceled += RailHost_PointerCaptureLost;
-        _railHost.SizeChanged += (_, _) => { LayoutRailNodes(); UpdateRailActive(); };
-        Grid.SetRow(_railHost, 1);
-        center.Children.Add(_railHost);
 
         Grid.SetColumn(center, 1);
         body.Children.Add(center);
@@ -361,8 +305,6 @@ public sealed partial class EditorPage : Page
         RefreshCenterTabs();
         RefreshComputed();
         UpdatePatientHeader();
-        RefreshRail();
-        RefreshRailSub();
     }
 
     // =====================================================================
@@ -395,11 +337,9 @@ public sealed partial class EditorPage : Page
 
         _formPanel.Children.Add(new TextBlock
         {
-            Text = "内容修改后自动保存 · 右侧滑动条可快速定位大项，在节点上按住向左滑（或长按）展开小项 · 章节/字段/常用预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角可切换 AI 面板",
+            Text = "内容修改后自动保存 · 左侧病历目录可展开本节小项并定位字段 · 章节/字段/常用预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角可切换 AI 面板",
             FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"), Margin = new Thickness(4, 2, 0, 0),
         });
-        RefreshRail();
-        RefreshRailSub();
     }
 
     private void RebuildFormPreservingScroll()
@@ -417,7 +357,7 @@ public sealed partial class EditorPage : Page
         DispatcherQueue.TryEnqueue(() =>
         {
             _formScroll.ChangeView(null, offset, null, true);
-            ScheduleRailActiveUpdate();
+            ScheduleTocActiveUpdate();
         });
     }
 
@@ -941,7 +881,6 @@ public sealed partial class EditorPage : Page
             Text = label, FontSize = 13, FontWeight = FontWeights.SemiBold,
             Foreground = Ui.Brush("M3OnSurfaceBrush"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
         });
-        if (field.Suggestions.Count > 0) titleRow.Children.Add(Ui.Caption($"预填 {field.Suggestions.Count}"));
         titleStack.Children.Add(titleRow);
         if (collapsed)
         {
@@ -1455,19 +1394,116 @@ public sealed partial class EditorPage : Page
     private void RefreshToc()
     {
         if (_tocPanel is null || _record is null || _template is null) return;
+        var tocOffset = _tocScroll?.VerticalOffset ?? 0;
         _tocPanel.Children.Clear();
+        _tocActions.Clear();
         var prog = Progress();
-        _tocPanel.Children.Add(new TextBlock { Text = "病历目录", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Brush("M3TextSecondaryBrush"), Margin = new Thickness(8, 4, 0, 4) });
-        _tocPanel.Children.Add(BuildTocItem("患者信息", prog.SectionDone.GetValueOrDefault("patient"), 3, () => ScrollToElement(_patientCard)));
+        var header = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
+        header.Margin = new Thickness(8, 4, 4, 4);
+        header.Children.Add(new TextBlock
+        {
+            Text = "病历目录", FontSize = 12, FontWeight = FontWeights.SemiBold,
+            Foreground = Ui.Brush("M3TextSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center,
+        });
+        var hint = new TextBlock
+        {
+            Text = "箭头展开小项", FontSize = 10, Foreground = Ui.Brush("M3TextSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85,
+        };
+        Grid.SetColumn(hint, 1);
+        header.Children.Add(hint);
+        _tocPanel.Children.Add(header);
+
+        var patientBtn = BuildTocItem("患者信息", prog.SectionDone.GetValueOrDefault("patient"), 3, () => JumpToSection("patient"));
+        _tocActions["patient"] = patientBtn;
+        _tocPanel.Children.Add(patientBtn);
+
         for (var i = 0; i < _template.Sections.Count; i++)
         {
             var section = _template.Sections[i];
             var captured = section;
             var done = prog.SectionDone.GetValueOrDefault(section.Id);
             var total = prog.SectionTotal.GetValueOrDefault(section.Id);
-            _tocPanel.Children.Add(BuildTocItem($"{i + 1}. {section.Title}", done, total, () => JumpRailSection(captured.Id, smooth: true)));
+            var fields = section.Fields.Where(f => f.Type != "computed" && !(f.AppliesTo == "female" && _record.Patient.Gender != "female")).ToList();
+            var expanded = _tocExpandedSections.Contains(section.Id);
+
+            var row = new Grid { ColumnSpacing = 2 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var mainBtn = BuildTocItem($"{i + 1}. {section.Title}", done, total, () => JumpToSection(captured.Id));
+            _tocActions[section.Id] = mainBtn;
+            row.Children.Add(mainBtn);
+            if (fields.Count > 0)
+            {
+                var chevron = new Button
+                {
+                    Content = Ui.Glyph(expanded ? Ico.Up : Ico.Down, 11, Ui.Brush("M3TextSecondaryBrush")),
+                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(2, 0, 2, 0),
+                    MinWidth = 0,
+                    MinHeight = 0,
+                    Width = 26,
+                    CornerRadius = new CornerRadius(8),
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                };
+                ToolTipService.SetToolTip(chevron, expanded ? "收起本节小项" : "展开本节小项");
+                chevron.Click += (_, _) =>
+                {
+                    if (!_tocExpandedSections.Remove(section.Id)) _tocExpandedSections.Add(section.Id);
+                    RefreshToc();
+                };
+                Grid.SetColumn(chevron, 1);
+                row.Children.Add(chevron);
+            }
+            _tocPanel.Children.Add(row);
+            if (expanded)
+            {
+                foreach (var field in fields)
+                {
+                    var capturedField = field;
+                    var value = RecordEngine.ValueOf(_record.Values, field.Id);
+                    _tocPanel.Children.Add(BuildTocFieldItem(field.Label, value.Length > 0, () => JumpToTocField(section.Id, capturedField.Id)));
+                }
+            }
         }
         _tocPanel.Children.Add(Ui.Divider());
+        ApplyTocHighlight();
+        DispatcherQueue.TryEnqueue(() => _tocScroll?.ChangeView(null, tocOffset, null, true));
+        ScheduleTocActiveUpdate();
+    }
+
+    private Button BuildTocFieldItem(string title, bool filled, Action onClick)
+    {
+        var grid = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
+        grid.Children.Add(new TextBlock
+        {
+            Text = title, FontSize = 11.5, Foreground = Ui.Brush("M3TextSecondaryBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (filled)
+        {
+            var check = Ui.Glyph(Ico.Check, 10, Ui.Brush("M3SuccessBrush"));
+            check.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(check, 1);
+            grid.Children.Add(check);
+        }
+        var button = new Button
+        {
+            Content = grid,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(26, 4, 6, 4),
+            MinHeight = 0,
+            MinWidth = 0,
+            CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        ToolTipService.SetToolTip(button, title);
+        button.Click += (_, _) => onClick();
+        return button;
     }
 
     private Button BuildTocItem(string title, int done, int total, Action onClick)
@@ -1519,16 +1555,6 @@ public sealed partial class EditorPage : Page
         {
             _formScroll.Visibility = _centerTab == 0 ? Visibility.Visible : Visibility.Collapsed;
             _checklistScroll.Visibility = _centerTab == 1 ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (_railHost is not null) _railHost.Visibility = _centerTab == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (_centerTab != 0)
-        {
-            _railSubSectionId = "";
-            if (_railSubHost is not null) _railSubHost.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            RefreshRailSub();
         }
     }
 
@@ -1605,94 +1631,8 @@ public sealed partial class EditorPage : Page
     }
 
     // =====================================================================
-    // Right-side section rail (level-1 nodes + level-2 sub-item panel)
+    // Left TOC navigation improvements (section + field sub-items)
     // =====================================================================
-
-    private sealed class RailNode
-    {
-        public string Id = "";
-        public string Label = "";
-        public string Title = "";
-        public bool HasSub;
-    }
-
-    private List<RailNode> CurrentRailNodes()
-    {
-        var nodes = new List<RailNode>();
-        if (_template is null || _record is null) return nodes;
-        nodes.Add(new RailNode { Id = "patient", Label = "患者", Title = "患者基本信息", HasSub = false });
-        foreach (var section in _template.Sections)
-        {
-            var hasSub = section.Fields.Any(f => f.Type != "computed" && !(f.AppliesTo == "female" && _record.Patient.Gender != "female"));
-            var label = section.Title.Length > 4 ? section.Title[..4] : section.Title;
-            if (hasSub) label += "‹";
-            nodes.Add(new RailNode
-            {
-                Id = section.Id,
-                Label = label,
-                Title = section.Title + (hasSub ? "（按住向左滑或长按展开小项）" : ""),
-                HasSub = hasSub,
-            });
-        }
-        return nodes;
-    }
-
-    private void RefreshRail()
-    {
-        if (_railHost is null || _railEntriesHost is null || _record is null || _template is null) return;
-        _railEntriesHost.Children.Clear();
-        foreach (var node in CurrentRailNodes())
-        {
-            var text = new TextBlock
-            {
-                Text = node.Label, FontSize = 9.5, FontWeight = FontWeights.Normal,
-                Foreground = Ui.Brush("M3TextSecondaryBrush"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = 1,
-            };
-            var border = new Border
-            {
-                CornerRadius = new CornerRadius(8),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                Tag = node.Id,
-                Child = text,
-                IsHitTestVisible = false,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            _railEntriesHost.Children.Add(border);
-        }
-        _railActiveId = "";
-        LayoutRailNodes();
-        // Rebuilding the form invalidates child bounds until the next layout pass, so
-        // defer active-section detection instead of computing from stale positions.
-        ScheduleRailActiveUpdate();
-    }
-
-    private void ScheduleRailActiveUpdate()
-    {
-        _railActiveTimer?.Stop();
-        _railActiveTimer = DispatcherQueue.CreateTimer();
-        _railActiveTimer.Interval = TimeSpan.FromMilliseconds(120);
-        _railActiveTimer.IsRepeating = false;
-        _railActiveTimer.Tick += (sender, _) => { sender.Stop(); UpdateRailActive(); };
-        _railActiveTimer.Start();
-    }
-
-    private void LayoutRailNodes()
-    {
-        if (_railHost is null || _railEntriesHost is null) return;
-        var count = _railEntriesHost.Children.Count;
-        if (count == 0) return;
-        var available = Math.Max(60, _railHost.ActualHeight - 12);
-        var each = Math.Max(20, available / count);
-        foreach (var child in _railEntriesHost.Children)
-        {
-            if (child is FrameworkElement element) element.Height = each;
-        }
-    }
 
     private double? TryTop(FrameworkElement element)
     {
@@ -1704,9 +1644,19 @@ public sealed partial class EditorPage : Page
         catch { return null; }
     }
 
-    private void UpdateRailActive()
+    private void ScheduleTocActiveUpdate()
     {
-        if (_record is null || _template is null || _formScroll is null || _formPanel is null || _centerTab != 0 || _railEntriesHost is null) return;
+        _tocActiveTimer?.Stop();
+        _tocActiveTimer = DispatcherQueue.CreateTimer();
+        _tocActiveTimer.Interval = TimeSpan.FromMilliseconds(120);
+        _tocActiveTimer.IsRepeating = false;
+        _tocActiveTimer.Tick += (sender, _) => { sender.Stop(); UpdateTocActive(); };
+        _tocActiveTimer.Start();
+    }
+
+    private void UpdateTocActive()
+    {
+        if (_record is null || _template is null || _formScroll is null || _formPanel is null || _centerTab != 0 || _tocActions.Count == 0) return;
         var positions = new List<(string Id, double Y)>();
         foreach (var section in _template.Sections)
         {
@@ -1715,7 +1665,7 @@ public sealed partial class EditorPage : Page
         }
         if (positions.Count == 0) return;
         // Before the first layout pass after a rebuild every child reports Y=0; ignore that
-        // transient state so the highlighted node doesn't jump to the last section.
+        // transient state so the highlighted TOC item doesn't jump to the last section.
         if (positions.All(p => p.Y <= 0.5) && _formScroll.VerticalOffset > 0.5) return;
         var threshold = _formScroll.VerticalOffset + 72;
         var active = "patient";
@@ -1723,48 +1673,31 @@ public sealed partial class EditorPage : Page
         {
             if (y <= threshold) active = id;
         }
-        if (active != _railActiveId) HighlightRail(active);
-    }
-
-    private void HighlightRail(string activeId)
-    {
-        _railActiveId = activeId;
-        if (_railEntriesHost is null) return;
-        foreach (var child in _railEntriesHost.Children)
+        if (active != _tocActiveId)
         {
-            if (child is not Border border) continue;
-            var isActive = (border.Tag as string) == activeId;
-            border.Background = isActive ? Ui.Brush("M3PrimaryContainerBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            if (border.Child is TextBlock tb)
-            {
-                tb.Foreground = isActive ? Ui.Brush("M3OnPrimaryContainerBrush") : Ui.Brush("M3TextSecondaryBrush");
-                tb.FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal;
-            }
+            _tocActiveId = active;
+            ApplyTocHighlight();
         }
     }
 
-    private string RailIdAtY(double y)
+    private void ApplyTocHighlight()
     {
-        var nodes = CurrentRailNodes();
-        if (nodes.Count == 0) return "";
-        var h = _railEntriesHost?.ActualHeight ?? 0;
-        if (h <= 1) return nodes[0].Id;
-        var idx = (int)(y / h * nodes.Count);
-        idx = Math.Clamp(idx, 0, nodes.Count - 1);
-        return nodes[idx].Id;
+        foreach (var (id, button) in _tocActions)
+        {
+            button.Background = id == _tocActiveId
+                ? Ui.Brush("M3PrimaryContainerBrush")
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
     }
 
-    private void JumpRailSection(string id, bool smooth)
+    private void JumpToSection(string id)
     {
         if (_record is null || _template is null || string.IsNullOrEmpty(id)) return;
         if (_centerTab != 0)
         {
             _centerTab = 0;
             RefreshCenterTabs();
-            RefreshToc();
         }
-        _railSubSectionId = "";
-        RefreshRailSub();
         var layoutChanged = false;
         if (id == "patient")
         {
@@ -1781,31 +1714,14 @@ public sealed partial class EditorPage : Page
         if (layoutChanged) RebuildFormPreservingScroll();
         var target = id == "patient" ? (FrameworkElement?)_patientCard : _sectionCards.GetValueOrDefault(id);
         if (target is null) return;
-        void DoScroll()
-        {
-            if (smooth)
-            {
-                ScrollToElement(target);
-            }
-            else
-            {
-                try
-                {
-                    target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.06 });
-                }
-                catch { }
-                UpdateRailActive();
-            }
-        }
-        if (layoutChanged) DispatcherQueue.TryEnqueue(DoScroll);
-        else DoScroll();
+        _tocActiveId = id;
+        ApplyTocHighlight();
+        DispatcherQueue.TryEnqueue(() => ScrollToElement(target));
     }
 
-    private void JumpRailField(string sectionId, string fieldId)
+    private void JumpToTocField(string sectionId, string fieldId)
     {
         if (_record is null || _template is null) return;
-        _railSubSectionId = "";
-        RefreshRailSub();
         if (_centerTab != 0)
         {
             _centerTab = 0;
@@ -1815,225 +1731,14 @@ public sealed partial class EditorPage : Page
         var layoutChanged = _collapsedSections.Remove(sectionId);
         layoutChanged |= _collapsedFields.Remove(fieldId);
         if (layoutChanged) RebuildFormPreservingScroll();
-        FrameworkElement? target = _fieldAnchors.GetValueOrDefault(fieldId) ?? _sectionCards.GetValueOrDefault(sectionId);
-        if (target is null) return;
+        var anchor = _fieldAnchors.GetValueOrDefault(fieldId) ?? _sectionCards.GetValueOrDefault(sectionId);
+        if (anchor is null) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            ScrollToElement(target);
-            UpdateRailActive();
+            ScrollToElement(anchor);
+            _tocActiveId = sectionId;
+            ApplyTocHighlight();
         });
-    }
-
-    private void OpenRailSub(string id)
-    {
-        if (_record is null || _template is null) return;
-        var node = CurrentRailNodes().FirstOrDefault(n => n.Id == id);
-        if (node is null || !node.HasSub) return;
-        _railSubSectionId = id;
-        RefreshRailSub();
-    }
-
-    private void RefreshRailSub()
-    {
-        if (_railSubHost is null) return;
-        if (_railSubSectionId.Length == 0 || _template is null || _record is null || _centerTab != 0)
-        {
-            _railSubHost.Visibility = Visibility.Collapsed;
-            _railSubHost.Child = null;
-            return;
-        }
-        var section = _template.Sections.FirstOrDefault(sec => sec.Id == _railSubSectionId);
-        if (section is null)
-        {
-            _railSubSectionId = "";
-            _railSubHost.Visibility = Visibility.Collapsed;
-            _railSubHost.Child = null;
-            return;
-        }
-        var fields = section.Fields.Where(f => f.Type != "computed" && !(f.AppliesTo == "female" && _record.Patient.Gender != "female")).ToList();
-        var stack = new StackPanel { Spacing = 6 };
-        var header = Ui.Columns((1, GridUnitType.Star), (0, GridUnitType.Auto));
-        var title = new TextBlock
-        {
-            Text = section.Title, FontSize = 14, FontWeight = FontWeights.SemiBold,
-            Foreground = Ui.Brush("M3OnSurfaceBrush"), VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
-        };
-        header.Children.Add(title);
-        var close = Ui.IconButton(Ico.Close, "关闭小项面板", (_, _) =>
-        {
-            _railSubSectionId = "";
-            RefreshRailSub();
-        });
-        close.Width = 30;
-        close.Height = 30;
-        close.Padding = new Thickness(0);
-        close.MinHeight = 0;
-        close.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(close, 1);
-        header.Children.Add(close);
-        stack.Children.Add(header);
-        stack.Children.Add(Ui.Caption($"本节小项 · {fields.Count} 项 · 点击跳转"));
-        stack.Children.Add(Ui.Divider());
-        if (fields.Count == 0)
-        {
-            stack.Children.Add(Ui.Caption("本节没有可填写分项"));
-        }
-        else
-        {
-            var list = new StackPanel { Spacing = 2 };
-            foreach (var field in fields)
-            {
-                var captured = field;
-                var row = new Grid { ColumnSpacing = 6 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var textStack = new StackPanel { Spacing = 0 };
-                textStack.Children.Add(new TextBlock
-                {
-                    Text = field.Label, FontSize = 12.5, Foreground = Ui.Brush("M3OnSurfaceBrush"),
-                    TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
-                });
-                var v = RecordEngine.ValueOf(_record.Values, field.Id);
-                if (v.Length > 0)
-                {
-                    textStack.Children.Add(new TextBlock
-                    {
-                        Text = ValuePreview(v), FontSize = 11, Foreground = Ui.Brush("M3TextSecondaryBrush"),
-                        TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
-                    });
-                }
-                row.Children.Add(textStack);
-                if (v.Length > 0)
-                {
-                    var check = Ui.Glyph(Ico.Check, 12, Ui.Brush("M3SuccessBrush"));
-                    check.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(check, 1);
-                    row.Children.Add(check);
-                }
-                var button = new Button
-                {
-                    Content = row,
-                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(8, 6, 8, 6),
-                    MinHeight = 0,
-                    MinWidth = 0,
-                    CornerRadius = new CornerRadius(10),
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                };
-                ToolTipService.SetToolTip(button, field.Label);
-                button.Click += (_, _) => JumpRailField(section.Id, captured.Id);
-                list.Children.Add(button);
-            }
-            stack.Children.Add(new ScrollViewer
-            {
-                Content = list,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                MaxHeight = 500,
-            });
-        }
-        _railSubHost.Child = stack;
-        _railSubHost.Visibility = Visibility.Visible;
-    }
-
-    private void StartRailHoldTimer()
-    {
-        _railHoldTimer?.Stop();
-        _railHoldTimer = DispatcherQueue.CreateTimer();
-        _railHoldTimer.Interval = TimeSpan.FromMilliseconds(450);
-        _railHoldTimer.IsRepeating = false;
-        _railHoldTimer.Tick += RailHoldTimer_Tick;
-        _railHoldTimer.Start();
-    }
-
-    private void RailHoldTimer_Tick(DispatcherQueueTimer sender, object args)
-    {
-        sender.Stop();
-        if (_railSubOpened || _railPointerId == 0) return;
-        var node = CurrentRailNodes().FirstOrDefault(n => n.Id == _railPressedId);
-        if (node is { HasSub: true })
-        {
-            _railSubOpened = true;
-            OpenRailSub(node.Id);
-        }
-    }
-
-    private FrameworkElement? RailPointerSurface => (FrameworkElement?)_railEntriesHost ?? _railHost;
-
-    private void RailHost_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (_railHost is null || _railEntriesHost is null) return;
-        var surface = RailPointerSurface;
-        if (surface is null) return;
-        var pt = e.GetCurrentPoint(surface);
-        if (!pt.Properties.IsLeftButtonPressed) return;
-        var id = RailIdAtY(pt.Position.Y);
-        if (id.Length == 0) return;
-        _railPointerId = e.Pointer.PointerId;
-        _railDownPoint = pt.Position;
-        _railPressedId = id;
-        _railLastScrubbedId = id;
-        _railSubOpened = false;
-        _railHost.CapturePointer(e.Pointer);
-        e.Handled = true;
-        JumpRailSection(id, smooth: true);
-        StartRailHoldTimer();
-    }
-
-    private void RailHost_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (_railHost is null || _railEntriesHost is null || e.Pointer.PointerId != _railPointerId) return;
-        var surface = RailPointerSurface;
-        if (surface is null) return;
-        var pt = e.GetCurrentPoint(surface);
-        var dx = _railDownPoint.X - pt.Position.X;
-        var dy = pt.Position.Y - _railDownPoint.Y;
-        e.Handled = true;
-        if (_railSubOpened) return;
-        var node = CurrentRailNodes().FirstOrDefault(n => n.Id == _railPressedId);
-        if (node is { HasSub: true } && dx > 18)
-        {
-            _railSubOpened = true;
-            _railHoldTimer?.Stop();
-            OpenRailSub(node.Id);
-            return;
-        }
-        if (Math.Abs(dy) > 8)
-        {
-            var id = RailIdAtY(pt.Position.Y);
-            if (id.Length > 0 && id != _railLastScrubbedId)
-            {
-                _railLastScrubbedId = id;
-                _railPressedId = id;
-                JumpRailSection(id, smooth: false);
-                StartRailHoldTimer();
-            }
-        }
-    }
-
-    private void RailHost_PointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (e.Pointer.PointerId != _railPointerId) return;
-        _railHoldTimer?.Stop();
-        _railPointerId = 0;
-        _railPressedId = "";
-        _railLastScrubbedId = "";
-        try { _railHost?.ReleasePointerCapture(e.Pointer); } catch { }
-        e.Handled = true;
-    }
-
-    private void RailHost_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
-    {
-        if (e.Pointer.PointerId == _railPointerId)
-        {
-            _railHoldTimer?.Stop();
-            _railPointerId = 0;
-            _railPressedId = "";
-            _railLastScrubbedId = "";
-        }
     }
 
     // =====================================================================

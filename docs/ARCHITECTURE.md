@@ -201,3 +201,10 @@
 - **Windows `Pages/EditorPage.xaml.cs`**：
   - 布局在表单区右侧叠加 `_railHost`（56 宽一级滑动条）与 `_railSubHost`（224 宽二级小项面板）；`CurrentRailNodes`/`RefreshRail`/`LayoutRailNodes`/`UpdateRailActive`/`HighlightRail` 维护节点与当前章节高亮（重建后通过 `DispatcherQueueTimer` 延迟到布局完成再计算，避免瞬态 Y=0 误判）；`RailHost_PointerPressed/Moved/Released/CaptureLost` 处理点击、垂直拖动 `StartBringIntoView(AnimationDesired=false)`、向左拖动 >18 或 450ms 长按 `OpenRailSub`；`RefreshRailSub` 构建小项列表，点击 `JumpRailField` 展开章节/字段并 `ScrollToElement`。
   - 折叠状态：`_collapsedSections` / `_collapsedFields` / `_prefillOpen` HashSet（按病历 ID 重置）；`BuildSectionCard` 标题改为透明按钮切换折叠；`BuildFieldControl` 增加折叠按钮、折叠摘要与「窗口编辑」按钮；长文本/textarea 通过 `ShowFieldPopupAsync` 弹出 `ContentDialog` 大输入框（含字数统计与语音输入），保存 `ApplyExternalValue` 并重建表单；`RefreshQuickActions` 新增「收起全部/展开全部」；左侧目录跳转复用 `JumpRailSection` 以展开已折叠章节。
+
+
+### 0.4.2 导航与预填展示调整
+
+- **字段标题**：Android `CollapsibleField` 与 Windows `BuildFieldControl` 移除字段标题后的「预填 N」文本，仅保留字段名、必填 `*` 与折叠/窗口编辑按钮；`SuggestionRow` / `_prefillOpen` 折叠逻辑不变。
+- **Android 滑动条自动显隐**：`EditorScreen` 新增 `railVisible` / `railInteracting`，`LaunchedEffect(listState.isScrollInProgress, railInteracting, railSubSectionId, railVisible)` 在滚动或按住滑动条时显示，停止后延迟 1500ms（小项面板打开时 3500ms）隐藏并关闭小项；`EditorSectionRail` 新增 `onInteractingChange` 回调（`awaitEachGesture` 内 `try/finally`）；`LazyColumn` 右侧 padding 恢复 16dp，滑动条仅在显示时以半透明浮层叠加，不再预留空间。
+- **Windows 移除右侧导航并增强左侧目录**：删除 `_railHost` / `_railSubHost` / `_railToggleButton` 及全部 Rail 节点、手势、二级面板方法，顶部栏恢复 5 列；`RefreshToc` 改为章节行 + 箭头展开按钮（`_tocExpandedSections`），展开后缩进列出可填写字段（`BuildTocFieldItem`，已填显示 ✓），点击调用 `JumpToTocField` 展开章节/字段并 `ScrollToElement`；`JumpToSection`、`UpdateTocActive`（基于表单卡片位置 + 120ms 延迟，防止重建瞬态误判）、`ApplyTocHighlight` 与 `_tocActions` 实现当前章节高亮；`_tocScroll` 在 TOC 重建后恢复滚动位置，`RefreshToc` 不再调用右侧导航刷新。
