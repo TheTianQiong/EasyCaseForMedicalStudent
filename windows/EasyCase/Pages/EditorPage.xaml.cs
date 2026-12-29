@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.System;
 using Windows.UI.Core;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
@@ -140,6 +141,7 @@ public sealed partial class EditorPage : Page
 
         // Left: table of contents
         _tocPanel = new StackPanel { Spacing = 2 };
+        _tocPanel.ChildrenTransitions = new TransitionCollection { new EntranceThemeTransition(), new RepositionThemeTransition() };
         var tocScroll = new ScrollViewer { Content = _tocPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         _tocScroll = tocScroll;
         var tocCard = new Border
@@ -162,6 +164,7 @@ public sealed partial class EditorPage : Page
         center.Children.Add(_centerTabs);
 
         _formPanel = new StackPanel { Spacing = 14, Margin = new Thickness(0, 0, 8, 0) };
+        _formPanel.ChildrenTransitions = new TransitionCollection { new RepositionThemeTransition() };
         _formScroll = new ScrollViewer
         {
             Content = _formPanel,

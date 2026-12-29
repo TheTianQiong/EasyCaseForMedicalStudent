@@ -5,6 +5,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
 using Windows.UI;
 using WinRT.Interop;
@@ -55,7 +56,7 @@ public sealed partial class MainWindow : Window
             Nav.IsPaneToggleButtonVisible = true;
         }
         if (ContentFrame.CurrentSourcePageType != type)
-            ContentFrame.Navigate(type);
+            ContentFrame.Navigate(type, null, new EntranceNavigationTransitionInfo());
         SyncSelection(route);
     }
 
@@ -67,7 +68,7 @@ public sealed partial class MainWindow : Window
         Nav.PaneDisplayMode = NavigationViewPaneDisplayMode.LeftMinimal;
         Nav.IsPaneToggleButtonVisible = false;
         if (ContentFrame.CurrentSourcePageType != typeof(Pages.EditorPage))
-            ContentFrame.Navigate(typeof(Pages.EditorPage));
+            ContentFrame.Navigate(typeof(Pages.EditorPage), null, new EntranceNavigationTransitionInfo());
         Nav.SelectedItem = null;
     }
 
@@ -84,7 +85,7 @@ public sealed partial class MainWindow : Window
         Nav.PaneDisplayMode = NavigationViewPaneDisplayMode.LeftMinimal;
         Nav.IsPaneToggleButtonVisible = false;
         if (ContentFrame.CurrentSourcePageType != typeof(Pages.ConsultPage))
-            ContentFrame.Navigate(typeof(Pages.ConsultPage));
+            ContentFrame.Navigate(typeof(Pages.ConsultPage), null, new EntranceNavigationTransitionInfo());
         Nav.SelectedItem = null;
     }
 

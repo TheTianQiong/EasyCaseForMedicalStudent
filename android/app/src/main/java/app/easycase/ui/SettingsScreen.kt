@@ -377,6 +377,33 @@ private fun AppearanceDetail(vm: AppViewModel, state: AppState) {
             }
         }
     }
+
+    SettingsCard(title = "病历导航栏透明度", subtitle = "未展开导航栏（仅显示「索」字入口）时的不透明度") {
+        var sliderValue by remember(state.navRailOpacity) { mutableStateOf(state.navRailOpacity) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "${(sliderValue * 100).toInt()}%",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Slider(
+                value = sliderValue,
+                onValueChange = { sliderValue = it },
+                onValueChangeFinished = { vm.setNavRailOpacity(sliderValue) },
+                valueRange = 0.15f..1.0f,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Text(
+            "数值越高越清晰；点击右侧「索」字展开导航栏后为完全不透明，收起后按此透明度显示。该入口悬浮于病历页右侧，不占用内容宽度。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
@@ -386,6 +413,7 @@ private fun ThemeSwatch(preset: ThemeColorPreset, selected: Boolean, onClick: ()
         modifier = Modifier
             .width(64.dp)
             .clip(RoundedCornerShape(12.dp))
+            .pressScale()
             .clickable { onClick() }
             .padding(vertical = 4.dp),
     ) {

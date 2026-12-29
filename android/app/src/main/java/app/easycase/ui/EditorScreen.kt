@@ -5,6 +5,19 @@ package app.easycase.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,6 +105,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -158,15 +172,11 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     val fieldCollapsed = remember(record.id) { mutableStateMapOf<String, Boolean>() }
     val fieldRequesters = remember(record.id) { mutableMapOf<String, BringIntoViewRequester>() }
     var railSubSectionId by remember(record.id) { mutableStateOf<String?>(null) }
-    // 手机版右侧滑动条默认隐藏：仅在页面滑动或按住滑动条时显示，停止后自动收起，不占用表单宽度。
-    var railVisible by remember(record.id) { mutableStateOf(false) }
-    var railInteracting by remember(record.id) { mutableStateOf(false) }
-    LaunchedEffect(listState.isScrollInProgress, railInteracting, railSubSectionId, railVisible) {
-        if (listState.isScrollInProgress || railInteracting) {
-            railVisible = true
-        } else if (railVisible || railSubSectionId != null) {
-            delay(if (railSubSectionId != null) 3500L else 1500L)
-            railVisible = false
+    // 手机版右侧导航栏默认收起为「索」字窄入口，点击选中后展开为完整导航；不占用病历内容宽度。
+    var railExpanded by remember(record.id) { mutableStateOf(false) }
+    LaunchedEffect(uiTab) {
+        if (uiTab != 0) {
+            railExpanded = false
             railSubSectionId = null
         }
     }
@@ -454,12 +464,12 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         if (uiTab == 0) {
             val allSectionsCollapsed = template.sections.isNotEmpty() && template.sections.all { sectionCollapsed[it.id] == true }
             val railEntries = remember(template, record.patient.gender) {
-                val patientEntry = RailEntry("patient", "患者", false)
+                val patientEntry = RailEntry("patient", "患者信息", false)
                 val sectionEntries = template.sections.map { sec ->
                     val hasAvailable = sec.fields.any {
                         it.type != "computed" && !(it.appliesTo == "female" && record.patient.gender != "female")
                     }
-                    RailEntry(sec.id, sec.title.take(4), hasAvailable)
+                    RailEntry(sec.id, sec.title, hasAvailable)
                 }
                 listOf(patientEntry) + sectionEntries
             }
@@ -526,7 +536,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     }
                     item(key = "editor-footer") {
                         Text(
-                            "内容修改后自动保存 · 上下滑动页面时右侧显示导航条，可快速定位并按住大项向左滑展开小项 · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
+                            "内容修改后自动保存 · 点击右侧「索」字展开导航栏，可快速定位并按住大项向左滑展开小项 · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),
@@ -534,33 +544,71 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     }
                 }
 
-                // 右侧一级滑动条：默认隐藏，页面滑动时临时显示；点按/上下滑动跳转大项，按住向左滑/长按展开小项。
-                if (railVisible) {
-                    EditorSectionRail(
-                        entries = railEntries,
-                        activeId = activeSectionId,
-                        onTap = { id -> jumpToRailSection(id, smooth = true) },
-                        onScrub = { id -> jumpToRailSection(id, smooth = false) },
-                        onOpenSub = { id -> railSubSectionId = id },
-                        onInteractingChange = { railInteracting = it },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 6.dp, top = 8.dp, bottom = 8.dp)
-                            .fillMaxHeight(),
-                    )
+                // 右侧导航：收起时仅显示一个「索」字窄入口（按设置的不透明度），点击后动画展开完整导航。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !railExpanded,
+                        enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = tween(220)),
+                        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(160)),
+                    ) {
+                        CollapsedRailTab(
+                            opacity = state.navRailOpacity,
+                            onClick = { railExpanded = true },
+                        )
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = railExpanded,
+                        enter = expandHorizontally(tween(240), expandFrom = Alignment.End) + fadeIn(tween(220)),
+                        exit = shrinkHorizontally(tween(200), shrinkTowards = Alignment.End) + fadeOut(tween(140)),
+                    ) {
+                        ExpandedSectionRail(
+                            entries = railEntries,
+                            activeId = activeSectionId,
+                            onJump = { id -> jumpToRailSection(id, smooth = true) },
+                            onSelect = {
+                                railExpanded = false
+                                railSubSectionId = null
+                            },
+                            onOpenSub = { id -> railSubSectionId = id },
+                            onCollapse = {
+                                railExpanded = false
+                                railSubSectionId = null
+                            },
+                            modifier = Modifier
+                                .width(108.dp)
+                                .fillMaxHeight(),
+                        )
+                    }
                 }
 
-                val subSection = if (railVisible) template.sections.firstOrNull { it.id == railSubSectionId } else null
-                if (subSection != null) {
-                    RailSubPanel(
-                        section = subSection,
-                        record = record,
-                        onDismiss = { railSubSectionId = null },
-                        onPickField = { field -> jumpToRailField(subSection.id, field.id) },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 68.dp, top = 56.dp, bottom = 56.dp),
-                    )
+                val railSubSection = template.sections.firstOrNull { it.id == railSubSectionId }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = railExpanded && railSubSection != null,
+                    enter = fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 4 },
+                    exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 4 },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 120.dp, top = 56.dp, bottom = 56.dp),
+                ) {
+                    if (railSubSection != null) {
+                        RailSubPanel(
+                            section = railSubSection,
+                            record = record,
+                            onDismiss = { railSubSectionId = null },
+                            onPickField = { field ->
+                                jumpToRailField(railSubSection.id, field.id)
+                                railSubSectionId = null
+                                railExpanded = false
+                            },
+                            modifier = Modifier,
+                        )
+                    }
                 }
             }
         } else {
@@ -1087,6 +1135,7 @@ private fun SectionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressScale()
                     .clickable { onToggleCollapse() },
                 verticalAlignment = Alignment.Top,
             ) {
@@ -1140,42 +1189,52 @@ private fun SectionCard(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            if (collapsed) {
+            AnimatedVisibility(
+                visible = !collapsed,
+                enter = expandVertically(tween(260)) + fadeIn(tween(220)),
+                exit = shrinkVertically(tween(200)) + fadeOut(tween(140)),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (section.id == "hpi" || normalCount > 0 || hasAnyValue) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (section.id == "hpi") {
+                                ActionChip(if (guideOpen) "收起引导式采集" else "引导式采集", onClick = onToggleGuide)
+                            }
+                            if (normalCount > 0) {
+                                ActionChip("一键正常", onClick = {
+                                    if (hasAnyValue) confirmNormal = true else vm.applyNormal(section.id)
+                                })
+                            }
+                            if (hasAnyValue) {
+                                ActionChip("清空本节", onClick = { confirmClear = true })
+                            }
+                        }
+                    }
+                    if (section.id == "hpi" && guideOpen) {
+                        HpiGuidePanel(vm, state.catalog, record, onGenerate = onGenerateHpi)
+                    }
+                    section.fields.forEach { field ->
+                        CollapsibleField(
+                            vm = vm,
+                            record = record,
+                            field = field,
+                            collapsed = fieldCollapsed[field.id] == true,
+                            onToggleCollapse = { onToggleField(field.id) },
+                            fieldRequesters = fieldRequesters,
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = collapsed,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(100)),
+            ) {
                 Text(
                     "已收起 · 点击标题展开 ${section.fields.count { it.type != "computed" }} 个字段" + if (hasAnyValue) " · 本节已有填写内容" else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            if (!collapsed && (section.id == "hpi" || normalCount > 0 || hasAnyValue)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (section.id == "hpi") {
-                        ActionChip(if (guideOpen) "收起引导式采集" else "引导式采集", onClick = onToggleGuide)
-                    }
-                    if (normalCount > 0) {
-                        ActionChip("一键正常", onClick = {
-                            if (hasAnyValue) confirmNormal = true else vm.applyNormal(section.id)
-                        })
-                    }
-                    if (hasAnyValue) {
-                        ActionChip("清空本节", onClick = { confirmClear = true })
-                    }
-                }
-            }
-            if (!collapsed && section.id == "hpi" && guideOpen) {
-                HpiGuidePanel(vm, state.catalog, record, onGenerate = onGenerateHpi)
-            }
-            if (!collapsed) {
-                section.fields.forEach { field ->
-                    CollapsibleField(
-                        vm = vm,
-                        record = record,
-                        field = field,
-                        collapsed = fieldCollapsed[field.id] == true,
-                        onToggleCollapse = { onToggleField(field.id) },
-                        fieldRequesters = fieldRequesters,
-                    )
-                }
             }
         }
     }
@@ -1336,7 +1395,11 @@ private fun SuggestionRow(vm: AppViewModel, field: FieldDef, currentValue: Strin
                 style = MaterialTheme.typography.labelSmall,
             )
         }
-        if (open) {
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+        ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 suggestions.forEach { raw ->
                     ActionChip(text = RecordEngine.displayTemplate(raw), onClick = {
@@ -1576,7 +1639,7 @@ private fun CollapsibleField(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(onClick = onToggleCollapse, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = onToggleCollapse, modifier = Modifier.size(28.dp).pressScale()) {
                     Icon(
                         if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
                         contentDescription = if (collapsed) "展开字段" else "收起字段",
@@ -1612,7 +1675,11 @@ private fun CollapsibleField(
                 }
             }
         }
-        if (!collapsed || computed || femaleOnly) {
+        AnimatedVisibility(
+            visible = !collapsed || computed || femaleOnly,
+            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+        ) {
             FieldBlock(vm, record, field, showLabel = computed || femaleOnly)
         }
     }
@@ -1690,92 +1757,134 @@ private data class RailEntry(
 )
 
 @Composable
-private fun EditorSectionRail(
+private fun CollapsedRailTab(
+    opacity: Float,
+    onClick: () -> Unit,
+) {
+    val animatedOpacity by animateFloatAsState(
+        targetValue = opacity.coerceIn(0.15f, 1f),
+        animationSpec = tween(300),
+        label = "railOpacity",
+    )
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .width(30.dp)
+            .height(60.dp)
+            .graphicsLayer { alpha = animatedOpacity }
+            .pressScale(),
+        shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 6.dp, bottomEnd = 6.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        shadowElevation = 4.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                "索",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedSectionRail(
     entries: List<RailEntry>,
     activeId: String?,
-    onTap: (String) -> Unit,
-    onScrub: (String) -> Unit,
+    onJump: (String) -> Unit,
+    onSelect: () -> Unit,
     onOpenSub: (String) -> Unit,
-    onInteractingChange: (Boolean) -> Unit,
+    onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) return
-    val fontSize = if (entries.size > 14) 8.5.sp else 9.5.sp
-    Box(
-        modifier = modifier
-            .width(56.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-            .pointerInput(entries) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    onInteractingChange(true)
-                    try {
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        val n = entries.size
-                        fun indexAt(y: Float): Int = ((y / h * n).toInt()).coerceIn(0, n - 1)
-                        var idx = indexAt(down.position.y)
-                        var scrubbed = false
-                        var subOpened = false
-                        val startX = down.position.x
-                        val startY = down.position.y
-                        onTap(entries[idx].id)
-                        down.consume()
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val dx = startX - change.position.x
-                            val dy = change.position.y - startY
-                            val held = change.uptimeMillis - down.uptimeMillis
-                            if (!subOpened && entries[idx].hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
-                                subOpened = true
-                                onOpenSub(entries[idx].id)
-                                change.consume()
-                            } else if (!subOpened && kotlin.math.abs(dy) > 8.dp.toPx()) {
-                                val next = indexAt(change.position.y)
-                                if (next != idx) {
-                                    idx = next
-                                    scrubbed = true
-                                    onScrub(entries[next].id)
-                                }
-                                change.consume()
-                            }
-                        }
-                        if (!scrubbed && !subOpened) {
-                            // 单指轻点：onTap 已在按下时跳转
-                        }
-                    } finally {
-                        onInteractingChange(false)
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center,
+    val fontSize = if (entries.size > 14) 9.5.sp else 10.5.sp
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.97f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        shadowElevation = 6.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth()
-                .padding(vertical = 6.dp),
-            verticalArrangement = Arrangement.SpaceEvenly,
+                .padding(horizontal = 4.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .pressScale()
+                    .clickable { onCollapse() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "病历导航",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = "收起导航栏",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             entries.forEach { entry ->
                 val active = entry.id == activeId
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 1.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
-                    contentAlignment = Alignment.Center,
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .pressScale()
+                        .pointerInput(entry.id) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var subOpened = false
+                                var scrubbed = false
+                                onJump(entry.id)
+                                down.consume()
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) break
+                                        val dx = down.position.x - change.position.x
+                                        val dy = change.position.y - down.position.y
+                                        val held = change.uptimeMillis - down.uptimeMillis
+                                        if (!subOpened && entry.hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
+                                            subOpened = true
+                                            onOpenSub(entry.id)
+                                            change.consume()
+                                        } else if (!subOpened && dy > 10.dp.toPx()) {
+                                            scrubbed = true
+                                        }
+                                    }
+                                } finally {
+                                    if (!subOpened && !scrubbed) onSelect()
+                                }
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
-                        entry.label + if (entry.hasSub) "‹" else "",
+                        entry.label + if (entry.hasSub) " ‹" else "",
                         fontSize = fontSize,
-                        lineHeight = fontSize * 1.15f,
+                        lineHeight = fontSize * 1.2f,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1839,6 +1948,7 @@ private fun RailSubPanel(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
+                                .pressScale()
                                 .clickable { onPickField(field) }
                                 .padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,

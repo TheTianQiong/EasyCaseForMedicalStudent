@@ -228,6 +228,13 @@ class LocalStore(context: Context) {
             .apply()
     }
 
+    /** Collapsed record-page navigation rail opacity (Android local appearance setting). */
+    fun loadNavRailOpacity(): Float = prefs.getFloat("nav.railOpacity", 0.55f).coerceIn(0.15f, 1f)
+
+    fun saveNavRailOpacity(value: Float) {
+        prefs.edit().putFloat("nav.railOpacity", value.coerceIn(0.15f, 1f)).apply()
+    }
+
     // ---------------------------------------------------------------- terms
 
     /** Version string of the terms the user accepted, or "" if not yet accepted. */

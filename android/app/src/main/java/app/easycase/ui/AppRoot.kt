@@ -3,6 +3,16 @@ package app.easycase.ui
 import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -121,13 +131,18 @@ fun EasyCaseRoot(vm: AppViewModel) {
                 containerColor = background,
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = {
-                    if (state.screen != Screen.EDITOR && state.screen != Screen.CONSULT) {
+                    AnimatedVisibility(
+                        visible = state.screen != Screen.EDITOR && state.screen != Screen.CONSULT,
+                        enter = slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(180)),
+                        exit = slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(140)),
+                    ) {
                         NavigationBar {
                             tabs.forEach { tab ->
                                 val selected = state.screen == tab.screen
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { vm.navigateTab(tab.screen) },
+                                    modifier = Modifier.pressScale(),
                                     icon = { Icon(tab.icon, contentDescription = tab.label) },
                                     label = { Text(tab.label) },
                                 )
@@ -143,12 +158,24 @@ fun EasyCaseRoot(vm: AppViewModel) {
                         .consumeWindowInsets(padding)
                         .imePadding()
                 ) {
-                    when (state.screen) {
-                        Screen.HOME -> HomeScreen(vm, state)
-                        Screen.TEMPLATES -> TemplatesScreen(vm, state)
-                        Screen.SETTINGS -> SettingsScreen(vm, state)
-                        Screen.EDITOR -> EditorScreen(vm, state)
-                        Screen.CONSULT -> ConsultScreen(vm, state)
+                    AnimatedContent(
+                        targetState = state.screen,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val dir = if (forward) 1 else -1
+                            (slideInHorizontally(animationSpec = tween(260)) { width -> width * dir / 4 } + fadeIn(tween(220))) togetherWith
+                                (slideOutHorizontally(animationSpec = tween(200)) { width -> -width * dir / 6 } + fadeOut(tween(140)))
+                        },
+                        label = "screenTransition",
+                    ) { screen ->
+                        when (screen) {
+                            Screen.HOME -> HomeScreen(vm, state)
+                            Screen.TEMPLATES -> TemplatesScreen(vm, state)
+                            Screen.SETTINGS -> SettingsScreen(vm, state)
+                            Screen.EDITOR -> EditorScreen(vm, state)
+                            Screen.CONSULT -> ConsultScreen(vm, state)
+                        }
                     }
                 }
             }

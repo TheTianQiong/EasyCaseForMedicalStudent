@@ -1,5 +1,7 @@
 package app.easycase.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,10 +34,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -78,6 +87,41 @@ fun TemplateAvatar(accentHex: String, icon: String, size: Dp = 44.dp) {
     }
 }
 
+/** Subtle spring scale feedback for clickable surfaces/buttons (used alongside Material ripple). */
+@Composable
+fun Modifier.pressScale(enabled: Boolean = true): Modifier {
+    if (!enabled) return this
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 650f),
+        label = "pressScale",
+    )
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.any { it.pressed }) {
+                        pressed = true
+                        try {
+                            while (true) {
+                                val next = awaitPointerEvent(PointerEventPass.Initial)
+                                if (next.changes.none { it.pressed }) break
+                            }
+                        } finally {
+                            pressed = false
+                        }
+                    }
+                }
+            }
+        }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActionChip(
@@ -89,7 +133,7 @@ fun ActionChip(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier,
+        modifier = modifier.pressScale(enabled),
         shape = RoundedCornerShape(10.dp),
         color = if (enabled) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
         else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
@@ -117,7 +161,7 @@ fun SelectChip(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.pressScale(),
         shape = RoundedCornerShape(10.dp),
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,

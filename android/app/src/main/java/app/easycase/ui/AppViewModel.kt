@@ -76,6 +76,7 @@ data class AppState(
     // Appearance
     val themeMode: String = "system", // system | light | dark
     val themeColor: String = "teal",  // preset id or "system"
+    val navRailOpacity: Float = 0.55f, // 未展开的病历导航栏（「索」字入口）透明度
     // Terms of use
     val termsDoc: TermsDoc = TermsDoc(),
     val termsAccepted: Boolean = false,
@@ -167,6 +168,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 voiceApiKey = store.loadVoiceApiKey(),
                 themeMode = store.loadThemeMode(),
                 themeColor = store.loadThemeColor(),
+                navRailOpacity = store.loadNavRailOpacity(),
                 termsDoc = termsDoc,
                 termsAccepted = termsDoc.version.isNotBlank() && acceptedVersion == termsDoc.version,
                 syncConfig = syncConfig,
@@ -987,6 +989,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { store.saveThemeColor(colorId) }
         _state.update { it.copy(themeColor = colorId) }
         AppLog.action("theme_color", "color=$colorId")
+    }
+
+    fun setNavRailOpacity(value: Float) {
+        val v = (kotlin.math.round(value * 100f) / 100f).coerceIn(0.15f, 1f)
+        runCatching { store.saveNavRailOpacity(v) }
+        _state.update { it.copy(navRailOpacity = v) }
+        AppLog.action("nav_rail_opacity", "value=$v")
     }
 
     // ------------------------------------------------------------------- terms
