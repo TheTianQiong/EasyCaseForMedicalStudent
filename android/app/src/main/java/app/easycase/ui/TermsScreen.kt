@@ -83,7 +83,7 @@ fun TermsGate(vm: AppViewModel, terms: TermsDoc) {
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(checked = checked, onCheckedChange = { checked = it })
+                        LiquidGlassCheckbox(checked = checked, onCheckedChange = { checked = it })
                         Text(
                             "我已阅读并理解上述全部条款，同意遵守并承担相应责任",
                             style = MaterialTheme.typography.bodyMedium,

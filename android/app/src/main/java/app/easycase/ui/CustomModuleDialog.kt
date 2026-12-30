@@ -333,7 +333,7 @@ fun CustomModuleDialog(
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("字段 ${index + 1}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                                Checkbox(
+                                LiquidGlassCheckbox(
                                     checked = field.required,
                                     onCheckedChange = { checked ->
                                         fields = fields.mapIndexed { i, f -> if (i == index) f.copy(required = checked) else f }

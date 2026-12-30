@@ -1519,7 +1519,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     _state.update { it.copy(updateChecking = false) }
                     if (manual) {
-                        showMessage("当前已是最新版本 ${AppVersion.display}（${if (channel == "beta") "测试版" else "正式版"}）")
+                        val latestName = info.latestVersion.ifBlank { AppVersion.name }
+                        val kind = if (latestName.contains("beta", ignoreCase = true)) "测试版" else "正式版"
+                        showMessage("当前已是最新版本 ${AppVersion.display}（最新版本：$kind）")
                     }
                 }
             } catch (e: Exception) {

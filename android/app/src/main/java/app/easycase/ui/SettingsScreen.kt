@@ -247,7 +247,7 @@ private fun hubSubtitle(category: SettingsCategory, state: AppState): String = w
         else -> "未配置 · 支持 WebDAV 与 S3 兼容存储同步病历和设置"
     }
     SettingsCategory.DATA -> "本机共保存 ${state.records.size} 份病历 · 导入 / 导出备份"
-    SettingsCategory.UPDATE -> "当前版本 ${AppVersion.display} · ${if (state.updateChannel == "beta") "测试版" else "正式版"}渠道"
+    SettingsCategory.UPDATE -> "当前版本 ${AppVersion.display} · ${if (state.updateChannel == "beta") "测试版" else "正式版"}"
     SettingsCategory.LOGS -> "查看、复制、分享或导出脱敏后的运行日志，便于排查问题"
     SettingsCategory.DEV -> "诊断信息、OLED 检测、测试日志与外观重置"
     SettingsCategory.TERMS -> "用户使用条款与隐私说明 · 版本 ${state.termsDoc.version}"
@@ -1689,28 +1689,12 @@ private fun DataDetail(vm: AppViewModel, state: AppState, onExportBackup: () -> 
 @Composable
 private fun UpdateDetail(vm: AppViewModel, state: AppState) {
     var showCurrentNotes by remember { mutableStateOf(false) }
-    var versionTaps by remember { mutableStateOf(0) }
-    var firstTapAt by remember { mutableStateOf(0L) }
     SettingsCard(title = "版本与更新", subtitle = "当前版本 ${AppVersion.display}") {
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - firstTapAt > 3500L) {
-                        firstTapAt = now
-                        versionTaps = 0
-                    }
-                    versionTaps++
-                    if (versionTaps >= 5) {
-                        versionTaps = 0
-                        firstTapAt = 0L
-                        if (state.developerMode) vm.showMessage("开发者模式已开启") else vm.setDeveloperMode(true)
-                    }
-                }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {

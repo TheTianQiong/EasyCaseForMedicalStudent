@@ -51,8 +51,10 @@ fun UpdateSheet(vm: AppViewModel, state: AppState) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("发现新版本 ${info.latestDisplay}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                val latestIsBeta = info.latestVersion.contains("-beta", ignoreCase = true) ||
+                    info.latestVersion.contains("beta", ignoreCase = true)
                 StatusBadge(
-                    if (state.updateChannel == "beta") "测试版" else "正式版",
+                    "最新版本：" + if (latestIsBeta) "测试版" else "正式版",
                     MaterialTheme.colorScheme.primaryContainer,
                     MaterialTheme.colorScheme.onPrimaryContainer,
                 )

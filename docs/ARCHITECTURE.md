@@ -347,3 +347,11 @@
 
 - `ui/SettingsScreen.kt` `ProviderEditDialog` 新增 `deletable = onDelete != null && canDelete && !isVoiceSystem`，系统语音配置（`presetId == "system"`）不再显示顶部与底部删除入口。
 - `ui/AppViewModel.kt` `deleteVoiceProfile` 增加保护：`presetId == "system"` 时提示「系统语音输入为内置配置，不能删除」并返回；其他语音供应商配置仍可正常删除。
+
+
+### 0.4.11：复选框液玻动画、预览弹窗滚动、更新类型提示与开发者入口限制
+
+- `ui/SettingsScreen.kt`：移除「版本与更新」页面的版本号连点计数逻辑，仅「关于」页保留连点开启开发者模式；设置首页更新副标题去掉「渠道」字样。
+- `ui/LiquidGlassControls.kt` 新增 `LiquidGlassCheckbox`：液态玻璃下为 24dp 透明圆角玻璃方框，勾选/取消时对勾 `Animatable` 弹簧缩放、外框水波扩散、整体轻微拉伸；非液态玻璃回退 Material3 `Checkbox`。自定义模块、病历问诊清单、章节模板与会话条款页的 `Checkbox` 全部替换。
+- `ui/RecordPreviewDialog.kt`：弹窗 Column 增加 `verticalScroll`，预览图区域最大高度 560dp→480dp，底部说明文字可完整显示。
+- `ui/UpdateSheet.kt` / `ui/AppViewModel.kt`：徽标与“当前已是最新版本”提示按 `latestVersion` 是否含 beta 判断版本类型，显示「最新版本：正式版/测试版」。

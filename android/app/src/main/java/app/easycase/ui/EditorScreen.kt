@@ -2466,7 +2466,7 @@ private fun ChecklistGroupCard(vm: AppViewModel, group: String, items: List<Chec
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(checked = checked, onCheckedChange = { vm.toggleChecklist(item.id) })
+                    LiquidGlassCheckbox(checked = checked, onCheckedChange = { vm.toggleChecklist(item.id) })
                     Column(Modifier.weight(1f)) {
                         Text(
                             item.text,

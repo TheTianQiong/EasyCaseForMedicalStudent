@@ -108,7 +108,12 @@ fun StandardRecordPreviewDialog(
                 .padding(12.dp)
                 .heightIn(max = 780.dp),
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier
+                    .padding(14.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("标准病历图片预览", style = MaterialTheme.typography.titleLarge)
@@ -128,7 +133,7 @@ fun StandardRecordPreviewDialog(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 560.dp),
+                        .heightIn(max = 480.dp),
                 ) {
                     Box(
                         modifier = Modifier

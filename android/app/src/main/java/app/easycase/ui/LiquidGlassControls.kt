@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
@@ -199,5 +203,85 @@ fun LiquidDropletHighlight(
                 .clip(shape)
                 .liquidGlassLens(shape),
         )
+    }
+}
+
+/** Liquid glass checkbox: transparent glass rounded square with a spring checkmark and water ripple. */
+@Composable
+fun LiquidGlassCheckbox(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    if (LocalGlassStyle.current != AppearanceOptions.GLASS_LIQUID) {
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled)
+        return
+    }
+    val animations = LocalAnimationsEnabled.current
+    val primary = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(8.dp)
+    val checkScale = remember { Animatable(if (checked) 1f else 0f) }
+    val ripple = remember { Animatable(1f) }
+    val stretch = remember { Animatable(0f) }
+    LaunchedEffect(checked, animations) {
+        if (!animations) {
+            checkScale.snapTo(if (checked) 1f else 0f)
+            ripple.snapTo(1f)
+            stretch.snapTo(0f)
+        } else {
+            launch { checkScale.animateTo(if (checked) 1f else 0f, spring(dampingRatio = 0.48f, stiffness = 300f)) }
+            launch {
+                stretch.snapTo(0f)
+                stretch.animateTo(1f, tween(100))
+                stretch.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 180f))
+            }
+            launch {
+                ripple.snapTo(0f)
+                ripple.animateTo(1f, tween(430))
+            }
+        }
+    }
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .graphicsLayer {
+                scaleX = 1f + stretch.value * 0.16f
+                scaleY = 1f - stretch.value * 0.10f
+            }
+            .clip(shape)
+            .background(primary.copy(alpha = if (checked) 0.32f else 0.05f), shape)
+            .liquidGlassLens(shape)
+            .clickable(
+                enabled = enabled,
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) { onCheckedChange?.invoke(!checked) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    scaleX = 1f + ripple.value * 0.38f
+                    scaleY = 1f + ripple.value * 0.38f
+                    alpha = (1f - ripple.value) * 0.65f
+                }
+                .border(1.dp, primary.copy(alpha = 0.65f), shape),
+        )
+        if (checkScale.value > 0.01f) {
+            Icon(
+                Icons.Rounded.Check,
+                contentDescription = "已勾选",
+                tint = primary,
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer {
+                        scaleX = checkScale.value
+                        scaleY = checkScale.value
+                        alpha = checkScale.value.coerceIn(0f, 1f)
+                    },
+            )
+        }
     }
 }

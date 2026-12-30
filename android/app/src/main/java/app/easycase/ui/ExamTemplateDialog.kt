@@ -263,7 +263,7 @@ fun ExamTemplateDialog(
                                     shape = RoundedCornerShape(12.dp),
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(
+                                    LiquidGlassCheckbox(
                                         checked = field.required,
                                         onCheckedChange = { checked -> fields = fields.mapIndexed { i, f -> if (i == index) f.copy(required = checked) else f } },
                                     )
