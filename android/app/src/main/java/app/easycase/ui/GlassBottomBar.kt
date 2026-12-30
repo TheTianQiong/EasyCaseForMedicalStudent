@@ -77,21 +77,12 @@ fun GlassBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (liquid) 66.dp else 70.dp)
-                .shadow(if (liquid) 14.dp else 9.dp, shape, clip = false)
+                .shadow(if (liquid) 5.dp else 9.dp, shape, clip = false)
                 .clip(shape)
                 .then(
                     if (liquid) {
-                        Modifier
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = if (dark) 0.13f else 0.34f),
-                                        Color.White.copy(alpha = if (dark) 0.04f else 0.10f),
-                                    )
-                                ),
-                                shape,
-                            )
-                            .liquidGlassLens(shape)
+                        // No fill behind the capsule: only the transparent glass bar with refracting edges.
+                        Modifier.liquidGlassLens(shape)
                     } else {
                         Modifier
                             .background(
@@ -114,8 +105,8 @@ fun GlassBottomBar(
             val barWidthPx = constraints.maxWidth.toFloat()
             val barHeightPx = constraints.maxHeight.toFloat()
             val tabWidthPx = barWidthPx / tabs.size.coerceAtLeast(1)
-            val indicatorWidthPx = with(density) { 66.dp.toPx() }
-            val indicatorHeightPx = with(density) { 44.dp.toPx() }
+            val indicatorWidthPx = with(density) { 84.dp.toPx() }
+            val indicatorHeightPx = with(density) { 48.dp.toPx() }
             if (liquid) {
                 val indicatorIndex = remember { Animatable(selectedIndex.toFloat()) }
                 val stretch = remember { Animatable(0f) }
@@ -142,43 +133,32 @@ fun GlassBottomBar(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .width(66.dp)
-                        .height(44.dp)
+                        .width(84.dp)
+                        .height(48.dp)
                         .graphicsLayer {
                             translationX = indicatorIndex.value * tabWidthPx + (tabWidthPx - indicatorWidthPx) / 2f
                             translationY = (barHeightPx - indicatorHeightPx) / 2f
                             val p = ripple.value
-                            scaleX = 1f + p * 0.42f
-                            scaleY = 1f + p * 0.18f
-                            alpha = (1f - p) * if (dark) 0.35f else 0.45f
+                            scaleX = 1f + p * 0.36f
+                            scaleY = 1f + p * 0.16f
+                            alpha = (1f - p) * if (dark) 0.45f else 0.55f
                         }
-                        .clip(CircleShape)
-                        .background(Color.White, CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                        .border(1.4.dp, Color.White, CircleShape),
                 )
                 // Elliptical selected position (circle/ellipse) with spring stretch
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .width(66.dp)
-                        .height(44.dp)
+                        .width(84.dp)
+                        .height(48.dp)
                         .graphicsLayer {
                             translationX = indicatorIndex.value * tabWidthPx + (tabWidthPx - indicatorWidthPx) / 2f
                             translationY = (barHeightPx - indicatorHeightPx) / 2f
-                            scaleX = 1f + stretch.value * 0.32f
-                            scaleY = 1f - stretch.value * 0.14f
+                            scaleX = 1f + stretch.value * 0.26f
+                            scaleY = 1f - stretch.value * 0.12f
                         }
                         .clip(CircleShape)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = if (dark) 0.30f else 0.68f),
-                                    Color.White.copy(alpha = if (dark) 0.12f else 0.30f),
-                                )
-                            ),
-                            CircleShape,
-                        )
-                        .border(1.2.dp, Color.White.copy(alpha = if (dark) 0.46f else 0.92f), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = if (dark) 0.26f else 0.52f), CircleShape)
                         .liquidGlassLens(CircleShape),
                 )
             }

@@ -262,3 +262,10 @@
 - **GlassBottomBar（新增 `ui/GlassBottomBar.kt`，接入 `ui/AppRoot.kt`）**：非经典材质下替换 Material3 `NavigationBar`。毛玻璃为全宽顶部圆角浮层（`RoundedCornerShape(topStart=24dp, topEnd=24dp)`，高度 70dp），渐变半透明 `surfaceContainerLowest`（浅 0.86→0.68 / 深 0.78→0.60）+ 1dp 白色细边线 + 9dp 阴影，选中项为半透明 `primaryContainer` 胶囊；液态玻璃为左右 18dp 边距、底部 10dp 的悬浮胶囊（`RoundedCornerShape(50)`，高度 66dp），透明渐变 + `liquidGlassLens` 折射边缘 + 14dp 阴影；`BoxWithConstraints` 计算各 tab 宽度，`Animatable` 驱动 `indicatorIndex`（spring 0.56/280）移动圆形/椭圆 66×44dp 选中块，`stretch` spring（1→0）产生横向拉长/纵向压缩的水滴形变，`ripple` 460ms 扩散环形成水波；`animationsEnabled=false` 时全部 snap 静态。
 - **实时滑动折射**（`ui/Theme.kt`、`ui/AppRoot.kt`）：新增 `LocalLiquidMotion: State<Float>`，AppRoot 根部 `pointerInput` 在 `PointerEventPass.Initial` 监听所有指针移动（不消费事件）累加 `(dx+dy)/520` 归一化相位；`liquidGlassLens` 在 draw 阶段读取 `phase + motion*1.35` 计算 flow，驱动扫光带、跟随手指的径向焦散高光与外沿渐变起点，实现滑动页面时玻璃边缘实时变化；`LocalLiquidPhase` 同样以 `State<Float>` 在 draw 阶段读取，避免逐帧重组；动画开关关闭时忽略 motion/phase 保持静态。
 - **透明与遮挡**：`GlassBottomBar` 让页面透出底部；全屏弹窗外层/面板沿用 0.4.6 的 `overlayPanelColor()`（近不透明磨砂）与 `surfaceContainerHigh` 0.96 alpha，ModalBottomSheet 默认 scrim 使上层背景稍暗；`liquidGlassLens` 应用于 SettingsCard、ProviderRow、Home 卡片、Editor 卡片与导航面板。
+
+
+### 0.4.7-beta build 5：液态玻璃透明内部 + 边缘折射修正
+
+- `glassScheme` 液态玻璃 `surfaceContainerLowest/Low/Container/High/Highest/Variant` alpha 降至深 0.06–0.09 / 浅 0.08–0.13，卡片内部近乎完全透明（弹窗仍使用 0.96 的 `surfaceContainerHigh`/`overlayPanelColor()` 保证上层遮挡）。
+- `Modifier.liquidGlassLens(shape)` 重写为仅绘制边缘描边（`clipPath` + `drawPath(..., style=Stroke)`）：7dp 内缘折射光带、2.4dp 内亮环、随 phase+motion 移动的边缘高光段、底部暗折射边、1.15dp 渐变外沿；移除顶部内阴影填充、内部扫光矩形与内部焦散圆，不再给组件内部添加背景。
+- `GlassBottomBar` 液态玻璃：移除胶囊 `.background(Brush.verticalGradient...)` 与选中液珠背景渐变，仅保留透明区域 + `liquidGlassLens`；阴影降为 5dp；选中液珠由 66×44dp 调大为 84×48dp 透明椭圆（保留 1dp 细边 + lens 边缘），水波环改为纯边框（无填充）；毛玻璃底部导航保持不变。

@@ -84,75 +84,75 @@ fun Modifier.liquidGlassLens(shape: Shape): Modifier {
         val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent)) }
         val w = size.width
         val h = size.height
+        // Transparent interior: only edge strokes (refraction bands / specular rim / dark lower edge) are drawn.
         clipPath(path) {
-            // Top inner shadow similar to `box-shadow: 0 -10px 25px inset rgba(0,0,0,.15)`
-            drawRect(
-                Brush.verticalGradient(
+            // Thick glass inner edge band; gradient slides around the rim as the page is swiped
+            drawPath(
+                path,
+                brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = if (dark) 0.20f else 0.09f),
-                        Color.Black.copy(alpha = if (dark) 0.07f else 0.03f),
-                        Color.Transparent,
+                        Color.White.copy(alpha = if (dark) 0.10f else 0.26f),
+                        Color.White.copy(alpha = if (dark) 0.34f else 0.72f),
+                        Color.White.copy(alpha = if (dark) 0.07f else 0.18f),
+                        Color.White.copy(alpha = if (dark) 0.26f else 0.54f),
                     ),
-                    startY = 0f,
-                    endY = h * 0.34f,
-                )
-            )
-            // Thick refracting glass edge (concentric inner light bands pulled inward like the SDF shader)
-            drawPath(path, Color.White.copy(alpha = if (dark) 0.16f else 0.36f), style = Stroke(width = 9.dp.toPx()))
-            drawPath(path, Color.White.copy(alpha = if (dark) 0.24f else 0.52f), style = Stroke(width = 4.dp.toPx()))
-            // Moving reflection / dynamic deformation sheen
-            val sweep = -w * 0.55f + flow * (w * 1.65f)
-            // Real-time refraction caustic that follows page drag/scroll movement
-            val causticX = w * flow
-            val causticY = h * (0.22f + 0.12f * kotlin.math.sin(flow * 6.2831855f))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (dark) 0.22f else 0.42f),
-                        Color.White.copy(alpha = if (dark) 0.05f else 0.12f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(causticX, causticY),
-                    radius = w * 0.24f,
+                    start = Offset(w * flow, 0f),
+                    end = Offset(w * (1f - flow * 0.45f), h),
                 ),
-                radius = w * 0.24f,
-                center = Offset(causticX, causticY),
+                style = Stroke(width = 7.dp.toPx()),
             )
-            drawRect(
-                Brush.linearGradient(
+            // Thin bright refraction ring just inside the outer rim
+            drawPath(
+                path,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (dark) 0.16f else 0.40f),
+                        Color.White.copy(alpha = if (dark) 0.58f else 0.94f),
+                        Color.White.copy(alpha = if (dark) 0.10f else 0.28f),
+                        Color.White.copy(alpha = if (dark) 0.34f else 0.64f),
+                    ),
+                    start = Offset(w * (1f - flow), 0f),
+                    end = Offset(w * flow, h),
+                ),
+                style = Stroke(width = 2.4.dp.toPx()),
+            )
+            // Moving edge-only specular segment (no interior fill or sweep)
+            drawPath(
+                path,
+                brush = Brush.linearGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color.White.copy(alpha = if (dark) 0.13f else 0.28f),
-                        Color.White.copy(alpha = if (dark) 0.04f else 0.10f),
+                        Color.White.copy(alpha = if (dark) 0.58f else 0.88f),
                         Color.Transparent,
                     ),
-                    start = Offset(sweep, 0f),
-                    end = Offset(sweep + w * 0.42f, h),
-                )
+                    start = Offset(w * (flow * 0.55f), h * 0.08f),
+                    end = Offset(w * (0.45f + flow * 0.55f), h * 0.92f),
+                ),
+                style = Stroke(width = 1.9.dp.toPx()),
             )
-            // Bottom cool/dark refraction rim
+            // Bottom dark refraction rim for depth
             drawPath(
                 path,
                 Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.24f else 0.12f)),
-                    startY = h * 0.45f,
+                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.30f else 0.14f)),
+                    startY = h * 0.50f,
                     endY = h,
                 ),
-                style = Stroke(width = 1.5.dp.toPx()),
+                style = Stroke(width = 1.2.dp.toPx()),
             )
-            // Crisp outer specular rim (bright top-left, softer bottom-right)
+            // Crisp outer specular rim, brightest toward top-left
             drawPath(
                 path,
                 Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (dark) 0.62f else 0.96f),
-                        Color.White.copy(alpha = if (dark) 0.12f else 0.24f),
-                        Color.White.copy(alpha = if (dark) 0.34f else 0.58f),
+                        Color.White.copy(alpha = if (dark) 0.72f else 0.98f),
+                        Color.White.copy(alpha = if (dark) 0.14f else 0.26f),
+                        Color.White.copy(alpha = if (dark) 0.40f else 0.62f),
                     ),
                     start = Offset(w * (motion * 0.25f), 0f),
                     end = Offset(w * (1f + motion * 0.18f), h),
                 ),
-                style = Stroke(width = 1.3.dp.toPx()),
+                style = Stroke(width = 1.15.dp.toPx()),
             )
         }
     }
@@ -296,8 +296,9 @@ private fun pureBlackScheme(scheme: ColorScheme): ColorScheme = scheme.copy(
 private fun glassScheme(scheme: ColorScheme, dark: Boolean, liquid: Boolean): ColorScheme {
     // iOS-like materials: frosted is a fairly opaque blurred surface, liquid is clearer glass with bright rims.
     val alpha = if (liquid) {
-        if (dark) listOf(0.38f, 0.32f, 0.27f, 0.30f, 0.36f, 0.24f)
-        else listOf(0.48f, 0.42f, 0.36f, 0.40f, 0.46f, 0.30f)
+        // Liquid Glass: transparent interior, only edges carry refraction/highlights.
+        if (dark) listOf(0.08f, 0.07f, 0.06f, 0.07f, 0.09f, 0.06f)
+        else listOf(0.12f, 0.10f, 0.09f, 0.10f, 0.13f, 0.08f)
     } else {
         if (dark) listOf(0.64f, 0.56f, 0.49f, 0.53f, 0.59f, 0.44f)
         else listOf(0.76f, 0.68f, 0.60f, 0.65f, 0.71f, 0.50f)
