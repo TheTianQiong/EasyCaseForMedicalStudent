@@ -102,7 +102,7 @@ fun StandardRecordPreviewDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            color = overlayPanelColor(),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp)

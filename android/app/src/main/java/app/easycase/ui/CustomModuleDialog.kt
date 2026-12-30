@@ -224,7 +224,7 @@ fun CustomModuleDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            color = overlayPanelColor(),
             tonalElevation = 3.dp,
             modifier = Modifier
                 .fillMaxWidth()

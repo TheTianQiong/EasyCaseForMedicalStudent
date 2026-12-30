@@ -194,9 +194,11 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     val fieldCollapsed = remember(record.id) { mutableStateMapOf<String, Boolean>() }
     val fieldRequesters = remember(record.id) { mutableMapOf<String, BringIntoViewRequester>() }
     var railSubSectionId by remember(record.id) { mutableStateOf<String?>(null) }
-    // 悬浮图标样式：收起时为可拖动图标，点击展开完整导航；单字样式直接显示竖排单字。
+    // 悬浮图标样式：收起时为可拖动图标，点击展开完整导航；单字样式滚动时出现、点击展开完整导航、静置几秒自动隐藏。
     var railExpanded by remember(record.id) { mutableStateOf(false) }
+    var railVisible by remember(record.id) { mutableStateOf(true) }
     var railInteracting by remember(record.id) { mutableStateOf(false) }
+    val stripRailStyle = AppearanceOptions.normalizeNavStyle(state.navRailStyle) == AppearanceOptions.NAV_STYLE_STRIP
     var floatX by remember(record.id) { mutableStateOf(state.navFloatingX.coerceIn(0f, 1f)) }
     var floatY by remember(record.id) { mutableStateOf(state.navFloatingY.coerceIn(0f, 1f)) }
     LaunchedEffect(state.navFloatingX, state.navFloatingY) {
@@ -206,12 +208,34 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     LaunchedEffect(state.navRailStyle) {
         if (state.navRailStyle != AppearanceOptions.NAV_STYLE_FLOATING) railExpanded = false
         railSubSectionId = null
+        railVisible = true
+    }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (stripRailStyle && listState.isScrollInProgress) railVisible = true
+    }
+    // 单字导航条：无滚动/无操作 3 秒后隐藏；展开完整导航后 3.5 秒无选择也隐藏，小项面板 4 秒。
+    LaunchedEffect(railVisible, railExpanded, railInteracting, railSubSectionId, listState.isScrollInProgress, stripRailStyle) {
+        if (!stripRailStyle || !railVisible) return@LaunchedEffect
+        if (listState.isScrollInProgress || railInteracting) return@LaunchedEffect
+        val waitMs = when {
+            railSubSectionId != null -> 4000L
+            railExpanded -> 3500L
+            else -> 3000L
+        }
+        delay(waitMs)
+        if (!listState.isScrollInProgress && !railInteracting) {
+            railExpanded = false
+            railSubSectionId = null
+            railVisible = false
+        }
     }
     LaunchedEffect(uiTab) {
         if (uiTab != 0) {
             railExpanded = false
             railSubSectionId = null
             railInteracting = false
+        } else {
+            railVisible = true
         }
     }
     val activeSectionId by remember(record.id, template) {
@@ -583,7 +607,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     }
                     item(key = "editor-footer") {
                         Text(
-                            "内容修改后自动保存 · 右侧导航（可在设置 → 外观切换单字导航条 / 悬浮图标）可快速定位并按住大项向左滑展开小项 · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
+                            "内容修改后自动保存 · 右侧单字导航条滚动时出现、停止几秒后自动隐藏，点击可展开完整导航，选好位置或几秒无操作后自动收起；按住大项向左滑/长按可展开小项（样式可在 设置 → 外观 切换） · 标题/字段/预填项均可收起展开 · 长文本可点「窗口编辑」 · 右上角 ✨ 打开 AI 助手",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),
@@ -593,7 +617,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
 
                 val railMaxHeight = (maxHeight - 16.dp).coerceAtLeast(180.dp)
                 if (stripStyle) {
-                    // 单字导航条：一溜「信、主、现、专、既、个、婚、家、生、体、专、辅…」，点击直达，可按住向左滑/长按展开小项。
+                    // 单字导航条：滚动时出现，静置几秒后隐藏；点击展开完整导航，选择位置或几秒无操作后自动收起隐藏。
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
@@ -601,15 +625,53 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                             .fillMaxHeight(),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        SingleCharRail(
-                            entries = railEntries,
-                            activeId = activeSectionId,
-                            opacity = if (railSubSectionId != null || railInteracting) 1f else state.navRailOpacity,
-                            onJump = { id -> jumpToRailSection(id, smooth = animationsEnabled) },
-                            onOpenSub = { id -> railSubSectionId = id },
-                            onInteractingChange = { railInteracting = it },
-                            modifier = Modifier.heightIn(max = railMaxHeight),
-                        )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = railVisible && !railExpanded,
+                            enter = if (animationsEnabled) fadeIn(tween(200)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)) else EnterTransition.None,
+                            exit = if (animationsEnabled) fadeOut(tween(180)) + scaleOut(targetScale = 0.92f, animationSpec = tween(180)) else ExitTransition.None,
+                        ) {
+                            SingleCharRail(
+                                entries = railEntries,
+                                activeId = activeSectionId,
+                                opacity = if (railSubSectionId != null || railInteracting) 1f else state.navRailOpacity,
+                                onExpand = {
+                                    railVisible = true
+                                    railExpanded = true
+                                },
+                                onOpenSub = { id ->
+                                    railVisible = true
+                                    railExpanded = true
+                                    railSubSectionId = id
+                                },
+                                onInteractingChange = { railInteracting = it },
+                                modifier = Modifier.heightIn(max = railMaxHeight),
+                            )
+                        }
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = railVisible && railExpanded,
+                            enter = if (animationsEnabled) expandHorizontally(tween(220), expandFrom = Alignment.End) + fadeIn(tween(200)) else EnterTransition.None,
+                            exit = if (animationsEnabled) shrinkHorizontally(tween(180), shrinkTowards = Alignment.End) + fadeOut(tween(180)) else ExitTransition.None,
+                        ) {
+                            ExpandedSectionRail(
+                                entries = railEntries,
+                                activeId = activeSectionId,
+                                onJump = { id -> jumpToRailSection(id, smooth = animationsEnabled) },
+                                onSelect = {
+                                    railExpanded = false
+                                    railSubSectionId = null
+                                    railVisible = true
+                                },
+                                onOpenSub = { id -> railSubSectionId = id },
+                                onCollapse = {
+                                    railExpanded = false
+                                    railSubSectionId = null
+                                    railVisible = false
+                                },
+                                modifier = Modifier
+                                    .width(108.dp)
+                                    .fillMaxHeight(),
+                            )
+                        }
                     }
                 } else {
                     // 悬浮图标：可拖到页面任意位置；点击后右侧展开完整导航栏。
@@ -670,12 +732,12 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
 
                 val railSubSection = template.sections.firstOrNull { it.id == railSubSectionId }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = railSubSection != null && (stripStyle || railExpanded),
+                    visible = railSubSection != null && railExpanded && (if (stripStyle) railVisible else true),
                     enter = if (animationsEnabled) fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 4 } else EnterTransition.None,
                     exit = if (animationsEnabled) fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 4 } else ExitTransition.None,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = if (stripStyle) 42.dp else 120.dp, top = 56.dp, bottom = 56.dp),
+                        .padding(end = 120.dp, top = 56.dp, bottom = 56.dp),
                 ) {
                     if (railSubSection != null) {
                         RailSubPanel(
@@ -730,7 +792,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
 
     if (showExport) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(onDismissRequest = { showExport = false }, sheetState = sheetState) {
+        ModalBottomSheet(onDismissRequest = { showExport = false }, sheetState = sheetState, containerColor = overlayPanelColor()) {
             ExportSheetContent(
                 record = record,
                 template = template,
@@ -768,7 +830,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         ModalBottomSheet(
             onDismissRequest = { if (!ocrBusy) showOcr = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = overlayPanelColor(),
         ) {
             val ocrPresetName = OcrPresets.items.firstOrNull { it.id == state.ocrSettings.presetId }?.name ?: state.ocrSettings.presetId
             OcrSheetContent(
@@ -1890,8 +1952,8 @@ private fun FloatingRailIcon(
     )
     val glass = LocalGlassStyle.current
     val bgAlpha = when (glass) {
-        AppearanceOptions.GLASS_LIQUID -> 0.58f
-        AppearanceOptions.GLASS_FROSTED -> 0.80f
+        AppearanceOptions.GLASS_LIQUID -> 0.88f
+        AppearanceOptions.GLASS_FROSTED -> 0.92f
         else -> 1f
     }
     Surface(
@@ -1945,7 +2007,7 @@ private fun SingleCharRail(
     entries: List<RailEntry>,
     activeId: String?,
     opacity: Float,
-    onJump: (String) -> Unit,
+    onExpand: () -> Unit,
     onOpenSub: (String) -> Unit,
     onInteractingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -1959,8 +2021,8 @@ private fun SingleCharRail(
     )
     val glass = LocalGlassStyle.current
     val bgAlpha = when (glass) {
-        AppearanceOptions.GLASS_LIQUID -> 0.45f
-        AppearanceOptions.GLASS_FROSTED -> 0.68f
+        AppearanceOptions.GLASS_LIQUID -> 0.84f
+        AppearanceOptions.GLASS_FROSTED -> 0.90f
         else -> 0.94f
     }
     Surface(
@@ -1991,7 +2053,7 @@ private fun SingleCharRail(
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 onInteractingChange(true)
                                 var subOpened = false
-                                onJump(entry.id)
+                                var moved = false
                                 down.consume()
                                 try {
                                     while (true) {
@@ -1999,8 +2061,9 @@ private fun SingleCharRail(
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                         if (!change.pressed) break
                                         val dx = down.position.x - change.position.x
-                                        val dy = change.position.y - down.position.y
+                                        val dy = down.position.y - down.position.y
                                         val held = change.uptimeMillis - down.uptimeMillis
+                                        if (kotlin.math.abs(dy) > 10.dp.toPx()) moved = true
                                         if (!subOpened && entry.hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
                                             subOpened = true
                                             onOpenSub(entry.id)
@@ -2008,6 +2071,7 @@ private fun SingleCharRail(
                                         }
                                     }
                                 } finally {
+                                    if (!subOpened && !moved) onExpand()
                                     onInteractingChange(false)
                                 }
                             }
@@ -2042,8 +2106,8 @@ private fun ExpandedSectionRail(
     val fontSize = if (entries.size > 14) 9.5.sp else 10.5.sp
     val glass = LocalGlassStyle.current
     val cardAlpha = when (glass) {
-        AppearanceOptions.GLASS_LIQUID -> 0.48f
-        AppearanceOptions.GLASS_FROSTED -> 0.72f
+        AppearanceOptions.GLASS_LIQUID -> 0.90f
+        AppearanceOptions.GLASS_FROSTED -> 0.94f
         else -> 0.97f
     }
     Surface(
@@ -2154,7 +2218,7 @@ private fun RailSubPanel(
     Surface(
         modifier = modifier.width(196.dp),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = overlayPanelColor(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
         shadowElevation = 6.dp,
     ) {

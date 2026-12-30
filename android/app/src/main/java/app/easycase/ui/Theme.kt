@@ -55,6 +55,14 @@ val LocalAppDarkTheme = staticCompositionLocalOf { false }
 val LocalGlassStyle = staticCompositionLocalOf { AppearanceOptions.GLASS_CLASSIC }
 val LocalAnimationsEnabled = staticCompositionLocalOf { true }
 
+/** Opaque frosted surface for dialogs/bottom sheets: upper windows should obscure the page underneath. */
+@Composable
+fun overlayPanelColor(): Color {
+    val glass = LocalGlassStyle.current
+    if (glass == AppearanceOptions.GLASS_CLASSIC) return MaterialTheme.colorScheme.surfaceContainerLowest
+    return (if (LocalAppDarkTheme.current) Color(0xFF1C1C1E) else Color(0xFFF4F4F8)).copy(alpha = 0.98f)
+}
+
 private val LightColors = lightColorScheme(
     primary = Color(0xFF0F766E),
     onPrimary = Color(0xFFFFFFFF),
@@ -198,7 +206,8 @@ private fun glassScheme(scheme: ColorScheme, dark: Boolean, liquid: Boolean): Co
         surfaceContainerLowest = scheme.surfaceContainerLowest.copy(alpha = alpha[0]),
         surfaceContainerLow = scheme.surfaceContainerLow.copy(alpha = alpha[1]),
         surfaceContainer = scheme.surfaceContainer.copy(alpha = alpha[2]),
-        surfaceContainerHigh = scheme.surfaceContainerHigh.copy(alpha = alpha[3]),
+        // Overlays (AlertDialog, chat bubbles, etc.) stay nearly opaque so the page underneath is hard to read.
+        surfaceContainerHigh = scheme.surfaceContainerHigh.copy(alpha = 0.96f),
         surfaceContainerHighest = scheme.surfaceContainerHighest.copy(alpha = alpha[4]),
         surfaceVariant = scheme.surfaceVariant.copy(alpha = alpha[5]),
         outlineVariant = Color.White.copy(

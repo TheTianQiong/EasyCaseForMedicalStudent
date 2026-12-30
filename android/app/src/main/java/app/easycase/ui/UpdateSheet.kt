@@ -41,7 +41,7 @@ fun UpdateSheet(vm: AppViewModel, state: AppState) {
     ModalBottomSheet(
         onDismissRequest = { if (!busy && !force) vm.dismissUpdateDialog() },
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = overlayPanelColor(),
     ) {
         Column(
             modifier = Modifier

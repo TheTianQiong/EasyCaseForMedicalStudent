@@ -96,7 +96,7 @@ fun AiSheet(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             Surface(
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = MaterialTheme.colorScheme.background,
+                color = overlayPanelColor(),
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f),
             ) {
                 AiSheetContent(

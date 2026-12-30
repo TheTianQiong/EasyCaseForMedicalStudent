@@ -172,7 +172,7 @@ fun ExamTemplateDialog(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            color = overlayPanelColor(),
             tonalElevation = 3.dp,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(max = 760.dp),
         ) {
