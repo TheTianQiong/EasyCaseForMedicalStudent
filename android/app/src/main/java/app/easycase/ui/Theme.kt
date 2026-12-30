@@ -91,15 +91,15 @@ fun Modifier.liquidGlassLens(shape: Shape): Modifier {
                 path,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = if (dark) 0.28f else 0.10f),
+                        Color.Black.copy(alpha = if (dark) 0.36f else 0.14f),
                         Color.Transparent,
-                        Color.White.copy(alpha = if (dark) 0.14f else 0.24f),
-                        Color.Black.copy(alpha = if (dark) 0.22f else 0.08f),
+                        Color.White.copy(alpha = if (dark) 0.20f else 0.32f),
+                        Color.Black.copy(alpha = if (dark) 0.28f else 0.12f),
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(w * (0.92f + motion * 0.08f), h),
                 ),
-                style = Stroke(width = 2.2.dp.toPx()),
+                style = Stroke(width = 3.4.dp.toPx()),
             )
             // Thin moving refraction rim highlight (subtle, never a thick white stroke)
             drawPath(
@@ -107,37 +107,37 @@ fun Modifier.liquidGlassLens(shape: Shape): Modifier {
                 brush = Brush.linearGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color.White.copy(alpha = if (dark) 0.26f else 0.42f),
+                        Color.White.copy(alpha = if (dark) 0.36f else 0.54f),
                         Color.Transparent,
                     ),
                     start = Offset(w * (flow * 0.4f), 0f),
                     end = Offset(w * (0.6f + flow * 0.4f), h),
                 ),
-                style = Stroke(width = 1.0.dp.toPx()),
+                style = Stroke(width = 1.6.dp.toPx()),
             )
             // Slight bottom dark refraction edge
             drawPath(
                 path,
                 Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.30f else 0.12f)),
+                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.40f else 0.18f)),
                     startY = h * 0.55f,
                     endY = h,
                 ),
-                style = Stroke(width = 1.0.dp.toPx()),
+                style = Stroke(width = 1.4.dp.toPx()),
             )
             // Hairline outer specular edge, brightest toward top-left
             drawPath(
                 path,
                 Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (dark) 0.40f else 0.58f),
-                        Color.White.copy(alpha = if (dark) 0.06f else 0.12f),
-                        Color.White.copy(alpha = if (dark) 0.22f else 0.34f),
+                        Color.White.copy(alpha = if (dark) 0.54f else 0.74f),
+                        Color.White.copy(alpha = if (dark) 0.10f else 0.18f),
+                        Color.White.copy(alpha = if (dark) 0.30f else 0.44f),
                     ),
                     start = Offset(w * (motion * 0.2f), 0f),
                     end = Offset(w * (1f + motion * 0.12f), h),
                 ),
-                style = Stroke(width = 0.85.dp.toPx()),
+                style = Stroke(width = 1.3.dp.toPx()),
             )
         }
     }

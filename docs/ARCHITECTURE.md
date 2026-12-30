@@ -299,3 +299,9 @@
 - **根因**：`AppRoot` 之前把底部导航放在 `Scaffold(bottomBar = ...)` 槽位，Scaffold 会为 bottomBar 预留布局高度并从 content padding 中扣除，导致胶囊所在区域永远只有页面/背景底层（没有可透出的页面内容），视觉上就是“胶囊后面一直多一层空背景”，透明玻璃也无内容可折射。
 - `AppRoot` 移除 `Scaffold.bottomBar`，`Scaffold` 仅保留 content；底部导航改为根 `Box` 内 `AnimatedVisibility(Modifier.align(Alignment.BottomCenter))` 的覆盖层（经典 `NavigationBar` 与 `GlassBottomBar` 均如此）。Scaffold content padding 高度仅对应系统栏，不含导航栏高度，因此主页面 `HorizontalPager` 内容延伸至悬浮胶囊后方，透明胶囊可透出滚动中的卡片/文字；胶囊本身仍保留细折射边缘，无背景/阴影衬底。
 - Home/Templates/Settings 的 `LazyColumn` `contentPadding.bottom` 32dp→120dp，保证最后一项可滚出悬浮导航遮挡；SnackbarHost 在显示底部导航时上移 92dp。
+
+
+### 0.4.8 正式版：液态玻璃边框增强与正式版收尾
+
+- `ui/Theme.kt` `Modifier.liquidGlassLens` 加宽并提高对比：暗/亮折射斜边 Stroke 2.2dp→3.4dp，动态折射高光 1.0dp→1.6dp，底部暗折射边 1.0dp→1.4dp，外沿高光 0.85dp→1.3dp；玻璃内部仍不填充，保留透明透出后方页面内容。
+- 合并 0.4.7-beta / 0.4.8-beta：底部导航为内容上方悬浮覆盖层（不再占用 `Scaffold.bottomBar`），首页/模板/设置 `HorizontalPager` 左右滑动切换，主页面 LazyColumn 底部留白 120dp，透明胶囊透出后方页面内容。
