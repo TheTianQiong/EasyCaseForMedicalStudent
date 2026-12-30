@@ -328,3 +328,9 @@
 
 - `ui/SettingsScreen.kt` `ProviderEditDialog`：仅当 `initialProfile == null && initialPresetId == "custom"`（新增自定义配置）时显示「服务商」选择芯片；点击常用服务商或编辑已有配置时隐藏预设选择，只显示当前服务商名称。新配置的模型字段不再自动填入预设模型，改为显示「推荐模型」芯片（点击填入、可手动修改）；各对话框调用方 `initialModel = profile?.model ?: ""`。
 - 新增 `core/ProviderGuides.kt`：`ProviderGuide(keyUrl, docsUrl, recommendedModels, tutorial)` 与 `ProviderGuides.forId` 覆盖 DeepSeek、通义千问/百炼、智谱 GLM、Kimi、硅基流动、魔搭、本地 vLLM、系统语音与通用教程；配置弹窗提供「获取 API Key」「平台文档」外链按钮及可展开分步教程。
+
+
+### 0.4.9-beta build 16：同平台 API Key 共用提醒
+
+- `core/ProviderGuides.kt` 新增 `SavedProviderKey(label, presetId, baseUrl, key)` 与 `ProviderGuides.samePlatform`：按 presetId、Base URL 主机名（忽略路径）及平台家族（DeepSeek/硅基流动/阿里云百炼等）判断两个配置是否属于同一平台。
+- `ui/SettingsScreen.kt` `ProviderEditDialog` 新增 `sharedKeys` 参数；AI/OCR/语音三个配置弹窗分别收集其他分类与同分类其他配置已保存的 Key（运行时从 Keystore 解密，仅在内存中传递），弹窗按当前预设/Base URL 过滤同平台项，显示脱敏提示（前 4 后 4 位）与「粘贴「来源」的 API Key」按钮；点击后填入当前 Key 输入框，若已相同则显示已共用。

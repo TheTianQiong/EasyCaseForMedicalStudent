@@ -8,7 +8,42 @@ data class ProviderGuide(
     val tutorial: String = "",
 )
 
+/** A saved API key from another provider profile that may share the same platform. */
+data class SavedProviderKey(
+    val label: String,
+    val presetId: String,
+    val baseUrl: String,
+    val key: String,
+)
+
 object ProviderGuides {
+    private fun hostOf(url: String): String {
+        var u = url.trim().lowercase()
+        if (u.contains("://")) u = u.substringAfter("://")
+        return u.substringBefore('/').substringBefore(':').trim()
+    }
+
+    private fun family(id: String): String = when {
+        id == "deepseek-ocr-local" -> "deepseek-ocr-local"
+        id == "deepseek" || id.startsWith("deepseek-ocr") -> "deepseek"
+        id == "qwen" || id.startsWith("bailian") -> "dashscope"
+        id == "siliconflow" || id == "deepseek-ocr-siliconflow" -> "siliconflow"
+        id == "glm" -> "zhipu"
+        id == "kimi" -> "moonshot"
+        else -> id
+    }
+
+    /** True when two provider configs belong to the same platform and usually share one API key. */
+    fun samePlatform(presetIdA: String, baseUrlA: String, presetIdB: String, baseUrlB: String): Boolean {
+        if (presetIdA == "system" || presetIdB == "system") return presetIdA == presetIdB
+        if (presetIdA.isNotBlank() && presetIdA == presetIdB) return true
+        val ha = hostOf(baseUrlA)
+        val hb = hostOf(baseUrlB)
+        if (ha.isNotBlank() && hb.isNotBlank()) return ha == hb
+        if (presetIdA.isBlank() || presetIdB.isBlank() || presetIdA == "custom" || presetIdB == "custom") return false
+        return family(presetIdA) == family(presetIdB)
+    }
+
     private const val COMMON_STEPS =
         "通用步骤：1. 打开服务商官网并注册/登录；2. 进入「API Key / 密钥管理」创建密钥并复制；3. 回到本页粘贴 API Key；" +
             "4. 模型名称可点击上方「推荐模型」填入，或按平台文档自行填写你账号可用的模型；5. 点击「测试连接」确认可用后保存。"

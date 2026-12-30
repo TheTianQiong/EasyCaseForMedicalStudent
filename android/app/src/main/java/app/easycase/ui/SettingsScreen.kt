@@ -98,6 +98,7 @@ import app.easycase.core.AppVersion
 import app.easycase.core.OnlineOcrClient
 import app.easycase.core.OcrPresets
 import app.easycase.core.ProviderGuides
+import app.easycase.core.SavedProviderKey
 import app.easycase.core.QrCodeReader
 import app.easycase.core.QrSync
 import app.easycase.core.RecordEngine
@@ -652,6 +653,20 @@ private fun AiSettingsDetail(vm: AppViewModel, state: AppState) {
             onTest = { presetId, base, model, key, temperature ->
                 vm.testConnection(AiSettings(presetId = presetId, baseUrl = base.trim(), model = model.trim(), temperature = temperature.toDouble().coerceIn(0.0, 1.0)), key)
             },
+            sharedKeys = buildList {
+                state.aiProfiles.filter { it.id != profile?.id }.forEach { p ->
+                    val k = vm.getProviderKey("ai", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("AI 助手 · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+                state.ocrProfiles.forEach { p ->
+                    val k = vm.getProviderKey("ocr", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("OCR · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+                state.voiceProfiles.forEach { p ->
+                    val k = vm.getProviderKey("voice", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("语音 · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+            },
         )
     }
 }
@@ -908,6 +923,20 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
                 { vm.deleteOcrProfile(profile.id); closeOcrEditor() }
             } else null,
             onTest = null,
+            sharedKeys = buildList {
+                state.aiProfiles.forEach { p ->
+                    val k = vm.getProviderKey("ai", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("AI 助手 · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+                state.ocrProfiles.filter { it.id != profile?.id }.forEach { p ->
+                    val k = vm.getProviderKey("ocr", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("OCR · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+                state.voiceProfiles.forEach { p ->
+                    val k = vm.getProviderKey("voice", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("语音 · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+            },
         )
     }
 
@@ -944,6 +973,20 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
                 { vm.deleteVoiceProfile(profile.id); closeVoiceEditor() }
             } else null,
             onTest = null,
+            sharedKeys = buildList {
+                state.aiProfiles.forEach { p ->
+                    val k = vm.getProviderKey("ai", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("AI 助手 · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+                state.ocrProfiles.forEach { p ->
+                    val k = vm.getProviderKey("ocr", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("OCR · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+                state.voiceProfiles.filter { it.id != profile?.id }.forEach { p ->
+                    val k = vm.getProviderKey("voice", p.id)
+                    if (k.isNotBlank()) add(SavedProviderKey("语音 · ${p.name}", p.presetId, p.baseUrl, k))
+                }
+            },
         )
     }
 }
@@ -1102,6 +1145,7 @@ private fun ProviderEditDialog(
     onSave: (name: String, presetId: String, base: String, model: String, key: String, temperature: Float, promptMode: String) -> Unit,
     onDelete: (() -> Unit)? = null,
     onTest: (suspend (presetId: String, base: String, model: String, key: String, temperature: Float) -> String)? = null,
+    sharedKeys: List<SavedProviderKey> = emptyList(),
 ) {
     val scope = rememberCoroutineScope()
     var presetId by remember { mutableStateOf(initialPresetId) }
@@ -1127,6 +1171,7 @@ private fun ProviderEditDialog(
     val showPresetPicker = initialProfile == null && initialPresetId == "custom"
     val guide = ProviderGuides.forId(if (showPresetPicker) presetId else (initialProfile?.presetId ?: initialPresetId))
     val recommendedModels = (guide.recommendedModels + listOfNotNull(currentPreset?.model?.takeIf { it.isNotBlank() })).distinct()
+    val matchingSharedKeys = sharedKeys.filter { it.key.isNotBlank() && ProviderGuides.samePlatform(presetId, baseUrl, it.presetId, it.baseUrl) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1247,6 +1292,33 @@ private fun ProviderEditDialog(
                         trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "隐藏" else "显示") } },
                         supportingText = { Text("每个供应商配置独立使用 Android Keystore（AES-GCM）加密保存，不写入备份、不随同步上传。") },
                     )
+                    if (matchingSharedKeys.isNotEmpty()) {
+                        matchingSharedKeys.forEach { saved ->
+                            val same = apiKey == saved.key
+                            val masked = if (saved.key.length > 8) saved.key.take(4) + "••••" + saved.key.takeLast(4) else "••••••"
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        if (same) "已使用与「${saved.label}」相同的 API Key（$masked）。"
+                                        else "检测到「${saved.label}」已保存同一平台的 API Key（$masked）。同一平台通常共用同一个 API Key，可直接使用。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    if (!same) {
+                                        OutlinedButton(
+                                            onClick = { apiKey = saved.key; testResult = "" },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) { Text("粘贴「${saved.label}」的 API Key", style = MaterialTheme.typography.labelMedium) }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 if (showTemperature) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

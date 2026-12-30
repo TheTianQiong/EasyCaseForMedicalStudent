@@ -1291,6 +1291,11 @@ class CoreTest {
         val custom = app.easycase.core.ProviderGuides.forId("custom")
         assertTrue(custom.tutorial.isNotBlank())
         assertFalse(custom.keyUrl.isNotBlank())
+        assertTrue(app.easycase.core.ProviderGuides.samePlatform("deepseek", "https://api.deepseek.com/v1", "deepseek", "https://api.deepseek.com/v1"))
+        assertTrue(app.easycase.core.ProviderGuides.samePlatform("siliconflow", "https://api.siliconflow.cn/v1", "deepseek-ocr-siliconflow", "https://api.siliconflow.cn/v1"))
+        assertTrue(app.easycase.core.ProviderGuides.samePlatform("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "bailian-ocr", "https://dashscope.aliyuncs.com/compatible-mode/v1"))
+        assertFalse(app.easycase.core.ProviderGuides.samePlatform("deepseek-ocr-local", "http://127.0.0.1:8000/v1", "deepseek", "https://api.deepseek.com/v1"))
+        assertFalse(app.easycase.core.ProviderGuides.samePlatform("custom", "", "deepseek", ""))
     }
 
     @Test
