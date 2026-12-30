@@ -360,3 +360,8 @@
 ### 0.4.12：问诊清单删除线左→右动画
 
 - `ui/EditorScreen.kt` 问诊清单项移除 `TextDecoration.LineThrough`，改为 `animateFloatAsState` 驱动 `drawWithContent` 绘制：勾选时进度 0→1 在文本中线从左向右划出删除线，取消勾选时 1→0 反向收回；动画关闭时使用 `snap()` 即时切换。
+
+
+### 0.4.13：多行问诊清单删除线
+
+- `ui/EditorScreen.kt` 问诊清单项记录 `TextLayoutResult`（`onTextLayout`），`drawWithContent` 按 `lineCount` 遍历：计算每行可见字符数，按整体进度从左向右逐行绘制删除线，起始/结束 x 使用 `getHorizontalPosition` 与 `getLineLeft/Right`，y 取各行的垂直中心 `(getLineTop+getLineBottom)/2`，多行文本每行均有独立删除线；取消勾选时进度反向收回。

@@ -129,6 +129,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -2469,6 +2470,7 @@ private fun ChecklistGroupCard(vm: AppViewModel, group: String, items: List<Chec
                     label = "checklistStrike_${item.id}",
                 )
                 val strikeColor = MaterialTheme.colorScheme.onSurfaceVariant
+                var textLayout by remember(item.id) { mutableStateOf<TextLayoutResult?>(null) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2484,17 +2486,45 @@ private fun ChecklistGroupCard(vm: AppViewModel, group: String, items: List<Chec
                             color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.drawWithContent {
                                 drawContent()
-                                if (strikeProgress > 0f) {
-                                    val y = size.height * 0.54f
-                                    drawLine(
-                                        color = strikeColor,
-                                        start = Offset(0f, y),
-                                        end = Offset(size.width * strikeProgress, y),
-                                        strokeWidth = 1.5.dp.toPx(),
-                                        cap = StrokeCap.Round,
-                                    )
+                                val layout = textLayout ?: return@drawWithContent
+                                if (strikeProgress <= 0f || layout.lineCount <= 0) return@drawWithContent
+                                // Draw one strike segment per wrapped line, revealed left-to-right across the whole item.
+                                val lineCounts = IntArray(layout.lineCount) { i ->
+                                    (layout.getLineEnd(i, visibleEnd = true) - layout.getLineStart(i)).coerceAtLeast(1)
+                                }
+                                var remaining = lineCounts.sum() * strikeProgress
+                                val stroke = 1.5.dp.toPx()
+                                for (i in 0 until layout.lineCount) {
+                                    if (remaining <= 0f) break
+                                    val count = lineCounts[i]
+                                    val drawn = remaining.coerceAtMost(count.toFloat())
+                                    val lineStart = layout.getLineStart(i)
+                                    val startX = layout.getHorizontalPosition(lineStart, usePrimaryDirection = true)
+                                    val endX = if (drawn >= count) {
+                                        layout.getLineRight(i)
+                                    } else {
+                                        val idx = drawn.toInt().coerceIn(0, count)
+                                        val frac = drawn - idx
+                                        val p0 = layout.getHorizontalPosition(lineStart + idx, usePrimaryDirection = true)
+                                        val p1 = if (idx < count) {
+                                            layout.getHorizontalPosition(lineStart + idx + 1, usePrimaryDirection = true)
+                                        } else p0
+                                        p0 + (p1 - p0) * frac
+                                    }
+                                    if (endX > startX) {
+                                        val y = (layout.getLineTop(i) + layout.getLineBottom(i)) / 2f
+                                        drawLine(
+                                            color = strikeColor,
+                                            start = Offset(startX, y),
+                                            end = Offset(endX, y),
+                                            strokeWidth = stroke,
+                                            cap = StrokeCap.Round,
+                                        )
+                                    }
+                                    remaining -= count
                                 }
                             },
+                            onTextLayout = { textLayout = it },
                         )
                         if (item.priority == "high") {
                             Spacer(Modifier.height(2.dp))

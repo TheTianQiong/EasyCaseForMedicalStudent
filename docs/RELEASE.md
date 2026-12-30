@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.4.12` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261230020` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.4.13` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261230021` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
-| `android/app/build.gradle.kts` | `versionCode` | `2026123020` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230020` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.12` / `0.4.12(20261230020)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.12"` / `20261230020L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `versionCode` | `2026123021` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230021` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.13` / `0.4.13(20261230021)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.13"` / `20261230021L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -615,3 +615,15 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - 版本号：`0.4.12(20261230020)`；Android `versionCode=2026123020`；构建日期 2026-12-30（当日第 20 个版本）。
 - 发布渠道：**正式版（stable）与测试版（beta）均更新为 `0.4.12(20261230020)`**。主要变更：问诊清单删除线从左往右动画；并包含 0.4.11 的开发者模式入口限制、液态玻璃复选框动画、预览弹窗文字滚动修复与更新版本类型提示。
 - Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.4.12` / build `20261230020`；`stable` 保持 `0.4.12(20261230020)`。
+
+
+## 38. 0.4.13(20261230021) 正式版发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.4.13-android.zip`（内含 `easycase-0.4.13.apk`，58,392,949 字节） | 34,488,657 | `52f40709b75e39e04aeeaea4905999192c1847eebdbd7692896759cb6f5fea31` | `0c2eda6f519416580ffe76233e16bd3f` |
+| `easycase-0.4.13-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,014 | `3d178e56b70cde75d02cfebf0dd3c4b2015d10222d5c0ae64e116f946d39a7f2` | `f94264a88c7088bf75310900d7f8fc80` |
+
+- 版本号：`0.4.13(20261230021)`；Android `versionCode=2026123021`；构建日期 2026-12-30（当日第 21 个版本）。
+- 发布渠道：**正式版（stable）与测试版（beta）均更新为 `0.4.13(20261230021)`**。主要变更：问诊清单删除线动画支持多行文字，每一行独立绘制删除线并逐行从左向右划过。
+- Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.4.13` / build `20261230021`。
