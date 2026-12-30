@@ -979,11 +979,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteAiProfile(id: String) {
         val list = _state.value.aiProfiles
-        if (list.size <= 1) { showMessage("至少保留一个 AI 供应商配置"); return }
         val remaining = list.filter { it.id != id }
         runCatching { store.saveProviderProfiles("ai", remaining); store.deleteProviderKey("ai", id) }
-        _state.update { it.copy(aiProfiles = remaining) }
-        if (_state.value.activeAiProfileId == id) activateAiProfile(remaining.first().id)
+        if (remaining.isEmpty()) {
+            val blank = AiSettings(presetId = "custom", baseUrl = "", model = "", temperature = 0.2)
+            runCatching { store.saveSettings(blank); store.saveApiKey(""); store.saveActiveProviderId("ai", "") }
+            _state.update { it.copy(aiProfiles = emptyList(), activeAiProfileId = "", aiSettings = blank, apiKey = "", aiError = "") }
+        } else {
+            _state.update { it.copy(aiProfiles = remaining) }
+            if (_state.value.activeAiProfileId == id) activateAiProfile(remaining.first().id)
+        }
         AppLog.action("ai_profile_delete", "profile=$id remaining=${remaining.size}")
         showMessage("已删除 AI 供应商配置")
     }
@@ -1108,11 +1113,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteOcrProfile(id: String) {
         val list = _state.value.ocrProfiles
-        if (list.size <= 1) { showMessage("至少保留一个 OCR 供应商配置"); return }
         val remaining = list.filter { it.id != id }
         runCatching { store.saveProviderProfiles("ocr", remaining); store.deleteProviderKey("ocr", id) }
-        _state.update { it.copy(ocrProfiles = remaining) }
-        if (_state.value.activeOcrProfileId == id) activateOcrProfile(remaining.first().id)
+        if (remaining.isEmpty()) {
+            val blank = ToolSettings(presetId = "custom", baseUrl = "", model = "", promptMode = "auto")
+            runCatching { store.saveOcrSettings(blank, ""); store.saveActiveProviderId("ocr", "") }
+            _state.update { it.copy(ocrProfiles = emptyList(), activeOcrProfileId = "", ocrSettings = blank, ocrApiKey = "") }
+        } else {
+            _state.update { it.copy(ocrProfiles = remaining) }
+            if (_state.value.activeOcrProfileId == id) activateOcrProfile(remaining.first().id)
+        }
         AppLog.action("ocr_profile_delete", "profile=$id remaining=${remaining.size}")
         showMessage("已删除 OCR 供应商配置")
     }
@@ -1216,11 +1226,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteVoiceProfile(id: String) {
         val list = _state.value.voiceProfiles
-        if (list.size <= 1) { showMessage("至少保留一个语音供应商配置"); return }
         val remaining = list.filter { it.id != id }
         runCatching { store.saveProviderProfiles("voice", remaining); store.deleteProviderKey("voice", id) }
-        _state.update { it.copy(voiceProfiles = remaining) }
-        if (_state.value.activeVoiceProfileId == id) activateVoiceProfile(remaining.first().id)
+        if (remaining.isEmpty()) {
+            val blank = ToolSettings(presetId = "custom", baseUrl = "", model = "", promptMode = "auto")
+            runCatching { store.saveVoiceSettings(blank, ""); store.saveActiveProviderId("voice", "") }
+            _state.update { it.copy(voiceProfiles = emptyList(), activeVoiceProfileId = "", voiceSettings = blank, voiceApiKey = "") }
+        } else {
+            _state.update { it.copy(voiceProfiles = remaining) }
+            if (_state.value.activeVoiceProfileId == id) activateVoiceProfile(remaining.first().id)
+        }
         AppLog.action("voice_profile_delete", "profile=$id remaining=${remaining.size}")
         showMessage("已删除语音供应商配置")
     }
@@ -1637,7 +1652,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { store.saveDeveloperMode(enabled) }
         _state.update { it.copy(developerMode = enabled) }
         AppLog.action("developer_mode", "enabled=$enabled")
-        showMessage(if (enabled) "开发者模式已开启" else "开发者模式已关闭")
+        if (!enabled) showMessage("开发者模式已关闭")
     }
 
     /** Re-runs OLED panel detection (useful on devices where detection differs between launches). */

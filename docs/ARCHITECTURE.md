@@ -334,3 +334,10 @@
 
 - `core/ProviderGuides.kt` 新增 `SavedProviderKey(label, presetId, baseUrl, key)` 与 `ProviderGuides.samePlatform`：按 presetId、Base URL 主机名（忽略路径）及平台家族（DeepSeek/硅基流动/阿里云百炼等）判断两个配置是否属于同一平台。
 - `ui/SettingsScreen.kt` `ProviderEditDialog` 新增 `sharedKeys` 参数；AI/OCR/语音三个配置弹窗分别收集其他分类与同分类其他配置已保存的 Key（运行时从 Keystore 解密，仅在内存中传递），弹窗按当前预设/Base URL 过滤同平台项，显示脱敏提示（前 4 后 4 位）与「粘贴「来源」的 API Key」按钮；点击后填入当前 Key 输入框，若已相同则显示已共用。
+
+
+### 0.4.9 正式版：供应商删除、病历导航液珠拖动与开发者模式标识
+
+- `ui/AppViewModel.kt` `deleteAiProfile` / `deleteOcrProfile` / `deleteVoiceProfile` 允许删除最后一个配置：删除后清空对应列表、删除 Keystore Key 并将设置重置为空自定义配置，不再提示“至少保留一个”。
+- `ui/SettingsScreen.kt` `ProviderEditDialog`：已有配置顶部新增醒目「删除配置」按钮，点击弹出二次确认对话框；所有已有配置均显示删除入口，`canDelete = profile != null`。开发者模式不再在版本号旁显示文字；开启时仅在版本号后显示 14dp 扳手 `Icons.Rounded.Build` 图标，`setDeveloperMode(true)` 不再弹出文字提示。
+- `ui/EditorScreen.kt`：`SingleCharRail` 与 `ExpandedSectionRail` 增加按压上下拖动：按固定项高度/行高计算目标索引，拖动期间通过 `dragTargetId` 移动液珠高亮并实时 `onJump`/`onScrub`，松手定位或收起；修复单字导航条纵向差值计算错误。

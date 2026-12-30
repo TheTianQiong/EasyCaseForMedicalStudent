@@ -645,6 +645,10 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                                     railSubSectionId = id
                                 },
                                 onInteractingChange = { railInteracting = it },
+                                onScrub = { id ->
+                                    railVisible = true
+                                    jumpToRailSection(id, smooth = animationsEnabled)
+                                },
                                 modifier = Modifier.heightIn(max = railMaxHeight),
                             )
                         }
@@ -2023,9 +2027,13 @@ private fun SingleCharRail(
     onExpand: () -> Unit,
     onOpenSub: (String) -> Unit,
     onInteractingChange: (Boolean) -> Unit,
+    onScrub: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) return
+    var dragTargetId by remember { mutableStateOf<String?>(null) }
+    val effectiveActiveId = dragTargetId ?: activeId
+    val itemStepPx = with(LocalDensity.current) { 33.dp.toPx() }
     val animationsEnabled = LocalAnimationsEnabled.current
     val animatedOpacity by animateFloatAsState(
         targetValue = opacity.coerceIn(0.15f, 1f),
@@ -2067,8 +2075,8 @@ private fun SingleCharRail(
             verticalArrangement = Arrangement.spacedBy(1.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            entries.forEach { entry ->
-                val active = entry.id == activeId
+            entries.forEachIndexed { index, entry ->
+                val active = entry.id == effectiveActiveId
                 Box(
                     modifier = Modifier
                         .width(34.dp)
@@ -2079,12 +2087,13 @@ private fun SingleCharRail(
                             else Modifier.background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                         )
                         .pressScale()
-                        .pointerInput(entry.id) {
+                        .pointerInput(entry.id, entries) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 onInteractingChange(true)
                                 var subOpened = false
                                 var moved = false
+                                var dragTarget: String? = null
                                 down.consume()
                                 try {
                                     while (true) {
@@ -2092,17 +2101,32 @@ private fun SingleCharRail(
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                         if (!change.pressed) break
                                         val dx = down.position.x - change.position.x
-                                        val dy = down.position.y - down.position.y
+                                        val deltaY = change.position.y - down.position.y
                                         val held = change.uptimeMillis - down.uptimeMillis
-                                        if (kotlin.math.abs(dy) > 10.dp.toPx()) moved = true
-                                        if (!subOpened && entry.hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
+                                        if (kotlin.math.abs(deltaY) > 10.dp.toPx()) moved = true
+                                        if (!subOpened && entry.hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(deltaY) < 22.dp.toPx()))) {
                                             subOpened = true
                                             onOpenSub(entry.id)
                                             change.consume()
+                                        } else if (!subOpened && kotlin.math.abs(deltaY) > 8.dp.toPx() && dx < 14.dp.toPx()) {
+                                            val steps = (deltaY / itemStepPx).roundToInt()
+                                            val targetIndex = (index + steps).coerceIn(0, entries.lastIndex)
+                                            val tid = entries[targetIndex].id
+                                            if (tid != dragTarget) {
+                                                dragTarget = tid
+                                                dragTargetId = tid
+                                                change.consume()
+                                            }
                                         }
                                     }
                                 } finally {
-                                    if (!subOpened && !moved) onExpand()
+                                    val target = dragTarget
+                                    dragTargetId = null
+                                    if (!subOpened && target != null) {
+                                        onScrub(target)
+                                    } else if (!subOpened && !moved) {
+                                        onExpand()
+                                    }
                                     onInteractingChange(false)
                                 }
                             }
@@ -2139,6 +2163,9 @@ private fun ExpandedSectionRail(
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) return
+    var dragTargetId by remember { mutableStateOf<String?>(null) }
+    var rowHeightPx by remember { mutableStateOf(1f) }
+    val effectiveActiveId = dragTargetId ?: activeId
     val fontSize = if (entries.size > 14) 9.5.sp else 10.5.sp
     val glass = LocalGlassStyle.current
     val liquid = glass == AppearanceOptions.GLASS_LIQUID
@@ -2199,23 +2226,25 @@ private fun ExpandedSectionRail(
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            entries.forEach { entry ->
-                val active = entry.id == activeId
+            entries.forEachIndexed { index, entry ->
+                val active = entry.id == effectiveActiveId
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .onSizeChanged { if (it.height > 0) rowHeightPx = it.height.toFloat() }
                         .clip(RoundedCornerShape(10.dp))
                         .then(
                             if (liquid) Modifier
                             else Modifier.background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                         )
                         .pressScale()
-                        .pointerInput(entry.id) {
+                        .pointerInput(entry.id, entries) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 var subOpened = false
                                 var scrubbed = false
+                                var dragTarget: String? = null
                                 onJump(entry.id)
                                 down.consume()
                                 try {
@@ -2224,17 +2253,27 @@ private fun ExpandedSectionRail(
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                         if (!change.pressed) break
                                         val dx = down.position.x - change.position.x
-                                        val dy = change.position.y - down.position.y
+                                        val deltaY = change.position.y - down.position.y
                                         val held = change.uptimeMillis - down.uptimeMillis
-                                        if (!subOpened && entry.hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(dy) < 22.dp.toPx()))) {
+                                        if (!subOpened && entry.hasSub && (dx > 18.dp.toPx() || (held > 450L && kotlin.math.abs(deltaY) < 22.dp.toPx()))) {
                                             subOpened = true
                                             onOpenSub(entry.id)
                                             change.consume()
-                                        } else if (!subOpened && dy > 10.dp.toPx()) {
-                                            scrubbed = true
+                                        } else if (!subOpened && kotlin.math.abs(deltaY) > 8.dp.toPx()) {
+                                            val steps = (deltaY / rowHeightPx).roundToInt()
+                                            val targetIndex = (index + steps).coerceIn(0, entries.lastIndex)
+                                            val tid = entries[targetIndex].id
+                                            if (tid != dragTarget) {
+                                                dragTarget = tid
+                                                scrubbed = true
+                                                dragTargetId = tid
+                                                if (tid != entry.id) onJump(tid)
+                                                change.consume()
+                                            }
                                         }
                                     }
                                 } finally {
+                                    dragTargetId = null
                                     if (!subOpened && !scrubbed) onSelect()
                                 }
                             }

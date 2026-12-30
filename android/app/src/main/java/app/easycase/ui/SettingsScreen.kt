@@ -249,7 +249,7 @@ private fun hubSubtitle(category: SettingsCategory, state: AppState): String = w
     SettingsCategory.DATA -> "本机共保存 ${state.records.size} 份病历 · 导入 / 导出备份"
     SettingsCategory.UPDATE -> "当前版本 ${AppVersion.display} · ${if (state.updateChannel == "beta") "测试版" else "正式版"}渠道"
     SettingsCategory.LOGS -> "查看、复制、分享或导出脱敏后的运行日志，便于排查问题"
-    SettingsCategory.DEV -> "开发者模式已开启 · 诊断信息、OLED 检测、测试日志与外观重置"
+    SettingsCategory.DEV -> "诊断信息、OLED 检测、测试日志与外观重置"
     SettingsCategory.TERMS -> "用户使用条款与隐私说明 · 版本 ${state.termsDoc.version}"
     SettingsCategory.ABOUT -> "易病历 EasyCase · Android v${AppVersion.display}"
 }
@@ -635,7 +635,7 @@ private fun AiSettingsDetail(vm: AppViewModel, state: AppState) {
             initialPromptMode = "auto",
             showTemperature = true,
             showPromptMode = false,
-            canDelete = profile != null && state.aiProfiles.size > 1,
+            canDelete = profile != null,
             onDismiss = { closeEditor() },
             onSave = { name, presetId, base, model, key, temperature, _ ->
                 val settings = AiSettings(presetId = presetId, baseUrl = base.trim(), model = model.trim(), temperature = temperature.toDouble().coerceIn(0.0, 1.0))
@@ -647,7 +647,7 @@ private fun AiSettingsDetail(vm: AppViewModel, state: AppState) {
                 }
                 closeEditor()
             },
-            onDelete = if (profile != null && state.aiProfiles.size > 1) {
+            onDelete = if (profile != null) {
                 { vm.deleteAiProfile(profile.id); closeEditor() }
             } else null,
             onTest = { presetId, base, model, key, temperature ->
@@ -907,7 +907,7 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
             initialPromptMode = profile?.promptMode ?: "auto",
             showTemperature = false,
             showPromptMode = true,
-            canDelete = profile != null && state.ocrProfiles.size > 1,
+            canDelete = profile != null,
             onDismiss = { closeOcrEditor() },
             onSave = { name, presetId, base, model, key, _, promptMode ->
                 val settings = ToolSettings(presetId = presetId, baseUrl = base.trim(), model = model.trim(), promptMode = promptMode)
@@ -919,7 +919,7 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
                 }
                 closeOcrEditor()
             },
-            onDelete = if (profile != null && state.ocrProfiles.size > 1) {
+            onDelete = if (profile != null) {
                 { vm.deleteOcrProfile(profile.id); closeOcrEditor() }
             } else null,
             onTest = null,
@@ -956,7 +956,7 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
             initialPromptMode = "auto",
             showTemperature = false,
             showPromptMode = false,
-            canDelete = profile != null && state.voiceProfiles.size > 1,
+            canDelete = profile != null,
             onDismiss = { closeVoiceEditor() },
             onSave = { name, presetId, base, model, key, _, _ ->
                 val settings = ToolSettings(presetId = presetId, baseUrl = base.trim(), model = model.trim())
@@ -969,7 +969,7 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
                 }
                 closeVoiceEditor()
             },
-            onDelete = if (profile != null && state.voiceProfiles.size > 1) {
+            onDelete = if (profile != null) {
                 { vm.deleteVoiceProfile(profile.id); closeVoiceEditor() }
             } else null,
             onTest = null,
@@ -1160,6 +1160,7 @@ private fun ProviderEditDialog(
     var testResult by remember { mutableStateOf("") }
     var testOk by remember { mutableStateOf(false) }
     var showTutorial by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     val isVoiceSystem = presetId == "system" && presets.none { it.id == "deepseek-ocr" } // voice preset "system" only exists for voice
     val requiresEndpoint = !isVoiceSystem
@@ -1181,6 +1182,24 @@ private fun ProviderEditDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (initialProfile != null && onDelete != null && canDelete) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("已保存的供应商配置", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(
+                            onClick = { confirmDelete = true },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.width(4.dp))
+                            Text("删除配置", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
                 if (showPresetPicker) {
                     Text("服务商", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1380,7 +1399,11 @@ private fun ProviderEditDialog(
                     }
                 }
                 if (onDelete != null && canDelete) {
-                    TextButton(onClick = onDelete) { Text("删除此供应商配置", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { confirmDelete = true }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.width(4.dp))
+                        Text("删除此供应商配置", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         },
@@ -1393,6 +1416,20 @@ private fun ProviderEditDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+    if (confirmDelete && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除此供应商配置？") },
+            text = { Text("将删除「${name.ifBlank { "该配置" }}」及其在本机保存的 API Key，删除后无法恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1674,11 +1711,21 @@ private fun UpdateDetail(vm: AppViewModel, state: AppState) {
                 }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text(
-                "当前版本：v${AppVersion.display}" + if (state.developerMode) " · 开发者模式已开启" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    "当前版本：v${AppVersion.display}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (state.developerMode) {
+                    Icon(
+                        Icons.Rounded.Build,
+                        contentDescription = "开发者模式",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
         }
         Text("更新渠道", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2014,11 +2061,21 @@ private fun AboutDetail(state: AppState, vm: AppViewModel, onOpenTerms: () -> Un
                 }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text(
-                "当前版本：v${AppVersion.display}" + if (state.developerMode) " · 开发者模式已开启" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    "当前版本：v${AppVersion.display}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (state.developerMode) {
+                    Icon(
+                        Icons.Rounded.Build,
+                        contentDescription = "开发者模式",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
         }
         Text(
             "模板库版本：${state.catalog.updatedAt} · 共 ${state.catalog.templates.size} 个科室模板",
