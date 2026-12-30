@@ -1265,6 +1265,24 @@ class CoreTest {
     }
 
     @Test
+    fun updateDownloadSourceSelection() {
+        val info = app.easycase.core.UpdateCheckDto(
+            updateAvailable = true,
+            download = app.easycase.core.UpdateDownloadDto(url = "https://software-release.s3.bitiful.net/easycase/a.zip", label = "S3"),
+            downloads = listOf(
+                app.easycase.core.UpdateDownloadDto(url = "https://software-release.s3.bitiful.net/easycase/a.zip", label = "S3"),
+                app.easycase.core.UpdateDownloadDto(url = "https://github.com/x/y/releases/download/v1/a.zip", label = "GitHub"),
+            ),
+        )
+        assertEquals("https://software-release.s3.bitiful.net/easycase/a.zip", app.easycase.core.UpdateClient.selectDownload(info, "auto")?.url)
+        assertEquals("https://software-release.s3.bitiful.net/easycase/a.zip", app.easycase.core.UpdateClient.selectDownload(info, "s3")?.url)
+        assertEquals("https://github.com/x/y/releases/download/v1/a.zip", app.easycase.core.UpdateClient.selectDownload(info, "github")?.url)
+        val githubFirst = info.copy(download = info.downloads[1], downloads = info.downloads.reversed())
+        assertEquals("https://github.com/x/y/releases/download/v1/a.zip", app.easycase.core.UpdateClient.selectDownload(githubFirst, "auto")?.url)
+        assertEquals("https://software-release.s3.bitiful.net/easycase/a.zip", app.easycase.core.UpdateClient.selectDownload(githubFirst, "s3")?.url)
+    }
+
+    @Test
     fun scienceTextSuperscriptAndSubscript() {
         assertEquals("4.5×10⁹/L", ScienceText.normalizeScientific("4.5×10^9/L"))
         assertEquals("10⁻⁹", ScienceText.normalizeScientific("10^-9"))

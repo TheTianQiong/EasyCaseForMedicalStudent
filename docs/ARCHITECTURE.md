@@ -314,3 +314,11 @@
 - **病历导航栏液态玻璃与去阴影**（`ui/EditorScreen.kt`）：`FloatingRailIcon` 去掉 `shadowElevation`（0dp），液态玻璃下透明圆底 + `liquidGlassLens(CircleShape)`；`SingleCharRail` 与 `ExpandedSectionRail` 在液态玻璃下 Surface 透明、无边框与阴影，选中项使用 `LiquidDropletHighlight`（弹簧缩放入场 + 水波扩散环 + 透明液珠边缘折射）。
 - **当前版本更新内容**（`core/AppVersion.kt` + `ui/SettingsScreen.kt`）：`AppVersion.currentReleaseNotes` 内置当前版本说明，「版本与更新」页新增「查看当前版本更新内容」弹窗。
 - **开发者模式**（`core/LocalStore.kt`、`ui/AppViewModel.kt`、`ui/SettingsScreen.kt`）：`dev.mode` 持久化；关于/版本与更新页连续点击版本号 5 次（3.5 秒窗口）开启，设置首页显示「开发者工具」分类；`DeveloperDetail` 提供脱敏诊断信息（设备/版本/外观/数据/存储）复制与分享、刷新、重新检测 OLED、写入测试日志、恢复默认外观、强制检查更新、关闭开发者模式。
+
+
+### 0.4.9-beta build 14：导航阴影/自动显隐/液珠拖动与下载源选择
+
+- **阴影**：`GlassBottomBar` 胶囊阴影提升至 8dp、alpha 深色 0.68/浅色 0.30；`EditorScreen` 液态玻璃悬浮图标、单字导航条、完整导航栏改用 2dp 低透明度自定义阴影，Surface 阴影置 0。
+- **底部导航自动显隐**：`AppRoot` 维护 `bottomBarVisible` 与 `bottomBarActivity`；页面暂停 3.5 秒隐藏，`MainTabPager` 通过 `NestedScrollConnection` 检测纵向滚动方向（向下滚动隐藏、向上滚动显示并重置计时），点击导航/切换页面会短暂显示。
+- **液珠拖动**：`GlassBottomBar` 液态胶囊添加 `detectHorizontalDragGestures`，拖动时液珠跟随手指并横向拉伸，松手按连续位置吸附到最近导航项；`LiquidGlassSwitch` 添加水平拖动改变进度，松手按 0.5 阈值切换；`LiquidDropletHighlight` 保持弹簧缩放入场与水波扩散。
+- **下载源选择**：`LocalStore` 持久化 `update.source`（auto/s3/github）；`AppState.updateSource` 与 `setUpdateSource` 接入；`UpdateClient.selectDownload` 按偏好从 `downloads` 选择缤纷云或 GitHub 地址并在缺失时回退主源；`startUpdate` 使用所选源下载；设置 → 版本与更新新增来源选择芯片。

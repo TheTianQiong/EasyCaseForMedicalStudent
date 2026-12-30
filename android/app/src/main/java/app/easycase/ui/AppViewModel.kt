@@ -130,6 +130,7 @@ data class AppState(
     val activeVoiceProfileId: String = "",
     // Update / release channel
     val updateChannel: String = "stable",
+    val updateSource: String = "auto", // auto | s3 | github
     val autoCheckUpdate: Boolean = true,
     val updateChecking: Boolean = false,
     val updateInfo: UpdateCheckDto? = null,
@@ -274,6 +275,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 s3SecretSaved = syncSecrets.s3SecretKey.isNotBlank(),
                 lastSyncAt = store.loadLastSyncAt(),
                 updateChannel = store.loadUpdateChannel(),
+                updateSource = store.loadUpdateSource(),
                 autoCheckUpdate = store.loadAutoCheck(),
                 aiUsage = aiUsageDoc,
             )
@@ -1470,6 +1472,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         AppLog.action("auto_check_update", "enabled=$enabled")
     }
 
+    fun setUpdateSource(source: String) {
+        val value = if (source == "s3" || source == "github") source else "auto"
+        runCatching { store.saveUpdateSource(value) }
+        _state.update { it.copy(updateSource = value) }
+        AppLog.action("update_source", "source=$value")
+    }
+
     fun checkForUpdate(manual: Boolean = true) {
         if (_state.value.updateChecking) return
         val checkChannel = _state.value.updateChannel
@@ -1512,9 +1521,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startUpdate() {
         val s = _state.value
         val info = s.updateInfo ?: return
-        val dl = info.download ?: return
+        val dl = UpdateClient.selectDownload(info, s.updateSource) ?: return
         if (s.updateBusy || dl.url.isBlank()) return
-        AppLog.action("update_download_start", "version=${info.latestVersion} build=${info.latestBuild} size=${dl.size}")
+        val sourceName = when {
+            dl.url.contains("github", ignoreCase = true) -> "GitHub"
+            dl.url.contains("bitiful", ignoreCase = true) || dl.url.contains("s3.", ignoreCase = true) -> "缤纷云 S3"
+            else -> dl.label.ifBlank { "默认源" }
+        }
+        AppLog.action("update_download_start", "version=${info.latestVersion} build=${info.latestBuild} size=${dl.size} source=${s.updateSource} picked=${sourceName}")
         _state.update {
             it.copy(updateBusy = true, updateError = "", updateStatus = "正在下载更新包…", updatePercent = 0)
         }

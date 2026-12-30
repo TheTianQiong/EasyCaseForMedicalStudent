@@ -43,6 +43,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -50,11 +54,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.easycase.core.AppearanceOptions
@@ -172,7 +182,21 @@ fun EasyCaseRoot(vm: AppViewModel) {
                     }
                 }
         ) {
-            val showBottomBar = state.screen != Screen.EDITOR && state.screen != Screen.CONSULT
+            val isMainTab = state.screen != Screen.EDITOR && state.screen != Screen.CONSULT
+            var bottomBarVisible by remember { mutableStateOf(true) }
+            var bottomBarActivity by remember { mutableIntStateOf(0) }
+            // Switching tabs shows the bar; pausing for a few seconds hides it again.
+            LaunchedEffect(state.screen) {
+                bottomBarVisible = true
+                bottomBarActivity++
+            }
+            LaunchedEffect(isMainTab, bottomBarVisible, bottomBarActivity) {
+                if (isMainTab && bottomBarVisible) {
+                    delay(3500)
+                    bottomBarVisible = false
+                }
+            }
+            val showBottomBar = isMainTab && bottomBarVisible
             Scaffold(
                 containerColor = background,
                 snackbarHost = {
@@ -212,7 +236,14 @@ fun EasyCaseRoot(vm: AppViewModel) {
                             }
                         }
                     } else {
-                        MainTabPager(vm, state)
+                        MainTabPager(vm, state) { forward ->
+                            if (forward) {
+                                if (bottomBarVisible) bottomBarVisible = false
+                            } else {
+                                bottomBarVisible = true
+                                bottomBarActivity++
+                            }
+                        }
                     }
                 }
             }
@@ -231,7 +262,11 @@ fun EasyCaseRoot(vm: AppViewModel) {
                             val selected = state.screen == tab.screen
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { vm.navigateTab(tab.screen) },
+                                onClick = {
+                                    vm.navigateTab(tab.screen)
+                                    bottomBarVisible = true
+                                    bottomBarActivity++
+                                },
                                 modifier = Modifier.pressScale(),
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) },
@@ -244,7 +279,11 @@ fun EasyCaseRoot(vm: AppViewModel) {
                         selected = state.screen,
                         glassStyle = state.glassStyle,
                         animationsEnabled = state.animationsEnabled,
-                        onSelect = { vm.navigateTab(it.screen) },
+                        onSelect = {
+                            vm.navigateTab(it.screen)
+                            bottomBarVisible = true
+                            bottomBarActivity++
+                        },
                     )
                 }
             }
@@ -260,7 +299,23 @@ private val mainPages = listOf(Screen.HOME, Screen.TEMPLATES, Screen.SETTINGS)
 
 /** Main tabs (首页 / 模板 / 设置) with horizontal swipe navigation; bottom navigation stays in sync. */
 @Composable
-private fun MainTabPager(vm: AppViewModel, state: AppState) {
+private fun MainTabPager(vm: AppViewModel, state: AppState, onScrollDirection: (Boolean) -> Unit) {
+    val currentOnScroll by rememberUpdatedState(onScrollDirection)
+    val scrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -2f) currentOnScroll(true)
+                else if (available.y > 2f) currentOnScroll(false)
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (available.y < -350f) currentOnScroll(true)
+                else if (available.y > 350f) currentOnScroll(false)
+                return Velocity.Zero
+            }
+        }
+    }
     val initialPage = mainPages.indexOf(state.screen).coerceAtLeast(0)
     val pagerState = rememberPagerState(initialPage = initialPage) { mainPages.size }
     LaunchedEffect(pagerState) {
@@ -277,7 +332,7 @@ private fun MainTabPager(vm: AppViewModel, state: AppState) {
     }
     HorizontalPager(
         state = pagerState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().nestedScroll(scrollConnection),
     ) { page ->
         when (mainPages[page]) {
             Screen.HOME -> HomeScreen(vm, state)

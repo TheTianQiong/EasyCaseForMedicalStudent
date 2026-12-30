@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
@@ -16,13 +17,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.easycase.core.AppearanceOptions
@@ -48,6 +55,10 @@ fun LiquidGlassSwitch(
     val progress = remember { Animatable(if (checked) 1f else 0f) }
     val stretch = remember { Animatable(0f) }
     val ripple = remember { Animatable(1f) }
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    val dragScope = rememberCoroutineScope()
+    val travelPx = with(LocalDensity.current) { 22.dp.toPx() }
     val primary = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(50)
     LaunchedEffect(checked, animations) {
@@ -83,13 +94,47 @@ fun LiquidGlassSwitch(
                 enabled = enabled,
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-            ) { onCheckedChange(!checked) },
+            ) { onCheckedChange(!checked) }
+            .pointerInput(enabled, checked, travelPx) {
+                if (!enabled) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        dragging = true
+                        dragValue = if (checked) 1f else 0f
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragValue = ((dragValue ?: 0f) + dragAmount / travelPx).coerceIn(0f, 1f)
+                    },
+                    onDragEnd = {
+                        val v = dragValue
+                        dragging = false
+                        dragValue = null
+                        val target = (v ?: if (checked) 1f else 0f) >= 0.5f
+                        if (target != checked) {
+                            onCheckedChange(target)
+                        } else {
+                            dragScope.launch {
+                                progress.animateTo(if (target) 1f else 0f, spring(dampingRatio = 0.56f, stiffness = 270f))
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        dragValue = null
+                        dragScope.launch {
+                            progress.animateTo(if (checked) 1f else 0f, spring(dampingRatio = 0.56f, stiffness = 270f))
+                        }
+                    },
+                )
+            },
         contentAlignment = Alignment.CenterStart,
     ) {
+        val current = dragValue ?: progress.value
         // Expanding water ripple around the thumb while toggling.
         Box(
             modifier = Modifier
-                .offset { IntOffset(pad.roundToPx() + (progress.value * travel.toPx()).roundToInt(), 0) }
+                .offset { IntOffset(pad.roundToPx() + (current * travel.toPx()).roundToInt(), 0) }
                 .size(thumb)
                 .graphicsLayer {
                     scaleX = 1f + ripple.value * 0.62f
@@ -101,11 +146,11 @@ fun LiquidGlassSwitch(
         // Transparent glass droplet thumb with spring stretch.
         Box(
             modifier = Modifier
-                .offset { IntOffset(pad.roundToPx() + (progress.value * travel.toPx()).roundToInt(), 0) }
+                .offset { IntOffset(pad.roundToPx() + (current * travel.toPx()).roundToInt(), 0) }
                 .size(thumb)
                 .graphicsLayer {
-                    scaleX = 1f + stretch.value * 0.42f
-                    scaleY = 1f - stretch.value * 0.24f
+                    scaleX = if (dragging) 1.16f else 1f + stretch.value * 0.42f
+                    scaleY = if (dragging) 0.92f else 1f - stretch.value * 0.24f
                 }
                 .clip(CircleShape)
                 .background(primary.copy(alpha = if (checked) 0.26f else 0.04f), CircleShape)

@@ -1559,6 +1559,21 @@ private fun UpdateDetail(vm: AppViewModel, state: AppState) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Text("下载源", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectChip("自动选择（默认）", state.updateSource == "auto", onClick = { vm.setUpdateSource("auto") })
+            SelectChip("缤纷云 S3", state.updateSource == "s3", onClick = { vm.setUpdateSource("s3") })
+            SelectChip("GitHub", state.updateSource == "github", onClick = { vm.setUpdateSource("github") })
+        }
+        Text(
+            when (state.updateSource) {
+                "s3" -> "使用缤纷云 S3 镜像下载更新包；国内访问通常更快。"
+                "github" -> "使用 GitHub Release 资产下载更新包；若镜像不可用时自动回退。"
+                else -> "自动选择发布页返回的主下载源（通常为缤纷云 S3，失败时可手动切换 GitHub）。"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f)) {
                 Text("启动时自动检查更新", style = MaterialTheme.typography.bodyMedium)

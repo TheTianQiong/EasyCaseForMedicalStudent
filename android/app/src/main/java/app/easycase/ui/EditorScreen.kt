@@ -115,6 +115,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1962,6 +1963,15 @@ private fun FloatingRailIcon(
             .size(44.dp)
             .graphicsLayer { alpha = animatedOpacity }
             .pressScale()
+            .then(
+                if (liquid) Modifier.shadow(
+                    2.dp,
+                    CircleShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = if (LocalAppDarkTheme.current) 0.30f else 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (LocalAppDarkTheme.current) 0.30f else 0.14f),
+                ) else Modifier
+            )
             .clip(CircleShape)
             .liquidGlassLens(CircleShape)
             .pointerInput(Unit) {
@@ -1993,7 +2003,7 @@ private fun FloatingRailIcon(
         color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.primaryContainer.copy(alpha = bgAlpha),
         contentColor = if (liquid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer,
         border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
-        shadowElevation = 3.dp,
+        shadowElevation = if (liquid) 0.dp else 3.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -2032,11 +2042,23 @@ private fun SingleCharRail(
     Surface(
         modifier = modifier
             .graphicsLayer { alpha = animatedOpacity }
-            .then(if (liquid) Modifier.clip(RoundedCornerShape(16.dp)).liquidGlassLens(RoundedCornerShape(16.dp)) else Modifier),
+            .then(
+                if (liquid) Modifier
+                    .shadow(
+                        2.dp,
+                        RoundedCornerShape(16.dp),
+                        clip = false,
+                        ambientColor = Color.Black.copy(alpha = if (LocalAppDarkTheme.current) 0.28f else 0.12f),
+                        spotColor = Color.Black.copy(alpha = if (LocalAppDarkTheme.current) 0.28f else 0.12f),
+                    )
+                    .clip(RoundedCornerShape(16.dp))
+                    .liquidGlassLens(RoundedCornerShape(16.dp))
+                else Modifier
+            ),
         shape = RoundedCornerShape(16.dp),
         color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = bgAlpha),
         border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-        shadowElevation = 4.dp,
+        shadowElevation = if (liquid) 0.dp else 4.dp,
     ) {
         Column(
             modifier = Modifier
@@ -2127,11 +2149,23 @@ private fun ExpandedSectionRail(
     }
     Surface(
         modifier = modifier
-            .then(if (liquid) Modifier.clip(RoundedCornerShape(18.dp)).liquidGlassLens(RoundedCornerShape(18.dp)) else Modifier),
+            .then(
+                if (liquid) Modifier
+                    .shadow(
+                        2.dp,
+                        RoundedCornerShape(18.dp),
+                        clip = false,
+                        ambientColor = Color.Black.copy(alpha = if (LocalAppDarkTheme.current) 0.28f else 0.12f),
+                        spotColor = Color.Black.copy(alpha = if (LocalAppDarkTheme.current) 0.28f else 0.12f),
+                    )
+                    .clip(RoundedCornerShape(18.dp))
+                    .liquidGlassLens(RoundedCornerShape(18.dp))
+                else Modifier
+            ),
         shape = RoundedCornerShape(18.dp),
         color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = cardAlpha),
         border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-        shadowElevation = 4.dp,
+        shadowElevation = if (liquid) 0.dp else 4.dp,
     ) {
         Column(
             modifier = Modifier

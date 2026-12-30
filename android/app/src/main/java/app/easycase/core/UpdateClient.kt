@@ -48,6 +48,18 @@ object UpdateClient {
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    /** Picks the download mirror for the user's source preference: auto | s3 | github. */
+    fun selectDownload(info: UpdateCheckDto, source: String): UpdateDownloadDto? {
+        val list = if (info.downloads.isNotEmpty()) info.downloads else listOfNotNull(info.download)
+        if (list.isEmpty()) return info.download
+        val preferred = when (source) {
+            "s3" -> list.firstOrNull { it.url.contains("bitiful", ignoreCase = true) || it.url.contains("s3.", ignoreCase = true) }
+            "github" -> list.firstOrNull { it.url.contains("github", ignoreCase = true) }
+            else -> null
+        }
+        return preferred ?: info.download ?: list.firstOrNull()
+    }
+
     fun check(channel: String, currentVersion: String = AppVersion.name, currentBuild: Long = AppVersion.buildNumber): UpdateCheckDto {
         val ch = if (channel == "beta") "beta" else "stable"
         val url = "${AppVersion.RELEASE_BASE}/api/v1/check?app=${AppVersion.APP_ID}&platform=android" +

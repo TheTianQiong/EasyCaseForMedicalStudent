@@ -268,6 +268,19 @@ class LocalStore(context: Context) {
             .apply()
     }
 
+    fun loadUpdateSource(): String {
+        val v = prefs.getString("update.source", "auto") ?: "auto"
+        return if (v == "s3" || v == "github") v else "auto"
+    }
+
+    fun saveUpdateSource(source: String) {
+        val v = if (source == "s3" || source == "github") source else "auto"
+        prefs.edit()
+            .putString("update.source", v)
+            .putString(KEY_SETTINGS_UPDATED_AT, RecordEngine.nowIso())
+            .apply()
+    }
+
     fun loadAutoCheck(): Boolean = prefs.getBoolean("update.autoCheck", true)
 
     fun saveAutoCheck(enabled: Boolean) {

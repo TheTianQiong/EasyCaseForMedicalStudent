@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,7 +30,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +42,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -73,23 +79,96 @@ fun GlassBottomBar(
     } else {
         Modifier.fillMaxWidth().navigationBarsPadding()
     }
-    val shadowColor = Color.Black.copy(alpha = if (dark) 0.42f else 0.18f)
+    val shadowColor = Color.Black.copy(alpha = if (dark) 0.68f else 0.30f)
+    val indicatorIndex = remember { Animatable(selectedIndex.toFloat()) }
+    val stretch = remember { Animatable(0f) }
+    val ripple = remember { Animatable(1f) }
+    var dragX by remember { mutableStateOf<Float?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    val dragScope = rememberCoroutineScope()
+    LaunchedEffect(selectedIndex, animationsEnabled) {
+        if (!animationsEnabled) {
+            indicatorIndex.snapTo(selectedIndex.toFloat())
+            stretch.snapTo(0f)
+            ripple.snapTo(1f)
+        } else {
+            launch { indicatorIndex.animateTo(selectedIndex.toFloat(), spring(dampingRatio = 0.56f, stiffness = 280f)) }
+            launch {
+                stretch.snapTo(0f)
+                stretch.animateTo(1f, tween(110, easing = FastOutSlowInEasing))
+                stretch.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 170f))
+            }
+            launch {
+                ripple.snapTo(0f)
+                ripple.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+            }
+        }
+    }
     Box(modifier = outerModifier, contentAlignment = Alignment.BottomCenter) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (liquid) 66.dp else 70.dp)
                 .then(
+                    if (liquid) Modifier.pointerInput(liquid, selected, tabs) {
+                        val pad = 6.dp.toPx()
+                        val gap = 2.dp.toPx()
+                        val count = tabs.size.coerceAtLeast(1)
+                        val tw = ((size.width - pad * 2f - gap * (count - 1)) / count).coerceAtLeast(1f)
+                        fun nearestIndex(x: Float): Int {
+                            val raw = ((x - pad) / (tw + gap)).toInt()
+                            return raw.coerceIn(0, count - 1)
+                        }
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                dragging = true
+                                dragX = offset.x.coerceIn(pad, size.width - pad)
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragX = ((dragX ?: change.position.x) + dragAmount).coerceIn(pad, size.width - pad)
+                            },
+                            onDragEnd = {
+                                val x = dragX
+                                dragging = false
+                                if (x != null) {
+                                    val continuous = ((x - pad) / (tw + gap)).coerceIn(0f, (count - 1).toFloat())
+                                    val idx = nearestIndex(x)
+                                    val tab = tabs.getOrNull(idx)
+                                    dragScope.launch {
+                                        indicatorIndex.snapTo(continuous)
+                                        dragX = null
+                                        if (tab != null && tab.screen != selected) {
+                                            onSelect(tab)
+                                        } else {
+                                            indicatorIndex.animateTo(selectedIndex.toFloat(), spring(dampingRatio = 0.5f, stiffness = 260f))
+                                        }
+                                    }
+                                } else {
+                                    dragX = null
+                                }
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                dragX = null
+                                dragScope.launch {
+                                    indicatorIndex.animateTo(selectedIndex.toFloat(), spring(dampingRatio = 0.5f, stiffness = 260f))
+                                }
+                            },
+                        )
+                    } else Modifier
+                )
+                .then(
                     if (liquid) {
                         // Floating Liquid Glass capsule: transparent interior + thin refracting edges.
                         // A soft, low-alpha shadow lifts it slightly above the page content.
                         Modifier
-                            .shadow(4.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
+                            .shadow(8.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
                             .clip(shape)
                             .liquidGlassLens(shape)
                     } else {
                         Modifier
-                            .shadow(4.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
+                            .shadow(8.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
                             .clip(shape)
                             .background(
                                 Brush.verticalGradient(
@@ -118,27 +197,7 @@ fun GlassBottomBar(
             val indicatorWidthPx = with(density) { 84.dp.toPx() }
             val indicatorHeightPx = with(density) { 56.dp.toPx() }
             if (liquid) {
-                val indicatorIndex = remember { Animatable(selectedIndex.toFloat()) }
-                val stretch = remember { Animatable(0f) }
-                val ripple = remember { Animatable(1f) }
-                LaunchedEffect(selectedIndex, animationsEnabled) {
-                    if (!animationsEnabled) {
-                        indicatorIndex.snapTo(selectedIndex.toFloat())
-                        stretch.snapTo(0f)
-                        ripple.snapTo(1f)
-                    } else {
-                        launch { indicatorIndex.animateTo(selectedIndex.toFloat(), spring(dampingRatio = 0.56f, stiffness = 280f)) }
-                        launch {
-                            stretch.snapTo(0f)
-                            stretch.animateTo(1f, tween(110, easing = FastOutSlowInEasing))
-                            stretch.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 170f))
-                        }
-                        launch {
-                            ripple.snapTo(0f)
-                            ripple.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
-                        }
-                    }
-                }
+                val baseDropletX = { rowPaddingPx + indicatorIndex.value * (tabWidthPx + rowGapPx) + tabWidthPx / 2f - indicatorWidthPx / 2f }
                 // Water ripple ring behind the selected droplet
                 Box(
                     modifier = Modifier
@@ -146,12 +205,12 @@ fun GlassBottomBar(
                         .width(84.dp)
                         .height(56.dp)
                         .graphicsLayer {
-                            translationX = rowPaddingPx + indicatorIndex.value * (tabWidthPx + rowGapPx) + tabWidthPx / 2f - indicatorWidthPx / 2f
+                            translationX = dragX?.let { (it - indicatorWidthPx / 2f).coerceIn(rowPaddingPx, barWidthPx - rowPaddingPx - indicatorWidthPx) } ?: baseDropletX()
                             translationY = (barHeightPx - indicatorHeightPx) / 2f
                             val p = ripple.value
                             scaleX = 1f + p * 0.36f
                             scaleY = 1f + p * 0.16f
-                            alpha = (1f - p) * if (dark) 0.30f else 0.38f
+                            alpha = if (dragging) 0.30f else (1f - p) * if (dark) 0.30f else 0.38f
                         }
                         .border(1.dp, Color.White.copy(alpha = if (dark) 0.45f else 0.60f), CircleShape),
                 )
@@ -162,10 +221,10 @@ fun GlassBottomBar(
                         .width(84.dp)
                         .height(56.dp)
                         .graphicsLayer {
-                            translationX = rowPaddingPx + indicatorIndex.value * (tabWidthPx + rowGapPx) + tabWidthPx / 2f - indicatorWidthPx / 2f
+                            translationX = dragX?.let { (it - indicatorWidthPx / 2f).coerceIn(rowPaddingPx, barWidthPx - rowPaddingPx - indicatorWidthPx) } ?: baseDropletX()
                             translationY = (barHeightPx - indicatorHeightPx) / 2f
-                            scaleX = 1f + stretch.value * 0.26f
-                            scaleY = 1f - stretch.value * 0.12f
+                            scaleX = if (dragging) 1.18f else 1f + stretch.value * 0.26f
+                            scaleY = if (dragging) 0.90f else 1f - stretch.value * 0.12f
                         }
                         .clip(CircleShape)
                         .liquidGlassLens(CircleShape),
