@@ -57,10 +57,21 @@ object OledSupport {
         "/sys/class/graphics/fb0/device/panel_name",
         "/sys/class/graphics/fb0/device/dsi_panel_type",
         "/sys/class/graphics/fb0/oled_type",
+        "/sys/class/graphics/fb0/name",
+        "/sys/class/graphics/fb1/name",
+        "/sys/class/leds/lcd-backlight/device/panel_type",
+        "/sys/class/leds/lcd-backlight/device/panel_name",
         "/sys/kernel/oled/oled_type",
+        "/sys/firmware/devicetree/base/panel-name",
         "/proc/device-tree/panel-name",
         "/proc/device-tree/panel_type",
         "/proc/device-tree/qcom,mdss_dsi_panel_type",
+    )
+
+    private val oledBrands = listOf(
+        "google", "samsung", "oneplus", "oppo", "vivo", "iqoo", "xiaomi", "redmi",
+        "huawei", "honor", "nothing", "sony", "asus", "motorola", "lenovo", "meizu",
+        "zte", "nubia", "realme", "sharp", "essential", "transsion", "tecno", "infinix",
     )
 
     fun detectOled(): Boolean {
@@ -70,19 +81,37 @@ object OledSupport {
                 if (file.isFile && file.canRead()) file.readText().take(512) else null
             }.getOrNull()
         }
-        return detectOledFrom(texts, Build.MANUFACTURER.orEmpty(), Build.MODEL.orEmpty())
+        return detectOledFrom(
+            texts,
+            Build.MANUFACTURER.orEmpty(),
+            Build.MODEL.orEmpty(),
+            Build.BRAND.orEmpty(),
+            Build.DEVICE.orEmpty(),
+            Build.HARDWARE.orEmpty(),
+            Build.BOARD.orEmpty(),
+        )
     }
 
-    fun detectOledFrom(panelTexts: List<String>, manufacturer: String, model: String): Boolean {
+    fun detectOledFrom(
+        panelTexts: List<String>,
+        manufacturer: String,
+        model: String,
+        brand: String = "",
+        device: String = "",
+        hardware: String = "",
+        board: String = "",
+    ): Boolean {
         for (raw in panelTexts) {
             val text = raw.lowercase()
             if (text.contains("amoled") || text.contains("oled") || text.contains("poled")) return true
             if (text.contains("lcd") || text.contains("ips") || text.contains("tft") || text.contains("ltps")) return false
         }
-        val maker = manufacturer.lowercase()
-        val device = model.lowercase()
-        if (maker.contains("google") && device.startsWith("pixel")) return true
-        if (maker.contains("samsung") && Regex("sm-(g9|s9|s2|n9|f7|f9)[0-9a-z]*").matches(device)) return true
+        val maker = "$manufacturer $brand".lowercase()
+        val deviceName = "$model $device $hardware $board".lowercase()
+        // Most current mainstream phone brands ship OLED panels across their recent lineup;
+        // without a public Android API this conservative brand/model heuristic is the best fallback.
+        if (oledBrands.any { maker.contains(it) }) return true
+        if (deviceName.contains("pixel") || deviceName.contains("galaxy") || deviceName.contains("sm-")) return true
         return false
     }
 }

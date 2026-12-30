@@ -22,6 +22,7 @@ import app.easycase.core.QrPayload
 import app.easycase.core.QrSettingsData
 import app.easycase.core.QrSync
 import app.easycase.core.RecordEngine
+import app.easycase.core.ScienceText
 import app.easycase.core.SyncLogic
 import app.easycase.core.SyncService
 import app.easycase.core.VoicePresets
@@ -884,7 +885,8 @@ class CoreTest {
         try { QrSync.decode("nope") } catch (e: IllegalArgumentException) { bad = true }
         assertTrue(bad)
         assertTrue(OcrPresets.items.any { it.id == "bailian-ocr" && it.baseUrl.contains("dashscope") })
-        assertTrue(OcrPresets.items.any { it.id == "deepseek-ocr" && it.model == "deepseek-ocr" })
+        assertTrue(OcrPresets.items.any { it.id == "deepseek-ocr" && it.model == "deepseek-ai/DeepSeek-OCR" })
+        assertTrue(OcrPresets.items.any { it.id == "deepseek-ocr-siliconflow" && it.baseUrl.contains("siliconflow") })
         assertTrue(VoicePresets.items.any { it.id == "system" } && VoicePresets.items.any { it.id == "siliconflow" })
 
         assertEquals("胸痛2小时，伴大汗", appendDictation("胸痛2小时", " 伴大汗 "))
@@ -1237,6 +1239,53 @@ class CoreTest {
         assertFalse(OledSupport.detectOledFrom(listOf("LCD IPS display"), "Xiaomi", "23127PN0CC"))
         assertTrue(OledSupport.detectOledFrom(emptyList(), "Google", "Pixel 8"))
         assertTrue(OledSupport.detectOledFrom(emptyList(), "samsung", "SM-S918B"))
-        assertFalse(OledSupport.detectOledFrom(emptyList(), "Xiaomi", "23127PN0CC"))
+        assertTrue(OledSupport.detectOledFrom(emptyList(), "Xiaomi", "23127PN0CC"))
+        assertTrue(OledSupport.detectOledFrom(emptyList(), "OnePlus", "PJZ110"))
+        assertTrue(OledSupport.detectOledFrom(emptyList(), "HUAWEI", "ALN-AL00", brand = "HONOR"))
+        assertFalse(OledSupport.detectOledFrom(emptyList(), "UnknownOEM", "Generic Tablet"))
+        assertFalse(OledSupport.detectOledFrom(listOf("LCD IPS"), "Xiaomi", "23127PN0CC"))
+    }
+
+    @Test
+    fun deepSeekOcrPromptDetectionAndCleanup() {
+        val ds = app.easycase.data.ToolSettings("deepseek-ocr", "http://127.0.0.1:8000/v1", "deepseek-ai/DeepSeek-OCR")
+        assertTrue(app.easycase.core.OnlineOcrClient.isDeepSeekOcr(ds))
+        val sf = app.easycase.data.ToolSettings("deepseek-ocr-siliconflow", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-OCR")
+        assertTrue(app.easycase.core.OnlineOcrClient.isDeepSeekOcr(sf))
+        val qwen = app.easycase.data.ToolSettings("bailian-ocr", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-vl-ocr-latest")
+        assertFalse(app.easycase.core.OnlineOcrClient.isDeepSeekOcr(qwen))
+        val raw = "<|grounding|><|ref|>血常规<|/ref|><|det|>[[10,20,300,40]]<|/det|>\n白细胞 6.5×10^9/L"
+        val cleaned = app.easycase.core.OnlineOcrClient.cleanOcrText(raw)
+        assertTrue(cleaned.contains("血常规"))
+        assertTrue(cleaned.contains("白细胞 6.5×10^9/L"))
+        assertFalse(cleaned.contains("<|"))
+    }
+
+    @Test
+    fun scienceTextSuperscriptAndSubscript() {
+        assertEquals("4.5×10⁹/L", ScienceText.normalizeScientific("4.5×10^9/L"))
+        assertEquals("10⁻⁹", ScienceText.normalizeScientific("10^-9"))
+        assertEquals("m²", ScienceText.normalizeScientific("m^2"))
+        assertEquals("m²", ScienceText.normalizeScientific("m^{2}"))
+        assertEquals("SpO₂", ScienceText.normalizeScientific("SpO_2"))
+        assertEquals("H₂O", ScienceText.normalizeScientific("H_{2}O"))
+        assertEquals("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", ScienceText.toSuperscript("0123456789+-"))
+        assertEquals("₀₁₂₃₄₅₆₇₈₉₊₋", ScienceText.toSubscript("0123456789+-"))
+        assertEquals("abc", ScienceText.toSuperscript("abc"))
+        assertEquals("普通文本_abc", ScienceText.normalizeScientific("普通文本_abc"))
+        // Typing normal values that are already Unicode stays unchanged.
+        assertEquals("PaO₂ 98%，×10⁹/L", ScienceText.normalizeScientific("PaO₂ 98%，×10⁹/L"))
+    }
+
+    @Test
+    fun documentTypeDetectionSupportsPngJpgPdf() {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 13, 10, 26, 10)
+        val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 0)
+        val pdf = "%PDF-1.7".toByteArray()
+        assertEquals("image", app.easycase.core.DocumentSupport.detectKind(png, "report.png", "image/png"))
+        assertEquals("image", app.easycase.core.DocumentSupport.detectKind(jpg, "report.jpg", "image/jpeg"))
+        assertEquals("pdf", app.easycase.core.DocumentSupport.detectKind(pdf, "report.pdf", "application/pdf"))
+        assertEquals("image/png", app.easycase.core.DocumentSupport.mimeFor("image", png))
+        assertEquals("application/pdf", app.easycase.core.DocumentSupport.mimeFor("pdf", pdf))
     }
 }

@@ -20,7 +20,10 @@ import app.easycase.core.ConsultLog
 import app.easycase.core.ConsultRules
 import app.easycase.core.ConsultTargets
 import app.easycase.core.CustomModules
+import app.easycase.core.DocumentSupport
 import app.easycase.core.LocalStore
+import app.easycase.core.OcrHelper
+import app.easycase.core.OcrPresets
 import app.easycase.core.OnlineDiff
 import app.easycase.core.OnlineOcrClient
 import app.easycase.core.QrSync
@@ -30,6 +33,7 @@ import app.easycase.core.SyncService
 import app.easycase.core.UpdateCheckDto
 import app.easycase.core.UpdateClient
 import app.easycase.core.VoiceClient
+import app.easycase.core.VoicePresets
 import app.easycase.data.AiReport
 import app.easycase.data.AiSettings
 import app.easycase.data.AppJson
@@ -39,7 +43,9 @@ import app.easycase.data.ChatTurn
 import app.easycase.data.ConsultEntry
 import app.easycase.data.ConsultStep
 import app.easycase.data.DeletedRecord
+import app.easycase.data.ExamAttachment
 import app.easycase.data.PatientInfo
+import app.easycase.data.ProviderProfile
 import app.easycase.data.SectionDef
 import app.easycase.data.SyncConfig
 import app.easycase.data.SyncSecrets
@@ -112,6 +118,13 @@ data class AppState(
     val ocrApiKey: String = "",
     val voiceSettings: ToolSettings = ToolSettings(),
     val voiceApiKey: String = "",
+    // Saved provider profiles (multiple providers per capability, API keys encrypted in Keystore)
+    val aiProfiles: List<ProviderProfile> = emptyList(),
+    val activeAiProfileId: String = "",
+    val ocrProfiles: List<ProviderProfile> = emptyList(),
+    val activeOcrProfileId: String = "",
+    val voiceProfiles: List<ProviderProfile> = emptyList(),
+    val activeVoiceProfileId: String = "",
     // Update / release channel
     val updateChannel: String = "stable",
     val autoCheckUpdate: Boolean = true,
@@ -164,16 +177,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
             runCatching { store.saveAiUsage(aiUsageDoc) }
             val acceptedVersion = store.loadAcceptedTermsVersion()
+            val loadedAiSettings = store.loadSettings()
+            val loadedAiKey = store.loadApiKey()
+            val loadedOcrSettings = store.loadOcrSettings()
+            val loadedOcrKey = store.loadOcrApiKey()
+            val loadedVoiceSettings = store.loadVoiceSettings()
+            val loadedVoiceKey = store.loadVoiceApiKey()
+            val nowIso = RecordEngine.nowIso()
+            val aiPresetName = baseCatalog.aiPresets.firstOrNull { it.id == loadedAiSettings.presetId }?.name ?: "默认 AI 配置"
+            val ocrPresetName = OcrPresets.items.firstOrNull { it.id == loadedOcrSettings.presetId }?.name ?: "默认 OCR 配置"
+            val voicePresetName = VoicePresets.items.firstOrNull { it.id == loadedVoiceSettings.presetId }?.name ?: "默认语音配置"
+            fun seedProfiles(
+                category: String,
+                name: String,
+                seed: ProviderProfile,
+                key: String,
+            ): Pair<List<ProviderProfile>, String> {
+                var list = store.loadProviderProfiles(category)
+                if (list.isEmpty()) {
+                    val profile = seed.copy(id = "default", name = name, updatedAt = nowIso)
+                    list = listOf(profile)
+                    store.saveProviderProfiles(category, list)
+                    store.saveActiveProviderId(category, "default")
+                    store.saveProviderKey(category, "default", key)
+                    return list to "default"
+                }
+                val active = store.loadActiveProviderId(category).takeIf { id -> list.any { it.id == id } } ?: list.first().id
+                store.saveActiveProviderId(category, active)
+                return list to active
+            }
+            val (seededAiProfiles, seededAiId) = seedProfiles(
+                "ai", aiPresetName,
+                ProviderProfile(
+                    presetId = loadedAiSettings.presetId,
+                    baseUrl = loadedAiSettings.baseUrl,
+                    model = loadedAiSettings.model,
+                    temperature = loadedAiSettings.temperature,
+                    promptMode = "auto",
+                ),
+                loadedAiKey,
+            )
+            val (seededOcrProfiles, seededOcrId) = seedProfiles(
+                "ocr", ocrPresetName,
+                ProviderProfile(
+                    presetId = loadedOcrSettings.presetId,
+                    baseUrl = loadedOcrSettings.baseUrl,
+                    model = loadedOcrSettings.model,
+                    promptMode = loadedOcrSettings.promptMode.ifBlank { "auto" },
+                ),
+                loadedOcrKey,
+            )
+            val (seededVoiceProfiles, seededVoiceId) = seedProfiles(
+                "voice", voicePresetName,
+                ProviderProfile(
+                    presetId = loadedVoiceSettings.presetId,
+                    baseUrl = loadedVoiceSettings.baseUrl,
+                    model = loadedVoiceSettings.model,
+                    promptMode = "auto",
+                ),
+                loadedVoiceKey,
+            )
             _state.value = AppState(
                 loading = false,
                 catalog = catalog,
                 records = records,
-                aiSettings = store.loadSettings(),
-                apiKey = store.loadApiKey(),
-                ocrSettings = store.loadOcrSettings(),
-                ocrApiKey = store.loadOcrApiKey(),
-                voiceSettings = store.loadVoiceSettings(),
-                voiceApiKey = store.loadVoiceApiKey(),
+                aiSettings = loadedAiSettings,
+                apiKey = loadedAiKey,
+                ocrSettings = loadedOcrSettings,
+                ocrApiKey = loadedOcrKey,
+                voiceSettings = loadedVoiceSettings,
+                voiceApiKey = loadedVoiceKey,
+                aiProfiles = seededAiProfiles,
+                activeAiProfileId = seededAiId,
+                ocrProfiles = seededOcrProfiles,
+                activeOcrProfileId = seededOcrId,
+                voiceProfiles = seededVoiceProfiles,
+                activeVoiceProfileId = seededVoiceId,
                 themeMode = store.loadThemeMode(),
                 themeColor = store.loadThemeColor(),
                 navRailOpacity = store.loadNavRailOpacity(),
@@ -432,6 +511,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(records = remaining) }
             persistNow(remaining)
         }
+        runCatching { store.deleteAttachmentDir(id) }
         // Record a local tombstone; it is pushed as cloud deleted.json so the next sync will not pull this record back.
         deletedRecords = deletedRecords.filter { it.id != id } + DeletedRecord(id = id, deletedAt = RecordEngine.nowIso())
         runCatching { store.saveDeletedRecords(deletedRecords) }
@@ -455,7 +535,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateValue(fieldId: String, value: String) {
-        mutateCurrent { it.copy(values = it.values + (fieldId to value)) }
+        // Convert 10^9 / SpO_2 style markers to Unicode superscript/subscript for lab data entry.
+        val normalized = app.easycase.core.ScienceText.normalizeScientific(value)
+        mutateCurrent { it.copy(values = it.values + (fieldId to normalized)) }
     }
 
     fun updatePatient(transform: (PatientInfo) -> PatientInfo) {
@@ -706,19 +788,159 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         showMessage("已应用 $count 条 AI 建议，请逐项核对并修改为真实内容")
     }
 
-    fun saveAiSettings(settings: AiSettings, apiKey: String) {
+    private fun newProfileId(prefix: String): String =
+        "${prefix}_${System.currentTimeMillis()}_${(100..999).random()}"
+
+    private fun updateActiveProfile(
+        category: String,
+        activeId: String,
+        profileName: String?,
+        transform: (ProviderProfile) -> ProviderProfile,
+    ): List<ProviderProfile> {
+        val profiles = if (category == "ai") _state.value.aiProfiles
+        else if (category == "ocr") _state.value.ocrProfiles else _state.value.voiceProfiles
+        val mutable = profiles.toMutableList()
+        var index = mutable.indexOfFirst { it.id == activeId }
+        if (index < 0) {
+            val seed = ProviderProfile(id = activeId.ifBlank { "default" })
+            mutable.add(seed)
+            index = mutable.lastIndex
+        }
+        val updated = transform(mutable[index]).copy(updatedAt = RecordEngine.nowIso())
+        if (!profileName.isNullOrBlank()) {
+            val oldName = mutable[index].name
+            if (oldName != profileName.trim()) mutable[index] = updated.copy(name = profileName.trim())
+            else mutable[index] = updated
+        } else {
+            mutable[index] = updated
+        }
+        store.saveProviderProfiles(category, mutable)
+        return mutable
+    }
+
+    /** Keeps the active saved profile in sync when settings arrive from QR sync / cloud settings pull. */
+    private fun syncActiveProfilesFromState() {
+        val s = _state.value
+        val aiList = updateActiveProfile("ai", s.activeAiProfileId.ifBlank { "default" }, null) { old ->
+            old.copy(
+                presetId = s.aiSettings.presetId,
+                baseUrl = s.aiSettings.baseUrl,
+                model = s.aiSettings.model,
+                temperature = s.aiSettings.temperature,
+                name = old.name.ifBlank { s.aiSettings.model.ifBlank { "AI 配置" } },
+            )
+        }
+        val ocrList = updateActiveProfile("ocr", s.activeOcrProfileId.ifBlank { "default" }, null) { old ->
+            old.copy(
+                presetId = s.ocrSettings.presetId,
+                baseUrl = s.ocrSettings.baseUrl,
+                model = s.ocrSettings.model,
+                promptMode = s.ocrSettings.promptMode.ifBlank { "auto" },
+                name = old.name.ifBlank { toolName(s.ocrSettings.presetId) },
+            )
+        }
+        val voiceList = updateActiveProfile("voice", s.activeVoiceProfileId.ifBlank { "default" }, null) { old ->
+            old.copy(
+                presetId = s.voiceSettings.presetId,
+                baseUrl = s.voiceSettings.baseUrl,
+                model = s.voiceSettings.model,
+                name = old.name.ifBlank { toolNameForVoice(s.voiceSettings.presetId) },
+            )
+        }
+        runCatching {
+            store.saveProviderKey("ai", s.activeAiProfileId.ifBlank { "default" }, s.apiKey)
+            store.saveProviderKey("ocr", s.activeOcrProfileId.ifBlank { "default" }, s.ocrApiKey)
+            store.saveProviderKey("voice", s.activeVoiceProfileId.ifBlank { "default" }, s.voiceApiKey)
+        }
+        _state.update { it.copy(aiProfiles = aiList, ocrProfiles = ocrList, voiceProfiles = voiceList) }
+    }
+
+    fun saveAiSettings(settings: AiSettings, apiKey: String, profileName: String? = null) {
         val cleaned = settings.copy(
             baseUrl = settings.baseUrl.trim(),
             model = settings.model.trim(),
             temperature = settings.temperature.coerceIn(0.0, 1.0),
         )
+        val activeId = _state.value.activeAiProfileId.ifBlank { "default" }
+        val key = apiKey.trim()
         runCatching {
             store.saveSettings(cleaned)
-            store.saveApiKey(apiKey)
+            store.saveApiKey(key)
+            store.saveProviderKey("ai", activeId, key)
         }
-        _state.update { it.copy(aiSettings = cleaned, apiKey = apiKey.trim(), aiError = "") }
-        AppLog.action("ai_settings_save", "preset=${cleaned.presetId} model=${cleaned.model} temperature=${cleaned.temperature} keyProvided=${apiKey.isNotBlank()}")
+        val profiles = updateActiveProfile("ai", activeId, profileName) { old ->
+            old.copy(
+                presetId = cleaned.presetId,
+                baseUrl = cleaned.baseUrl,
+                model = cleaned.model,
+                temperature = cleaned.temperature,
+                name = old.name.ifBlank { cleaned.model.ifBlank { "AI 配置" } },
+            )
+        }
+        _state.update { it.copy(aiSettings = cleaned, apiKey = key, aiError = "", aiProfiles = profiles, activeAiProfileId = activeId) }
+        AppLog.action("ai_settings_save", "profile=$activeId preset=${cleaned.presetId} model=${cleaned.model} temperature=${cleaned.temperature} keyProvided=${key.isNotBlank()}")
         showMessage("AI 设置已保存")
+    }
+
+    fun saveAiProfileAsNew(name: String, settings: AiSettings, apiKey: String) {
+        val cleaned = settings.copy(
+            baseUrl = settings.baseUrl.trim(),
+            model = settings.model.trim(),
+            temperature = settings.temperature.coerceIn(0.0, 1.0),
+        )
+        val key = apiKey.trim()
+        val id = newProfileId("ai")
+        val profile = ProviderProfile(
+            id = id,
+            name = name.trim().ifBlank { cleaned.model.ifBlank { "AI 配置" } },
+            presetId = cleaned.presetId,
+            baseUrl = cleaned.baseUrl,
+            model = cleaned.model,
+            temperature = cleaned.temperature,
+            promptMode = "auto",
+            updatedAt = RecordEngine.nowIso(),
+        )
+        val list = _state.value.aiProfiles + profile
+        runCatching {
+            store.saveProviderProfiles("ai", list)
+            store.saveProviderKey("ai", id, key)
+            store.saveActiveProviderId("ai", id)
+            store.saveSettings(cleaned)
+            store.saveApiKey(key)
+        }
+        _state.update { it.copy(aiProfiles = list, activeAiProfileId = id, aiSettings = cleaned, apiKey = key, aiError = "") }
+        AppLog.action("ai_profile_create", "profile=$id name=${profile.name} preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${key.isNotBlank()}")
+        showMessage("已保存为新的 AI 供应商配置：${profile.name}")
+    }
+
+    fun activateAiProfile(id: String) {
+        val profile = _state.value.aiProfiles.firstOrNull { it.id == id } ?: return
+        val key = store.loadProviderKey("ai", id)
+        val settings = AiSettings(
+            presetId = profile.presetId,
+            baseUrl = profile.baseUrl,
+            model = profile.model,
+            temperature = profile.temperature.coerceIn(0.0, 1.0),
+        )
+        runCatching {
+            store.saveActiveProviderId("ai", id)
+            store.saveSettings(settings)
+            store.saveApiKey(key)
+        }
+        _state.update { it.copy(activeAiProfileId = id, aiSettings = settings, apiKey = key, aiError = "") }
+        AppLog.action("ai_profile_activate", "profile=$id preset=${profile.presetId} model=${profile.model} keyConfigured=${key.isNotBlank()}")
+        showMessage("已切换 AI 配置：${profile.name.ifBlank { profile.model }}")
+    }
+
+    fun deleteAiProfile(id: String) {
+        val list = _state.value.aiProfiles
+        if (list.size <= 1) { showMessage("至少保留一个 AI 供应商配置"); return }
+        val remaining = list.filter { it.id != id }
+        runCatching { store.saveProviderProfiles("ai", remaining); store.deleteProviderKey("ai", id) }
+        _state.update { it.copy(aiProfiles = remaining) }
+        if (_state.value.activeAiProfileId == id) activateAiProfile(remaining.first().id)
+        AppLog.action("ai_profile_delete", "profile=$id remaining=${remaining.size}")
+        showMessage("已删除 AI 供应商配置")
     }
 
     suspend fun testConnection(settings: AiSettings, apiKey: String): String {
@@ -740,33 +962,174 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------- online OCR / voice
 
-    fun saveOcrSettings(settings: ToolSettings, apiKey: String) {
-        val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim())
-        runCatching { store.saveOcrSettings(cleaned, apiKey) }
-        _state.update { it.copy(ocrSettings = cleaned, ocrApiKey = apiKey.trim()) }
-        AppLog.action("ocr_settings_save", "preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${apiKey.isNotBlank()}")
+    private fun toolName(presetId: String): String =
+        OcrPresets.items.firstOrNull { it.id == presetId }?.name ?: "OCR 配置"
+
+    fun saveOcrSettings(settings: ToolSettings, apiKey: String, profileName: String? = null) {
+        val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim(), promptMode = settings.promptMode.ifBlank { "auto" })
+        val activeId = _state.value.activeOcrProfileId.ifBlank { "default" }
+        val key = apiKey.trim()
+        runCatching {
+            store.saveOcrSettings(cleaned, key)
+            store.saveProviderKey("ocr", activeId, key)
+        }
+        val profiles = updateActiveProfile("ocr", activeId, profileName) { old ->
+            old.copy(
+                presetId = cleaned.presetId,
+                baseUrl = cleaned.baseUrl,
+                model = cleaned.model,
+                promptMode = cleaned.promptMode,
+                name = old.name.ifBlank { toolName(cleaned.presetId) },
+            )
+        }
+        _state.update { it.copy(ocrSettings = cleaned, ocrApiKey = key, ocrProfiles = profiles, activeOcrProfileId = activeId) }
+        AppLog.action("ocr_settings_save", "profile=$activeId preset=${cleaned.presetId} model=${cleaned.model} prompt=${cleaned.promptMode} keyProvided=${key.isNotBlank()}")
         showMessage("在线 OCR 设置已保存")
     }
 
-    fun saveVoiceSettings(settings: ToolSettings, apiKey: String) {
+    fun saveOcrProfileAsNew(name: String, settings: ToolSettings, apiKey: String) {
+        val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim(), promptMode = settings.promptMode.ifBlank { "auto" })
+        val key = apiKey.trim()
+        val id = newProfileId("ocr")
+        val profile = ProviderProfile(
+            id = id,
+            name = name.trim().ifBlank { toolName(cleaned.presetId) },
+            presetId = cleaned.presetId,
+            baseUrl = cleaned.baseUrl,
+            model = cleaned.model,
+            promptMode = cleaned.promptMode,
+            updatedAt = RecordEngine.nowIso(),
+        )
+        val list = _state.value.ocrProfiles + profile
+        runCatching {
+            store.saveProviderProfiles("ocr", list)
+            store.saveProviderKey("ocr", id, key)
+            store.saveActiveProviderId("ocr", id)
+            store.saveOcrSettings(cleaned, key)
+        }
+        _state.update { it.copy(ocrProfiles = list, activeOcrProfileId = id, ocrSettings = cleaned, ocrApiKey = key) }
+        AppLog.action("ocr_profile_create", "profile=$id name=${profile.name} preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${key.isNotBlank()}")
+        showMessage("已保存为新的 OCR 供应商配置：${profile.name}")
+    }
+
+    fun activateOcrProfile(id: String) {
+        val profile = _state.value.ocrProfiles.firstOrNull { it.id == id } ?: return
+        val key = store.loadProviderKey("ocr", id)
+        val settings = ToolSettings(
+            presetId = profile.presetId,
+            baseUrl = profile.baseUrl,
+            model = profile.model,
+            promptMode = profile.promptMode.ifBlank { "auto" },
+        )
+        runCatching {
+            store.saveActiveProviderId("ocr", id)
+            store.saveOcrSettings(settings, key)
+        }
+        _state.update { it.copy(activeOcrProfileId = id, ocrSettings = settings, ocrApiKey = key) }
+        AppLog.action("ocr_profile_activate", "profile=$id preset=${profile.presetId} model=${profile.model} keyConfigured=${key.isNotBlank()}")
+        showMessage("已切换 OCR 配置：${profile.name.ifBlank { profile.model }}")
+    }
+
+    fun deleteOcrProfile(id: String) {
+        val list = _state.value.ocrProfiles
+        if (list.size <= 1) { showMessage("至少保留一个 OCR 供应商配置"); return }
+        val remaining = list.filter { it.id != id }
+        runCatching { store.saveProviderProfiles("ocr", remaining); store.deleteProviderKey("ocr", id) }
+        _state.update { it.copy(ocrProfiles = remaining) }
+        if (_state.value.activeOcrProfileId == id) activateOcrProfile(remaining.first().id)
+        AppLog.action("ocr_profile_delete", "profile=$id remaining=${remaining.size}")
+        showMessage("已删除 OCR 供应商配置")
+    }
+
+    private fun toolNameForVoice(presetId: String): String =
+        VoicePresets.items.firstOrNull { it.id == presetId }?.name ?: "语音配置"
+
+    fun saveVoiceSettings(settings: ToolSettings, apiKey: String, profileName: String? = null) {
         val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim())
-        runCatching { store.saveVoiceSettings(cleaned, apiKey) }
-        _state.update { it.copy(voiceSettings = cleaned, voiceApiKey = apiKey.trim()) }
-        AppLog.action("voice_settings_save", "preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${apiKey.isNotBlank()}")
+        val activeId = _state.value.activeVoiceProfileId.ifBlank { "default" }
+        val key = apiKey.trim()
+        runCatching {
+            store.saveVoiceSettings(cleaned, key)
+            store.saveProviderKey("voice", activeId, key)
+        }
+        val profiles = updateActiveProfile("voice", activeId, profileName) { old ->
+            old.copy(
+                presetId = cleaned.presetId,
+                baseUrl = cleaned.baseUrl,
+                model = cleaned.model,
+                name = old.name.ifBlank { toolNameForVoice(cleaned.presetId) },
+            )
+        }
+        _state.update { it.copy(voiceSettings = cleaned, voiceApiKey = key, voiceProfiles = profiles, activeVoiceProfileId = activeId) }
+        AppLog.action("voice_settings_save", "profile=$activeId preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${key.isNotBlank()}")
         showMessage("语音输入设置已保存")
+    }
+
+    fun saveVoiceProfileAsNew(name: String, settings: ToolSettings, apiKey: String) {
+        val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim())
+        val key = if (cleaned.presetId == "system") "" else apiKey.trim()
+        val id = newProfileId("voice")
+        val profile = ProviderProfile(
+            id = id,
+            name = name.trim().ifBlank { toolNameForVoice(cleaned.presetId) },
+            presetId = cleaned.presetId,
+            baseUrl = cleaned.baseUrl,
+            model = cleaned.model,
+            promptMode = "auto",
+            updatedAt = RecordEngine.nowIso(),
+        )
+        val list = _state.value.voiceProfiles + profile
+        runCatching {
+            store.saveProviderProfiles("voice", list)
+            store.saveProviderKey("voice", id, key)
+            store.saveActiveProviderId("voice", id)
+            store.saveVoiceSettings(cleaned, key)
+        }
+        _state.update { it.copy(voiceProfiles = list, activeVoiceProfileId = id, voiceSettings = cleaned, voiceApiKey = key) }
+        AppLog.action("voice_profile_create", "profile=$id name=${profile.name} preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${key.isNotBlank()}")
+        showMessage("已保存为新的语音供应商配置：${profile.name}")
+    }
+
+    fun activateVoiceProfile(id: String) {
+        val profile = _state.value.voiceProfiles.firstOrNull { it.id == id } ?: return
+        val key = store.loadProviderKey("voice", id)
+        val settings = ToolSettings(
+            presetId = profile.presetId,
+            baseUrl = profile.baseUrl,
+            model = profile.model,
+            promptMode = "auto",
+        )
+        runCatching {
+            store.saveActiveProviderId("voice", id)
+            store.saveVoiceSettings(settings, key)
+        }
+        _state.update { it.copy(activeVoiceProfileId = id, voiceSettings = settings, voiceApiKey = key) }
+        AppLog.action("voice_profile_activate", "profile=$id preset=${profile.presetId} model=${profile.model} keyConfigured=${key.isNotBlank()}")
+        showMessage("已切换语音配置：${profile.name.ifBlank { profile.model }}")
+    }
+
+    fun deleteVoiceProfile(id: String) {
+        val list = _state.value.voiceProfiles
+        if (list.size <= 1) { showMessage("至少保留一个语音供应商配置"); return }
+        val remaining = list.filter { it.id != id }
+        runCatching { store.saveProviderProfiles("voice", remaining); store.deleteProviderKey("voice", id) }
+        _state.update { it.copy(voiceProfiles = remaining) }
+        if (_state.value.activeVoiceProfileId == id) activateVoiceProfile(remaining.first().id)
+        AppLog.action("voice_profile_delete", "profile=$id remaining=${remaining.size}")
+        showMessage("已删除语音供应商配置")
     }
 
     suspend fun recognizeOnline(context: Context, uri: Uri): String {
         val s = _state.value
         val settings = s.ocrSettings
         val key = s.ocrApiKey
-        AppLog.action("ocr_online", "preset=${settings.presetId} model=${settings.model} keyConfigured=${key.isNotBlank()}")
+        AppLog.action("ocr_online", "preset=${settings.presetId} model=${settings.model} prompt=${settings.promptMode} keyConfigured=${key.isNotBlank()}")
         val started = System.currentTimeMillis()
         return try {
             val result = withContext(Dispatchers.IO) {
-                val jpeg = OnlineOcrClient.prepareJpeg(context, uri)
-                AppLog.debug("OCR", "image prepared bytes=${jpeg.size}")
-                OnlineOcrClient.recognize(settings, key, jpeg)
+                val doc = DocumentSupport.prepare(context, uri)
+                AppLog.debug("OCR", "document prepared kind=${doc.kind} pages=${doc.renderedPages}/${doc.pageCount} firstBytes=${doc.jpegPages.firstOrNull()?.size ?: 0}")
+                OnlineOcrClient.recognize(settings, key, doc.jpegPages)
             }
             val elapsed = System.currentTimeMillis() - started
             AppLog.info("OCR", "online success chars=${result.length} costMs=$elapsed")
@@ -776,6 +1139,110 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val elapsed = System.currentTimeMillis() - started
             AppLog.error("OCR", "online failed costMs=$elapsed", e)
             recordAiUsage(AiUsage.MODE_OCR_ONLINE, "", 0, 0, false, elapsed)
+            throw e
+        }
+    }
+
+    suspend fun recognizeOffline(context: Context, uri: Uri): String {
+        val started = System.currentTimeMillis()
+        return try {
+            val result = withContext(Dispatchers.IO) {
+                val doc = DocumentSupport.prepare(context, uri)
+                AppLog.debug("OCR", "offline document prepared kind=${doc.kind} pages=${doc.renderedPages}/${doc.pageCount}")
+                OcrHelper.recognizeJpegPages(doc.jpegPages)
+            }
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.info("OCR", "offline success chars=${result.length} costMs=$elapsed")
+            result
+        } catch (e: Exception) {
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.error("OCR", "offline failed costMs=$elapsed", e)
+            throw e
+        }
+    }
+
+    // ------------------------------------------ record exam attachments (lab/imaging)
+
+    fun addExamAttachment(name: String, mime: String, kind: String, bytes: ByteArray): ExamAttachment? {
+        val record = _state.value.current ?: return null
+        val id = newProfileId("att")
+        val ext = when (mime) {
+            "application/pdf" -> "pdf"
+            "image/png" -> "png"
+            else -> "jpg"
+        }
+        val stored = "$id.$ext"
+        val saved = runCatching { store.saveAttachmentFile(record.id, stored, bytes) }.getOrNull()
+        if (saved == null) {
+            AppLog.error("Attachment", "save failed record=${LogRedactor.shortId(record.id)} bytes=${bytes.size}")
+            showMessage("保存附件失败，请检查存储空间后重试")
+            return null
+        }
+        val attachment = ExamAttachment(
+            id = id,
+            name = name.take(120).ifBlank { stored },
+            mime = mime,
+            kind = if (kind == "imaging") "imaging" else "lab",
+            size = bytes.size.toLong(),
+            createdAt = RecordEngine.nowIso(),
+            storedName = stored,
+        )
+        mutateCurrent { it.copy(attachments = it.attachments + attachment) }
+        AppLog.action("attachment_add", "record=${LogRedactor.shortId(record.id)} kind=${attachment.kind} mime=$mime bytes=${bytes.size}")
+        showMessage("已保存到病历存档：${attachment.name}")
+        return attachment
+    }
+
+    fun removeExamAttachment(attachmentId: String) {
+        val record = _state.value.current ?: return
+        val att = record.attachments.firstOrNull { it.id == attachmentId } ?: return
+        runCatching { store.deleteAttachmentFile(record.id, att.storedName) }
+        mutateCurrent { it.copy(attachments = it.attachments.filterNot { a -> a.id == attachmentId }) }
+        AppLog.action("attachment_delete", "record=${LogRedactor.shortId(record.id)} kind=${att.kind}")
+        showMessage("已删除附件：${att.name}")
+    }
+
+    fun updateExamAttachmentText(attachmentId: String, text: String, engine: String) {
+        mutateCurrent { rec ->
+            rec.copy(
+                attachments = rec.attachments.map { att ->
+                    if (att.id == attachmentId) att.copy(parsedText = text, parsedEngine = engine) else att
+                },
+            )
+        }
+    }
+
+    suspend fun recognizeAttachment(attachmentId: String, engine: String): String {
+        val s = _state.value
+        val record = s.current ?: throw AiException("未打开病历")
+        val att = record.attachments.firstOrNull { it.id == attachmentId } ?: throw AiException("附件不存在")
+        val file = store.loadAttachmentFile(record.id, att.storedName)
+            ?: throw AiException("附件文件不存在或已损坏，请重新添加：${att.name}")
+        val started = System.currentTimeMillis()
+        val online = engine == "online"
+        val maxPdfPages = DocumentSupport.MAX_PDF_PAGES
+        AppLog.action(
+            if (online) "attachment_ocr_online" else "attachment_ocr_offline",
+            "kind=${att.kind} mime=${att.mime} bytes=${att.size} model=${if (online) s.ocrSettings.model else "offline"}",
+        )
+        return try {
+            val result = withContext(Dispatchers.IO) {
+                val bytes = file.readBytes()
+                val doc = DocumentSupport.prepareBytes(getApplication<android.app.Application>(), att.name, att.mime, bytes, maxPdfPages = maxPdfPages)
+                val text = if (online) OnlineOcrClient.recognize(s.ocrSettings, s.ocrApiKey, doc.jpegPages)
+                else OcrHelper.recognizeJpegPages(doc.jpegPages)
+                if (doc.kind == "pdf" && doc.pageCount > doc.renderedPages) {
+                    text + "\n\n（PDF 共 ${doc.pageCount} 页，本次解析前 ${doc.renderedPages} 页）"
+                } else text
+            }
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.info("Attachment", "ocr success chars=${result.length} costMs=$elapsed engine=$engine")
+            if (online) recordAiUsage(AiUsage.MODE_OCR_ONLINE, "", 0, result.length, true, elapsed)
+            result
+        } catch (e: Exception) {
+            val elapsed = System.currentTimeMillis() - started
+            AppLog.error("Attachment", "ocr failed costMs=$elapsed engine=$engine", e)
+            if (online) recordAiUsage(AiUsage.MODE_OCR_ONLINE, "", 0, 0, false, elapsed)
             throw e
         }
     }
@@ -1185,6 +1652,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         autoCheckUpdate = applied?.autoCheckUpdate ?: st.autoCheckUpdate,
                     )
                 }
+                if (applied != null) syncActiveProfilesFromState()
                 AppLog.info(
                     "Sync",
                     "sync success provider=${config.provider} mergedRecords=${merged?.size} tombstones=${mergedDeleted?.size} " +
@@ -1431,6 +1899,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             AppLog.info("Sync", "qr sync no applicable settings")
             return "同步码中没有可应用于本机的设置"
         }
+        syncActiveProfilesFromState()
         val hasKeys = d.ak.isNotBlank() || d.ok.isNotBlank() || d.vk.isNotBlank() || d.wp.isNotBlank() || d.ka.isNotBlank() || d.ks.isNotBlank()
         AppLog.info("Sync", "qr sync applied categories=${applied.joinToString(",")} hasKeys=$hasKeys")
         val msg = "已从电脑同步：" + applied.joinToString("、") + "。" +

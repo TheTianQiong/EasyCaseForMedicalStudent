@@ -7,6 +7,7 @@ import android.util.Base64
 import app.easycase.data.AiSettings
 import app.easycase.data.AppJson
 import app.easycase.data.CaseRecord
+import app.easycase.data.ProviderProfile
 import app.easycase.data.DeletedRecord
 import app.easycase.data.SectionDef
 import app.easycase.data.SyncConfig
@@ -79,6 +80,7 @@ class LocalStore(context: Context) {
     private val syncSecretBox = SecretBox("easycase_sync_v1")
     private val ocrSecretBox = SecretBox("easycase_ocr_key_v1")
     private val voiceSecretBox = SecretBox("easycase_voice_key_v1")
+    private val providerSecretBox = SecretBox("easycase_provider_keys_v1")
 
     fun loadCases(): List<CaseRecord> {
         if (!casesFile.exists()) return emptyList()
@@ -139,6 +141,7 @@ class LocalStore(context: Context) {
         presetId = prefs.getString("ocr.presetId", "bailian-ocr") ?: "bailian-ocr",
         baseUrl = prefs.getString("ocr.baseUrl", "https://dashscope.aliyuncs.com/compatible-mode/v1") ?: "",
         model = prefs.getString("ocr.model", "qwen-vl-ocr-latest") ?: "",
+        promptMode = prefs.getString("ocr.promptMode", "auto") ?: "auto",
     )
 
     fun saveOcrSettings(settings: ToolSettings, key: String?) {
@@ -146,6 +149,7 @@ class LocalStore(context: Context) {
             .putString("ocr.presetId", settings.presetId)
             .putString("ocr.baseUrl", settings.baseUrl.trim())
             .putString("ocr.model", settings.model.trim())
+            .putString("ocr.promptMode", settings.promptMode.ifBlank { "auto" })
         if (key != null) {
             val trimmed = key.trim()
             if (trimmed.isEmpty()) editor.remove("ocr.apiKeyEnc") else editor.putString("ocr.apiKeyEnc", ocrSecretBox.encrypt(trimmed))
@@ -185,6 +189,74 @@ class LocalStore(context: Context) {
         val trimmed = key.trim()
         if (trimmed.isEmpty()) prefs.edit().remove("voice.apiKeyEnc").apply()
         else prefs.edit().putString("voice.apiKeyEnc", voiceSecretBox.encrypt(trimmed)).apply()
+    }
+
+    // ------------------------------------------- reusable provider profiles
+
+    fun loadProviderProfiles(category: String): List<ProviderProfile> {
+        val raw = prefs.getString("providers.$category.profiles", null) ?: return emptyList()
+        return runCatching {
+            AppJson.decodeFromString(ListSerializer(ProviderProfile.serializer()), raw)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveProviderProfiles(category: String, profiles: List<ProviderProfile>) {
+        prefs.edit()
+            .putString("providers.$category.profiles", AppJson.encodeToString(ListSerializer(ProviderProfile.serializer()), profiles))
+            .putString(KEY_SETTINGS_UPDATED_AT, RecordEngine.nowIso())
+            .apply()
+    }
+
+    fun loadActiveProviderId(category: String): String = prefs.getString("providers.$category.active", "") ?: ""
+
+    fun saveActiveProviderId(category: String, id: String) {
+        prefs.edit().putString("providers.$category.active", id).apply()
+    }
+
+    fun loadProviderKey(category: String, profileId: String): String =
+        providerSecretBox.decrypt(prefs.getString("providers.$category.key.$profileId", "") ?: "")
+
+    fun saveProviderKey(category: String, profileId: String, key: String) {
+        val trimmed = key.trim()
+        val editor = prefs.edit()
+        if (trimmed.isEmpty()) editor.remove("providers.$category.key.$profileId")
+        else {
+            val enc = providerSecretBox.encrypt(trimmed)
+            if (enc.isNotEmpty()) editor.putString("providers.$category.key.$profileId", enc)
+        }
+        editor.apply()
+    }
+
+    fun deleteProviderKey(category: String, profileId: String) {
+        prefs.edit().remove("providers.$category.key.$profileId").apply()
+    }
+
+    // --------------------------------------------- record exam attachments
+
+    private fun attachmentDir(recordId: String): File =
+        File(File(dir, "attachments"), recordId.replace(Regex("[^A-Za-z0-9_.-]"), "_")).apply { mkdirs() }
+
+    fun saveAttachmentFile(recordId: String, storedName: String, bytes: ByteArray): File {
+        val safe = storedName.substringAfterLast('/').substringAfterLast(File.separatorChar)
+        val file = File(attachmentDir(recordId), safe)
+        file.writeBytes(bytes)
+        return file
+    }
+
+    fun loadAttachmentFile(recordId: String, storedName: String): File? {
+        val safe = storedName.substringAfterLast('/').substringAfterLast(File.separatorChar)
+        if (safe.isBlank()) return null
+        val file = File(attachmentDir(recordId), safe)
+        return if (file.isFile && file.length() > 0) file else null
+    }
+
+    fun deleteAttachmentFile(recordId: String, storedName: String) {
+        val safe = storedName.substringAfterLast('/').substringAfterLast(File.separatorChar)
+        if (safe.isNotBlank()) runCatching { File(attachmentDir(recordId), safe).delete() }
+    }
+
+    fun deleteAttachmentDir(recordId: String) {
+        runCatching { attachmentDir(recordId).deleteRecursively() }
     }
 
     fun loadUpdateChannel(): String = prefs.getString("update.channel", "stable") ?: "stable"

@@ -44,11 +44,25 @@ object OcrPresets {
             note = "通用视觉理解模型，手写识别与版面理解较强、响应略慢；使用百炼 API Key。",
         ),
         AiPreset(
+            id = "deepseek-ocr-siliconflow",
+            name = "DeepSeek-OCR · 硅基流动",
+            baseUrl = "https://api.siliconflow.cn/v1",
+            model = "deepseek-ai/DeepSeek-OCR",
+            note = "使用官方开源模型 deepseek-ai/DeepSeek-OCR（硅基流动模型广场需已上架该模型）；按 DeepSeek-OCR 官方提示词 Free OCR / Convert the document to markdown 调用，适合化验单、影像报告、表格与复杂版面。",
+        ),
+        AiPreset(
+            id = "deepseek-ocr-modelscope",
+            name = "DeepSeek-OCR · 魔搭 ModelScope",
+            baseUrl = "https://api-inference.modelscope.cn/v1",
+            model = "deepseek-ai/DeepSeek-OCR",
+            note = "使用魔搭社区 Inference API 调用 deepseek-ai/DeepSeek-OCR；需在魔搭控制台绑定阿里云账号并创建 API Token（作为 API Key）。",
+        ),
+        AiPreset(
             id = "deepseek-ocr",
-            name = "DeepSeek-OCR（第三方 / 自建）",
-            baseUrl = "",
-            model = "deepseek-ocr",
-            note = "DeepSeek-OCR 为开源模型，请在支持该模型的 OpenAI 兼容视觉服务或自建服务中填写 Base URL 与 API Key。",
+            name = "DeepSeek-OCR · 官方 vLLM / 自建",
+            baseUrl = "http://127.0.0.1:8000/v1",
+            model = "deepseek-ai/DeepSeek-OCR",
+            note = "按官方 GitHub/网页说明用 vLLM 启动 deepseek-ai/DeepSeek-OCR（如 vllm serve deepseek-ai/DeepSeek-OCR），OpenAI 兼容地址默认 /v1；也可把 Base URL 换成其他 DeepSeek-OCR 兼容服务。提示词使用官方 Free OCR / <|grounding|>Convert the document to markdown.。",
         ),
         AiPreset(
             id = "custom",
@@ -115,69 +129,109 @@ object OnlineOcrClient {
     private fun normalizeEndpoint(baseUrl: String): String {
         var base = AiClient.normalizeBase(baseUrl)
         if (base.endsWith("/audio/transcriptions", ignoreCase = true)) base = base.dropLast("/audio/transcriptions".length)
+        if (Regex("^https?://[^/]+$", RegexOption.IGNORE_CASE).matches(base)) {
+            val host = base.lowercase()
+            if (host.contains("siliconflow") || host.contains("dashscope") || host.contains("modelscope") || host.contains("deepseek.com")) {
+                base += "/v1"
+            }
+        }
         return base
     }
 
-    /** Downscales an image picked from camera/gallery to a compact JPEG (max side 1600 px, quality 85). */
-    fun prepareJpeg(context: Context, uri: Uri, maxSide: Int = 1600): ByteArray {
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: throw AiException("无法读取图片，请重新选择或拍摄。")
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw AiException("无法解析图片格式，请选择 JPG / PNG 图片。")
-        var sample = 1
-        while (bounds.outWidth / sample > maxSide * 2 || bounds.outHeight / sample > maxSide * 2) sample *= 2
-        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
-        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOptions) }
-            ?: throw AiException("无法读取图片，请重新选择或拍摄。")
-        val maxDim = maxOf(decoded.width, decoded.height)
-        val bitmap = if (maxDim > maxSide) {
-            val scale = maxSide.toFloat() / maxDim
-            Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true)
-        } else decoded
-        val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-        return out.toByteArray()
+    /** Whether the selected provider is a DeepSeek-OCR model (official open-source model / vLLM endpoint). */
+    fun isDeepSeekOcr(settings: ToolSettings): Boolean {
+        val model = settings.model.lowercase()
+        return settings.presetId.startsWith("deepseek-ocr") ||
+            model.contains("deepseek-ocr") ||
+            settings.baseUrl.lowercase().contains("deepseek-ocr")
     }
 
-    fun recognize(settings: ToolSettings, apiKey: String, jpegBytes: ByteArray): String {
+    /** Official DeepSeek-OCR prompts from the model card: "\nFree OCR. " or "\n<|grounding|>Convert the document to markdown. ". */
+    private fun promptText(settings: ToolSettings): String {
+        if (!isDeepSeekOcr(settings)) return "请识别并输出这张图片中的全部文字，只返回识别出的文字。"
+        return when (settings.promptMode) {
+            "free" -> "\nFree OCR. "
+            else -> "\n<|grounding|>Convert the document to markdown. "
+        }
+    }
+
+    /** Recognizes one or more prepared page JPEGs and joins the text. */
+    fun recognize(settings: ToolSettings, apiKey: String, jpegPages: List<ByteArray>): String {
+        if (jpegPages.isEmpty()) throw AiException("没有可识别的图片页面，请重新选择或拍摄。")
+        val results = ArrayList<String>(jpegPages.size)
+        for ((index, jpeg) in jpegPages.withIndex()) {
+            val text = recognizePage(settings, apiKey, jpeg).trim()
+            if (text.isNotBlank()) {
+                results.add(if (jpegPages.size > 1) "【第 ${index + 1} 页】\n$text" else text)
+            }
+        }
+        val joined = results.joinToString("\n\n").trim()
+        if (joined.isEmpty()) throw AiException("在线 OCR 未返回文字，请确认模型支持图片输入并重试。")
+        return joined
+    }
+
+    fun recognize(settings: ToolSettings, apiKey: String, jpegBytes: ByteArray): String =
+        recognize(settings, apiKey, listOf(jpegBytes))
+
+    private fun recognizePage(settings: ToolSettings, apiKey: String, jpegBytes: ByteArray): String {
         val base = normalizeEndpoint(settings.baseUrl)
         if (base.isEmpty()) throw AiException("在线 OCR 接口地址为空，请到「设置 → OCR 与语音输入」中填写。")
         val model = settings.model.trim()
         if (model.isEmpty()) throw AiException("在线 OCR 模型名称为空，请到「设置 → OCR 与语音输入」中填写。")
         val key = apiKey.trim()
-        if (key.isEmpty()) throw AiException("尚未配置在线 OCR API Key，请到「设置 → OCR 与语音输入」中填写。")
+        val localEndpoint = base.contains("127.0.0.1") || base.contains("localhost") || base.contains("10.0.2.2") ||
+            base.startsWith("http://192.168.") || base.startsWith("http://10.")
+        if (key.isEmpty() && !localEndpoint) throw AiException("尚未配置在线 OCR API Key，请到「设置 → OCR 与语音输入」中填写。")
+        val deepSeek = isDeepSeekOcr(settings)
         val dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
         val payload = buildJsonObject {
             put("model", model)
             put("temperature", 0.0)
             put("stream", false)
+            if (deepSeek) put("max_tokens", 8192)
             putJsonArray("messages") {
-                addJsonObject {
-                    put("role", "system")
-                    put("content", SYSTEM_PROMPT)
-                }
-                addJsonObject {
-                    put("role", "user")
-                    putJsonArray("content") {
-                        addJsonObject {
-                            put("type", "text")
-                            put("text", "请识别并输出这张图片中的全部文字，只返回识别出的文字。")
+                if (deepSeek) {
+                    // Official DeepSeek-OCR vLLM usage: image first, then the official prompt text.
+                    addJsonObject {
+                        put("role", "user")
+                        putJsonArray("content") {
+                            addJsonObject {
+                                put("type", "image_url")
+                                put("image_url", buildJsonObject { put("url", dataUrl) })
+                            }
+                            addJsonObject {
+                                put("type", "text")
+                                put("text", promptText(settings))
+                            }
                         }
-                        addJsonObject {
-                            put("type", "image_url")
-                            put("image_url", buildJsonObject { put("url", dataUrl) })
+                    }
+                } else {
+                    addJsonObject {
+                        put("role", "system")
+                        put("content", SYSTEM_PROMPT)
+                    }
+                    addJsonObject {
+                        put("role", "user")
+                        putJsonArray("content") {
+                            addJsonObject {
+                                put("type", "text")
+                                put("text", "请识别并输出这张图片中的全部文字，只返回识别出的文字。")
+                            }
+                            addJsonObject {
+                                put("type", "image_url")
+                                put("image_url", buildJsonObject { put("url", dataUrl) })
+                            }
                         }
                     }
                 }
             }
         }
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url("$base/chat/completions")
-            .header("Authorization", "Bearer $key")
             .header("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
+        if (key.isNotEmpty()) requestBuilder.header("Authorization", "Bearer $key")
+        val request = requestBuilder.build()
         val (code, body) = try {
             http.newCall(request).execute().use { resp -> resp.code to resp.body?.string().orEmpty() }
         } catch (e: Exception) {
@@ -210,13 +264,18 @@ object OnlineOcrClient {
         }
         if (content.isNullOrBlank()) {
             val err = (root["error"] as? JsonObject)?.get("message")?.let { (it as? JsonPrimitive)?.contentOrNull }
+                ?: (root["message"] as? JsonPrimitive)?.contentOrNull
             throw AiException(if (!err.isNullOrBlank()) "在线 OCR 服务错误：$err" else "在线 OCR 返回内容为空，请检查模型名称或稍后重试。")
         }
         return content
     }
 
-    private fun cleanOcrText(raw: String): String {
+    fun cleanOcrText(raw: String): String {
         var text = raw.trim()
+        // DeepSeek-OCR grounding output includes layout/coordinate tags; keep the recognized text/markdown only.
+        text = text.replace(Regex("<\\|det\\|>.*?<\\|/det\\|>", RegexOption.DOT_MATCHES_ALL), "")
+        text = text.replace(Regex("<\\|[^|>]+\\|>"), "")
+        text = text.replace(Regex("\\[\\[\\d+(?:\\.\\d+)?,\\s*\\d+(?:\\.\\d+)?,\\s*\\d+(?:\\.\\d+)?,\\s*\\d+(?:\\.\\d+)?\\]\\]"), "")
         if (text.startsWith("```")) {
             text = text.replace(Regex("^```[a-zA-Z]*\\s*"), "").replace(Regex("\\s*```$"), "")
         }

@@ -58,12 +58,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
@@ -114,7 +119,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -127,16 +134,19 @@ import app.easycase.core.LogRedactor
 import app.easycase.core.NavLabels
 import app.easycase.core.AiPrompts
 import app.easycase.core.ConsultLog
+import app.easycase.core.DocumentSupport
 import app.easycase.core.MedicalDocumentBuilder
 import app.easycase.core.MedicalDocumentRenderer
 import app.easycase.core.OcrHelper
 import app.easycase.core.OcrPresets
 import app.easycase.core.RecordEngine
+import app.easycase.core.ScienceText
 import app.easycase.core.appendDictation
 import app.easycase.data.AiReport
 import app.easycase.data.CaseRecord
 import app.easycase.data.Catalog
 import app.easycase.data.ChecklistItem
+import app.easycase.data.ExamAttachment
 import app.easycase.data.FieldDef
 import app.easycase.data.PatientInfo
 import app.easycase.data.SectionDef
@@ -230,10 +240,8 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         lastOcrUri = uri
         lastOcrEngine = engine
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (engine == "online") vm.recognizeOnline(context, uri) else OcrHelper.recognize(context, uri)
-                }
+            val result = runCatching {
+                if (engine == "online") vm.recognizeOnline(context, uri) else vm.recognizeOffline(context, uri)
             }
             ocrBusy = false
             result.onSuccess { text ->
@@ -242,7 +250,8 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 else ocrText = text
             }.onFailure {
                 AppLog.error("OCR", "failed engine=$engine", it)
-                ocrError = "文字识别失败：${it.message ?: "请重试"}"
+                val prefix = if (engine == "online") "在线文字识别失败：" else "离线文字识别失败："
+                ocrError = prefix + (it.message ?: "请重试")
             }
         }
     }
@@ -251,7 +260,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         val file = cameraFile
         if (ok && file != null && file.exists()) pendingOcrUri = Uri.fromFile(file)
     }
-    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) pendingOcrUri = uri
     }
     LaunchedEffect(pendingOcrUri) {
@@ -555,6 +564,18 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                         if (section.id == "chief" && template.sections.any { it.id == "hpi" }) {
                             AiConsultEntryCard(onOpen = { vm.openConsult() })
                         }
+                        // 实验室检查 / 影像学检查报告附件（PNG / JPG / PDF 存档与解析）。
+                        if (section.id == "aux") {
+                            ExamAttachmentsCard(
+                                vm = vm,
+                                state = state,
+                                record = record,
+                                onAiOrganize = { text ->
+                                    showAi = true
+                                    vm.runAi(AiPrompts.MODE_OCR, text)
+                                },
+                            )
+                        }
                     }
                     item(key = "editor-footer") {
                         Text(
@@ -758,7 +779,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 canReRun = lastOcrUri != null && lastOcrEngine.isNotEmpty() && lastOcrEngine != ocrEngine && !ocrBusy,
                 onReRun = { lastOcrUri?.let { uri -> runOcr(uri, ocrEngine) } },
                 onCamera = { openCamera() },
-                onGallery = { AppLog.action("ocr_gallery_open"); ocrError = ""; galleryLauncher.launch("image/*") },
+                onGallery = { AppLog.action("ocr_gallery_open"); ocrError = ""; galleryLauncher.launch(arrayOf("image/png", "image/jpeg", "application/pdf")) },
                 onAi = {
                     if (ocrText.isBlank()) {
                         vm.showMessage("请先拍照/选择图片识别文字，或手动输入要整理的文字")
@@ -1763,7 +1784,23 @@ private fun LongTextEditorDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
-    var text by remember(initial) { mutableStateOf(initial) }
+    var value by remember(initial) { mutableStateOf(TextFieldValue(initial)) }
+    fun replaceSelection(transform: (String) -> String) {
+        val start = value.selection.min
+        val end = value.selection.max
+        if (start == end) return
+        val selected = value.text.substring(start, end)
+        val replaced = transform(selected)
+        if (replaced == selected) return
+        val next = value.text.replaceRange(start, end, replaced)
+        value = TextFieldValue(next, TextRange(start, start + replaced.length))
+    }
+    fun insertAtCursor(snippet: String) {
+        val start = value.selection.min
+        val end = value.selection.max
+        val next = value.text.replaceRange(start, end, snippet)
+        value = TextFieldValue(next, TextRange(start + snippet.length))
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("窗口编辑 · ${field.label}") },
@@ -1776,12 +1813,24 @@ private fun LongTextEditorDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ActionChip("上标选中", onClick = { replaceSelection(ScienceText::toSuperscript) }, enabled = value.selection.min != value.selection.max)
+                    ActionChip("下标选中", onClick = { replaceSelection(ScienceText::toSubscript) }, enabled = value.selection.min != value.selection.max)
+                    ActionChip("×10⁹", onClick = { insertAtCursor("×10⁹") })
+                    ActionChip("×10⁻⁹", onClick = { insertAtCursor("×10⁻⁹") })
+                    ActionChip("²", onClick = { insertAtCursor("²") })
+                    ActionChip("₂", onClick = { insertAtCursor("₂") })
+                    ActionChip("转换 ^/_", onClick = {
+                        val converted = ScienceText.normalizeScientific(value.text)
+                        if (converted != value.text) value = TextFieldValue(converted, TextRange(converted.length))
+                    })
+                }
                 OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
+                    value = value,
+                    onValueChange = { value = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 170.dp, max = 340.dp),
+                        .heightIn(min = 170.dp, max = 300.dp),
                     placeholder = if (field.placeholder.isNotBlank()) {
                         { Text(RecordEngine.displayTemplate(field.placeholder)) }
                     } else null,
@@ -1790,7 +1839,12 @@ private fun LongTextEditorDialog(
                     shape = RoundedCornerShape(12.dp),
                 )
                 Text(
-                    "${text.length} 字 · 保存后自动写回病历",
+                    "支持上下标：可直接输入 10^9、10^-9、SpO_2、H_{2}O 等，保存时会自动转为 10⁹、10⁻⁹、SpO₂、H₂O；也可选中文字后点「上标选中 / 下标选中」或插入常用符号。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "${value.text.length} 字 · 保存后自动写回病历",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1798,7 +1852,7 @@ private fun LongTextEditorDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                onSave(text)
+                onSave(ScienceText.normalizeScientific(value.text))
                 onDismiss()
             }) { Text("保存") }
         },
@@ -2326,6 +2380,289 @@ private fun ExportSheetContent(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun ExamAttachmentsCard(
+    vm: AppViewModel,
+    state: AppState,
+    record: CaseRecord,
+    onAiOrganize: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var kind by rememberSaveable(record.id) { mutableStateOf("lab") }
+    var engine by rememberSaveable(record.id) { mutableStateOf("offline") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var parseBusyId by remember { mutableStateOf("") }
+    var parseError by remember { mutableStateOf("") }
+    var dialogAtt by remember { mutableStateOf<ExamAttachment?>(null) }
+    var dialogText by remember { mutableStateOf("") }
+
+    fun parseAttachment(att: ExamAttachment) {
+        if (parseBusyId.isNotEmpty()) return
+        if (engine == "online" && (state.ocrApiKey.isBlank() || state.ocrSettings.baseUrl.isBlank() || state.ocrSettings.model.isBlank())) {
+            parseError = "尚未配置在线 OCR，请到「设置 → OCR 与语音输入」选择供应商并填写 API Key。"
+            return
+        }
+        scope.launch {
+            parseBusyId = att.id
+            parseError = ""
+            runCatching { vm.recognizeAttachment(att.id, engine) }
+                .onSuccess { text ->
+                    if (text.isBlank()) {
+                        parseError = "未识别到文字，请确保报告清晰、文字尽量水平、光线充足后重试。"
+                    } else {
+                        val label = if (engine == "online") state.ocrSettings.model.ifBlank { "online" } else "offline"
+                        vm.updateExamAttachmentText(att.id, text, label)
+                        dialogAtt = att.copy(parsedText = text, parsedEngine = label)
+                        dialogText = text
+                        vm.showMessage("附件解析完成，可校对后填入辅助检查")
+                    }
+                }
+                .onFailure {
+                    val prefix = if (engine == "online") "在线文字识别失败：" else "离线文字识别失败："
+                    parseError = prefix + (it.message ?: "请重试")
+                }
+            parseBusyId = ""
+        }
+    }
+
+    fun appendToAux(att: ExamAttachment, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) { vm.showMessage("没有可填入的文字"); return }
+        val label = if (att.kind == "imaging") "影像学检查" else "实验室检查"
+        val existing = record.values["aux.results"]?.trim().orEmpty()
+        val block = "【$label · ${att.name}】\n$clean"
+        val next = if (existing.isBlank() || existing == "暂缺") block else existing + "\n\n" + block
+        vm.updateValue("aux.results", next)
+        vm.showMessage("已填入辅助检查")
+    }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !busy) {
+            scope.launch {
+                busy = true
+                error = ""
+                val result = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val name = DocumentSupport.fileName(context, uri)
+                        val mimeHint = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+                        val bytes = DocumentSupport.readBytes(context, uri)
+                        val detectedKind = DocumentSupport.detectKind(bytes, name, mimeHint)
+                        Triple(name, DocumentSupport.mimeFor(detectedKind, bytes), bytes)
+                    }
+                }
+                result.onSuccess { (name, mime, bytes) ->
+                    vm.addExamAttachment(name, mime, kind, bytes)
+                    AppLog.info("Attachment", "picked kind=$kind mime=$mime bytes=${bytes.size}")
+                }.onFailure {
+                    AppLog.error("Attachment", "pick failed kind=$kind", it)
+                    error = it.message ?: "无法读取所选文件，请重新选择。"
+                }
+                busy = false
+            }
+        }
+    }
+
+    val onlineConfigured = state.ocrApiKey.isNotBlank() && state.ocrSettings.baseUrl.isNotBlank() && state.ocrSettings.model.isNotBlank()
+    val ocrPresetName = OcrPresets.items.firstOrNull { it.id == state.ocrSettings.presetId }?.name ?: state.ocrSettings.presetId
+    val onlineSummary = if (state.ocrSettings.model.isBlank()) "在线 OCR 尚未配置模型" else "$ocrPresetName · ${state.ocrSettings.model}"
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("辅助检查报告附件", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "保存实验室检查、影像学检查报告的 PNG / JPG / PDF 到本机病历存档，支持离线/在线 OCR 解析文字并填入「辅助检查结果」。附件保存在本机，不上传云端。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectChip("实验室检查", kind == "lab", onClick = { kind = "lab" })
+                SelectChip("影像学检查", kind == "imaging", onClick = { kind = "imaging" })
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { error = ""; launcher.launch(arrayOf("image/png", "image/jpeg", "application/pdf")) },
+                    enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (kind == "imaging") "添加影像报告（图片 / PDF）" else "添加化验单（图片 / PDF）")
+                }
+                if (busy) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("正在保存到存档…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (error.isNotBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = CriticalContainer(), modifier = Modifier.fillMaxWidth()) {
+                    Text(error, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = CriticalColor())
+                }
+            }
+            Text("解析引擎", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectChip("离线 OCR（印刷体）", engine == "offline", onClick = { engine = "offline"; parseError = "" })
+                SelectChip("在线 AI OCR（手写/DeepSeek-OCR）", engine == "online", onClick = { engine = "online"; parseError = "" })
+            }
+            if (engine == "online") {
+                Text(
+                    if (onlineConfigured) "当前在线服务：$onlineSummary（图片/PDF 每页约为 JPEG 后发送，PDF 最多前 10 页）。"
+                    else "尚未配置在线 OCR（$onlineSummary）。请到「设置 → OCR 与语音输入」选择供应商并填写 API Key；可先使用离线 OCR。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (parseError.isNotBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = CriticalContainer(), modifier = Modifier.fillMaxWidth()) {
+                    Text(parseError, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = CriticalColor())
+                }
+            }
+            if (record.attachments.isEmpty()) {
+                Text(
+                    "暂无报告附件。添加的化验单/影像报告会随病历保存在本机存档中，可随时解析并填入辅助检查。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            record.attachments.sortedByDescending { it.createdAt }.forEach { att ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (att.kind == "imaging") MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    if (att.kind == "imaging") "影像" else "化验",
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (att.kind == "imaging") MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            Icon(
+                                if (att.mime == "application/pdf") Icons.Rounded.Description else Icons.Rounded.Image,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(att.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${formatAttachmentSize(att.size)} · ${if (att.mime == "application/pdf") "PDF" else "图片"} · ${att.createdAt.take(10)}" +
+                                        if (att.parsedText.isNotBlank()) " · 已解析" else " · 未解析",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { vm.removeExamAttachment(att.id) }, enabled = parseBusyId.isEmpty()) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "删除附件", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        if (att.parsedText.isNotBlank()) {
+                            Text(
+                                att.parsedText.replace(Regex("\\s+"), " ").take(110) + if (att.parsedText.length > 110) "…" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = { parseAttachment(att) },
+                                enabled = parseBusyId.isEmpty() && !busy,
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                if (parseBusyId == att.id) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (engine == "online") "在线解析中…" else "离线解析中…")
+                                } else {
+                                    Text(if (att.parsedText.isBlank()) "解析文字" else "重新解析")
+                                }
+                            }
+                            if (att.parsedText.isNotBlank()) {
+                                TextButton(onClick = { dialogAtt = att; dialogText = att.parsedText }, enabled = parseBusyId.isEmpty()) {
+                                    Text("查看 / 填入辅助检查")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val editing = dialogAtt
+    if (editing != null) {
+        AlertDialog(
+            onDismissRequest = { dialogAtt = null },
+            title = { Text("${if (editing.kind == "imaging") "影像学检查" else "实验室检查"} · ${editing.name}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "解析文字（可校对修改）。「填入辅助检查」会追加到「辅助检查结果」字段；「AI 整理病历」会将文字交给 AI 助手按当前模板整理。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = dialogText,
+                        onValueChange = { dialogText = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                        minLines = 6,
+                        maxLines = 12,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        vm.updateExamAttachmentText(editing.id, dialogText, editing.parsedEngine)
+                        dialogAtt = null
+                        onAiOrganize(dialogText)
+                    }, enabled = dialogText.isNotBlank()) { Text("AI 整理病历") }
+                    Button(onClick = {
+                        vm.updateExamAttachmentText(editing.id, dialogText, editing.parsedEngine)
+                        appendToAux(editing, dialogText)
+                        dialogAtt = null
+                    }, enabled = dialogText.isNotBlank(), shape = RoundedCornerShape(10.dp)) { Text("填入辅助检查") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    vm.updateExamAttachmentText(editing.id, dialogText, editing.parsedEngine)
+                    dialogAtt = null
+                }) { Text("保存并关闭") }
+            },
+        )
+    }
+}
+
+private fun formatAttachmentSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
+    bytes >= 1024 -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+@Composable
 private fun OcrSheetContent(
     text: String,
     onTextChange: (String) -> Unit,
@@ -2353,7 +2690,7 @@ private fun OcrSheetContent(
     ) {
         Text("拍照识病历", style = MaterialTheme.typography.titleLarge)
         Text(
-            "拍摄纸质病历、问诊笔记或检查单，或从相册选择图片。印刷体可用本机离线 OCR（不上传图片）；手写体、复杂版面建议选择在线 AI OCR。校对后交给 AI，按当前科室模板整理到主诉、现病史、既往史、查体等字段，并给出可逐项核对应用的建议。",
+            "拍摄纸质病历、问诊笔记、化验单或影像报告，或选择 PNG / JPG 图片与 PDF 文件（PDF 最多解析前 10 页）。印刷体可用本机离线 OCR（不上传图片）；手写体、复杂版面建议选择在线 AI OCR（DeepSeek-OCR 请到「设置 → OCR 与语音输入」按官方 vLLM/兼容服务配置）。校对后交给 AI，按当前科室模板整理到主诉、现病史、既往史、查体等字段，并给出可逐项核对应用的建议。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -2379,7 +2716,7 @@ private fun OcrSheetContent(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onCamera, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("拍照") }
-            OutlinedButton(onClick = onGallery, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("从相册选择") }
+            OutlinedButton(onClick = onGallery, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("选择图片 / PDF") }
         }
         if (canReRun) {
             OutlinedButton(onClick = onReRun, enabled = !busy, shape = RoundedCornerShape(12.dp)) {

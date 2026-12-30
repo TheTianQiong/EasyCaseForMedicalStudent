@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.4.4` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261229004` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.4.5` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261230001` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
-| `android/app/build.gradle.kts` | `versionCode` | `2026122904` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261229004` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.4` / `0.4.4(20261229004)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.4"` / `20261229004L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `versionCode` | `2026123001` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230001` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.5` / `0.4.5(20261230001)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.5"` / `20261230001L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -401,3 +401,18 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - GitHub Release：`v0.4.4`（资产同名，tag 目标 `main`）。
 - Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.4.4` / build `20261229004`，`releaseDate: 2026-12-29`，`minSupportedVersion: "0.1.0"`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
 - 校验值同时保存在 `release/checksums-0.4.4.json`。
+
+
+## 23. 0.4.5(20261230001) 测试版发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.4.5-android.zip`（内含 `easycase-0.4.5.apk`，58,310,965 字节） | 34,408,127 | `9c47259a25c87d0dba42ff3924557c37ba0775116fe064fd74f83dc7fd51c4ab` | `6ca69147a76edc7b6a3ea49f20d30bf2` |
+| `easycase-0.4.5-windows-x64.zip`（529 个文件，自包含 x64） | 95,718,920 | `433db596c2f1f103437e6447a422fad3915ebd0289a9eba3314f915aab1ce2ab` | `ba7f10bd70b4c2a400389600aa79f6d0` |
+
+- 版本号：`0.4.5(20261230001)`；Android `versionCode=2026123001`；构建日期 2026-12-30（当日第 1 个版本）。
+- 发布渠道：**仅更新测试版（beta）**；正式版（stable）保持 `0.4.4(20261229004)`。主要变更：照片/PDF 实验室与影像学检查附件存档及解析、DeepSeek-OCR 官方配置加强、图片读取修复、OLED 检测修复、毛玻璃/液态玻璃视觉重做、AI/OCR/语音多供应商配置、正文上下标与科学记数法支持（详见 `docs/release-notes-0.4.5.md`）。
+- S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.4.5-android.zip`、`.../easycase-0.4.5-windows-x64.zip`。
+- GitHub Release：`v0.4.5`（预发布 prerelease，资产同名，tag 目标 `main`）。
+- Release-Pages：仅 `beta` 渠道更新为 `0.4.5` / build `20261230001`，`releaseDate: 2026-12-30`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致；`stable` 保持 `0.4.4`。
+- 校验值同时保存在 `release/checksums-0.4.5.json`。

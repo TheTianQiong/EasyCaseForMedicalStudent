@@ -140,6 +140,19 @@ data class PatientInfo(
 )
 
 @Serializable
+data class ExamAttachment(
+    val id: String = "",
+    val name: String = "",
+    val mime: String = "",
+    val kind: String = "lab", // lab 实验室检查 | imaging 影像学检查
+    val size: Long = 0,
+    val createdAt: String = "",
+    val storedName: String = "",
+    val parsedText: String = "",
+    val parsedEngine: String = "",
+)
+
+@Serializable
 data class CaseRecord(
     val id: String = "",
     val templateId: String = "",
@@ -147,6 +160,7 @@ data class CaseRecord(
     val patient: PatientInfo = PatientInfo(),
     val values: Map<String, String> = emptyMap(),
     val checklist: Map<String, Boolean> = emptyMap(),
+    val attachments: List<ExamAttachment> = emptyList(),
     val status: String = "draft",
     val createdAt: String = "",
     val updatedAt: String = "",
@@ -363,4 +377,18 @@ data class ToolSettings(
     val presetId: String = "",
     val baseUrl: String = "",
     val model: String = "",
+    val promptMode: String = "auto", // auto | free | markdown (DeepSeek-OCR official prompts)
+)
+
+/** Reusable provider configuration (AI assistant / online OCR / voice transcription). API keys are stored encrypted separately. */
+@Serializable
+data class ProviderProfile(
+    val id: String = "",
+    val name: String = "",
+    val presetId: String = "",
+    val baseUrl: String = "",
+    val model: String = "",
+    val temperature: Double = 0.2,
+    val promptMode: String = "auto",
+    val updatedAt: String = "",
 )

@@ -999,6 +999,21 @@ public sealed partial class EditorPage : Page
             Store.Mutate(rec => rec.Values[field.Id] = v);
             OnFieldEdited(field.Id);
         };
+        if (field.Type is "text" or "textarea")
+        {
+            box.LostFocus += (_, _) =>
+            {
+                if (_suppressEdits) return;
+                var raw = box.Text ?? "";
+                var normalized = ScienceText.NormalizeScientific(raw);
+                if (normalized == raw) return;
+                _suppressEdits = true;
+                box.Text = normalized;
+                Store.Mutate(rec => rec.Values[field.Id] = normalized);
+                _suppressEdits = false;
+                OnFieldEdited(field.Id);
+            };
+        }
 
         var binding = new FieldBinding
         {
@@ -1088,7 +1103,7 @@ public sealed partial class EditorPage : Page
         };
         var result = await dialog.ShowAsync();
         if (result != ContentDialogResult.Primary) return;
-        var text = box.Text ?? "";
+        var text = ScienceText.NormalizeScientific(box.Text ?? "");
         if (RecordEngine.ValueOf(_record!.Values, field.Id) == text) return;
         ApplyExternalValue(field.Id, text);
         RebuildFormPreservingScroll();
@@ -1159,9 +1174,10 @@ public sealed partial class EditorPage : Page
     private void ApplyExternalValue(string fieldId, string newValue, bool refresh = true)
     {
         if (!_bindings.TryGetValue(fieldId, out var binding)) return;
+        var normalized = ScienceText.NormalizeScientific(newValue);
         _suppressEdits = true;
-        Store.Mutate(rec => rec.Values[fieldId] = newValue);
-        binding.SetExternal?.Invoke(newValue);
+        Store.Mutate(rec => rec.Values[fieldId] = normalized);
+        binding.SetExternal?.Invoke(normalized);
         _suppressEdits = false;
         if (refresh) OnFieldEdited(fieldId);
     }
