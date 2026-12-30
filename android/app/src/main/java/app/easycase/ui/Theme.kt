@@ -62,6 +62,7 @@ val LocalAppDarkTheme = staticCompositionLocalOf { false }
 val LocalGlassStyle = staticCompositionLocalOf { AppearanceOptions.GLASS_CLASSIC }
 val LocalAnimationsEnabled = staticCompositionLocalOf { true }
 val LocalLiquidPhase = staticCompositionLocalOf<State<Float>> { mutableStateOf(0.5f) }
+val LocalLiquidMotion = staticCompositionLocalOf<State<Float>> { mutableStateOf(0f) }
 
 /**
  * Liquid Glass (iOS 26 / shuding/liquid-glass style) edge refraction & specular layer:
@@ -72,10 +73,14 @@ val LocalLiquidPhase = staticCompositionLocalOf<State<Float>> { mutableStateOf(0
 fun Modifier.liquidGlassLens(shape: Shape): Modifier {
     if (LocalGlassStyle.current != AppearanceOptions.GLASS_LIQUID) return this
     val dark = LocalAppDarkTheme.current
+    val animationsEnabled = LocalAnimationsEnabled.current
     val phaseState = LocalLiquidPhase.current
+    val motionState = LocalLiquidMotion.current
     return drawWithContent {
         drawContent()
-        val phase = phaseState.value
+        val motion = if (animationsEnabled) motionState.value else 0f
+        val basePhase = if (animationsEnabled) phaseState.value else 0.5f
+        val flow = ((basePhase + motion * 1.35f) % 1f + 1f) % 1f
         val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent)) }
         val w = size.width
         val h = size.height
@@ -96,7 +101,23 @@ fun Modifier.liquidGlassLens(shape: Shape): Modifier {
             drawPath(path, Color.White.copy(alpha = if (dark) 0.16f else 0.36f), style = Stroke(width = 9.dp.toPx()))
             drawPath(path, Color.White.copy(alpha = if (dark) 0.24f else 0.52f), style = Stroke(width = 4.dp.toPx()))
             // Moving reflection / dynamic deformation sheen
-            val sweep = -w * 0.55f + phase * (w * 1.65f)
+            val sweep = -w * 0.55f + flow * (w * 1.65f)
+            // Real-time refraction caustic that follows page drag/scroll movement
+            val causticX = w * flow
+            val causticY = h * (0.22f + 0.12f * kotlin.math.sin(flow * 6.2831855f))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (dark) 0.22f else 0.42f),
+                        Color.White.copy(alpha = if (dark) 0.05f else 0.12f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(causticX, causticY),
+                    radius = w * 0.24f,
+                ),
+                radius = w * 0.24f,
+                center = Offset(causticX, causticY),
+            )
             drawRect(
                 Brush.linearGradient(
                     colors = listOf(
@@ -128,8 +149,8 @@ fun Modifier.liquidGlassLens(shape: Shape): Modifier {
                         Color.White.copy(alpha = if (dark) 0.12f else 0.24f),
                         Color.White.copy(alpha = if (dark) 0.34f else 0.58f),
                     ),
-                    start = Offset(0f, 0f),
-                    end = Offset(w, h),
+                    start = Offset(w * (motion * 0.25f), 0f),
+                    end = Offset(w * (1f + motion * 0.18f), h),
                 ),
                 style = Stroke(width = 1.3.dp.toPx()),
             )

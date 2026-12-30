@@ -39,10 +39,10 @@ public static class UpdateService
 {
     public const string ReleaseBase = "https://release.878624.xyz";
     public const string AppId = "easycase";
-    public const string CurrentVersion = "0.4.6";
-    public const long CurrentBuild = 20261230003L;
+    public const string CurrentVersion = "0.4.7";
+    public const long CurrentBuild = 20261230004L;
 
-    public static string DisplayVersion => $"{CurrentVersion}({CurrentBuild})";
+    public static string DisplayVersion => $"{CurrentVersion}-beta({CurrentBuild})";
 
     public const string GitHubRepo = "TheTianQiong/EasyCaseForMedicalStudent";
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(10);

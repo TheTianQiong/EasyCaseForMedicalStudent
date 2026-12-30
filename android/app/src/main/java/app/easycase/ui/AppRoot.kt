@@ -35,15 +35,19 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -51,7 +55,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.easycase.core.AppearanceOptions
 
-private data class TabItem(val screen: Screen, val label: String, val icon: ImageVector)
+data class TabItem(val screen: Screen, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
     TabItem(Screen.HOME, "首页", Icons.Rounded.Home),
@@ -142,7 +146,29 @@ fun EasyCaseRoot(vm: AppViewModel) {
 
         BackHandler(enabled = state.screen != Screen.HOME) { vm.goBack() }
 
-        Box(Modifier.fillMaxSize().background(background)) {
+        val liquidMotion = remember { mutableFloatStateOf(0f) }
+        CompositionLocalProvider(LocalLiquidMotion provides liquidMotion) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(background)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            for (change in event.changes) {
+                                if (change.position != change.previousPosition) {
+                                    val dx = change.position.x - change.previousPosition.x
+                                    val dy = change.position.y - change.previousPosition.y
+                                    var next = liquidMotion.floatValue + (dx + dy) / 520f
+                                    if (next >= 1f || next <= -1f) next -= kotlin.math.floor(next)
+                                    liquidMotion.floatValue = next
+                                }
+                            }
+                        }
+                    }
+                }
+        ) {
             Scaffold(
                 containerColor = background,
                 snackbarHost = { SnackbarHost(snackbar) },
@@ -152,17 +178,27 @@ fun EasyCaseRoot(vm: AppViewModel) {
                         enter = if (state.animationsEnabled) slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(180)) else EnterTransition.None,
                         exit = if (state.animationsEnabled) slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(140)) else ExitTransition.None,
                     ) {
-                        NavigationBar {
-                            tabs.forEach { tab ->
-                                val selected = state.screen == tab.screen
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { vm.navigateTab(tab.screen) },
-                                    modifier = Modifier.pressScale(),
-                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label) },
-                                )
+                        if (state.glassStyle == AppearanceOptions.GLASS_CLASSIC) {
+                            NavigationBar {
+                                tabs.forEach { tab ->
+                                    val selected = state.screen == tab.screen
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { vm.navigateTab(tab.screen) },
+                                        modifier = Modifier.pressScale(),
+                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        label = { Text(tab.label) },
+                                    )
+                                }
                             }
+                        } else {
+                            GlassBottomBar(
+                                tabs = tabs,
+                                selected = state.screen,
+                                glassStyle = state.glassStyle,
+                                animationsEnabled = state.animationsEnabled,
+                                onSelect = { vm.navigateTab(it.screen) },
+                            )
                         }
                     }
                 },
@@ -201,6 +237,7 @@ fun EasyCaseRoot(vm: AppViewModel) {
             }
 
             if (state.showUpdateDialog) UpdateSheet(vm, state)
+        }
         }
     }
 }

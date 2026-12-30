@@ -255,3 +255,10 @@
 ### 0.4.6 液态玻璃折射层（参考 shuding/liquid-glass）
 
 - `ui/Theme.kt` 新增 `LocalLiquidPhase: State<Float>` 与 `Modifier.liquidGlassLens(shape)`：仅在 `glassStyle == liquid` 时生效，`drawWithContent` 内以 RoundedRect 轮廓绘制顶部内阴影（模拟 `0 -10px 25px inset`）、9dp/4dp 内缘白光带（模拟 shuding/liquid-glass 的圆角 SDF 折射边缘）、随 phase 扫动的斜向反射带、底部暗折射边与 1.3dp 渐变外沿高光；phase 在 draw 阶段读取 `State<Float>`，仅触发重绘不触发重组；`EasyCaseTheme` 使用 11s 无限往返动画提供 phase，`animationsEnabled=false` 时固定 0.5。应用于 `SettingsCard`、`ProviderRow`、`HomeScreen` 记录/快速开始卡片、`EditorScreen` 患者/章节/清单/检查附件卡片以及 `ExpandedSectionRail`、`SingleCharRail`、`FloatingRailIcon`。
+
+
+### 0.4.7-beta 毛玻璃/液态玻璃底部导航与实时折射
+
+- **GlassBottomBar（新增 `ui/GlassBottomBar.kt`，接入 `ui/AppRoot.kt`）**：非经典材质下替换 Material3 `NavigationBar`。毛玻璃为全宽顶部圆角浮层（`RoundedCornerShape(topStart=24dp, topEnd=24dp)`，高度 70dp），渐变半透明 `surfaceContainerLowest`（浅 0.86→0.68 / 深 0.78→0.60）+ 1dp 白色细边线 + 9dp 阴影，选中项为半透明 `primaryContainer` 胶囊；液态玻璃为左右 18dp 边距、底部 10dp 的悬浮胶囊（`RoundedCornerShape(50)`，高度 66dp），透明渐变 + `liquidGlassLens` 折射边缘 + 14dp 阴影；`BoxWithConstraints` 计算各 tab 宽度，`Animatable` 驱动 `indicatorIndex`（spring 0.56/280）移动圆形/椭圆 66×44dp 选中块，`stretch` spring（1→0）产生横向拉长/纵向压缩的水滴形变，`ripple` 460ms 扩散环形成水波；`animationsEnabled=false` 时全部 snap 静态。
+- **实时滑动折射**（`ui/Theme.kt`、`ui/AppRoot.kt`）：新增 `LocalLiquidMotion: State<Float>`，AppRoot 根部 `pointerInput` 在 `PointerEventPass.Initial` 监听所有指针移动（不消费事件）累加 `(dx+dy)/520` 归一化相位；`liquidGlassLens` 在 draw 阶段读取 `phase + motion*1.35` 计算 flow，驱动扫光带、跟随手指的径向焦散高光与外沿渐变起点，实现滑动页面时玻璃边缘实时变化；`LocalLiquidPhase` 同样以 `State<Float>` 在 draw 阶段读取，避免逐帧重组；动画开关关闭时忽略 motion/phase 保持静态。
+- **透明与遮挡**：`GlassBottomBar` 让页面透出底部；全屏弹窗外层/面板沿用 0.4.6 的 `overlayPanelColor()`（近不透明磨砂）与 `surfaceContainerHigh` 0.96 alpha，ModalBottomSheet 默认 scrim 使上层背景稍暗；`liquidGlassLens` 应用于 SettingsCard、ProviderRow、Home 卡片、Editor 卡片与导航面板。
