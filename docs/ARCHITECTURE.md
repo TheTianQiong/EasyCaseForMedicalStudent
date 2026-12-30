@@ -269,3 +269,8 @@
 - `glassScheme` 液态玻璃 `surfaceContainerLowest/Low/Container/High/Highest/Variant` alpha 降至深 0.06–0.09 / 浅 0.08–0.13，卡片内部近乎完全透明（弹窗仍使用 0.96 的 `surfaceContainerHigh`/`overlayPanelColor()` 保证上层遮挡）。
 - `Modifier.liquidGlassLens(shape)` 重写为仅绘制边缘描边（`clipPath` + `drawPath(..., style=Stroke)`）：7dp 内缘折射光带、2.4dp 内亮环、随 phase+motion 移动的边缘高光段、底部暗折射边、1.15dp 渐变外沿；移除顶部内阴影填充、内部扫光矩形与内部焦散圆，不再给组件内部添加背景。
 - `GlassBottomBar` 液态玻璃：移除胶囊 `.background(Brush.verticalGradient...)` 与选中液珠背景渐变，仅保留透明区域 + `liquidGlassLens`；阴影降为 5dp；选中液珠由 66×44dp 调大为 84×48dp 透明椭圆（保留 1dp 细边 + lens 边缘），水波环改为纯边框（无填充）；毛玻璃底部导航保持不变。
+
+
+### 0.4.8-beta 测试版更新检查修复
+
+- `UpdateClient.check` 默认 `currentVersion` 改回 `AppVersion.name`（保留 `-beta` 后缀），Windows `UpdateService.CurrentVersion` 改为 `0.4.8-beta`、`DisplayVersion` 使用 `CurrentVersion(CurrentBuild)`；修复当 Release-Pages beta 渠道 `latestVersion=0.4.7-beta` 而客户端发送数字版本号 `0.4.7` 时 semver 判定 `0.4.7-beta < 0.4.7` 导致不提示更新的问题。beta 构建号递增后旧 0.4.7-beta 与 0.4.6 用户均可检测到 0.4.8-beta。

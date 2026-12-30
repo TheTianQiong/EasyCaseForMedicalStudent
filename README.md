@@ -2,20 +2,20 @@
 
 面向医学生与规培医师的**病历采集、书写训练与 AI 质控工具**。先开发 Android 与 Windows 两端（未来可扩展到 iOS / macOS），共享同一套科室模板、病历数据格式、审核规则与 AI 协议。
 
-- 当前版本：`0.4.7-beta(20261230005)`（测试版；正式版 `0.4.6(20261230003)`；统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
+- 当前版本：`0.4.8-beta(20261230006)`（测试版；正式版 `0.4.6(20261230003)`；统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
 - 源码仓库：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent>
 - 发布页：<https://release.878624.xyz/easycase>
-- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.4.7-beta>
+- GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.4.8-beta>
 - 应用 ID：`easycase`
 
 ## 下载
 
 | 平台 | 缤纷云（主源，推荐） | GitHub（镜像源） | 说明 |
 | --- | --- | --- | --- |
-| Android 8.0+ | [easycase-0.4.7-beta-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.4.7-beta-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.4.7-beta/easycase-0.4.7-beta-android.zip) | ZIP 内含 `easycase-0.4.7-beta.apk`，解压后安装 |
-| Windows 10/11 x64 | [easycase-0.4.7-beta-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.4.7-beta-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.4.7-beta/easycase-0.4.7-beta-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
+| Android 8.0+ | [easycase-0.4.8-beta-android.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.4.8-beta-android.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.4.8-beta/easycase-0.4.8-beta-android.zip) | ZIP 内含 `easycase-0.4.8-beta.apk`，解压后安装 |
+| Windows 10/11 x64 | [easycase-0.4.8-beta-windows-x64.zip](https://software-release.s3.bitiful.net/easycase/easycase-0.4.8-beta-windows-x64.zip) | [GitHub 下载](https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/download/v0.4.8-beta/easycase-0.4.8-beta-windows-x64.zip) | 自包含运行时，解压后运行 `EasyCase.exe` |
 
-校验值见 [`release/checksums-0.4.7-beta.json`](release/checksums-0.4.7-beta.json) 与发布说明 [`docs/release-notes-0.4.7-beta.md`](docs/release-notes-0.4.7-beta.md)（0.4.6 见 [`release/checksums-0.4.6.json`](release/checksums-0.4.6.json)，0.4.6-beta 见 [`release/checksums-0.4.6-beta.json`](release/checksums-0.4.6-beta.json)，0.4.5 见 [`release/checksums-0.4.5.json`](release/checksums-0.4.5.json)，0.4.4 见 [`release/checksums-0.4.4.json`](release/checksums-0.4.4.json)，0.4.3 见 [`release/checksums-0.4.3.json`](release/checksums-0.4.3.json)，0.4.2 见 [`release/checksums-0.4.2.json`](release/checksums-0.4.2.json)，0.4.1 见 [`release/checksums-0.4.1.json`](release/checksums-0.4.1.json)，0.4.0 见 [`release/checksums-0.4.0.json`](release/checksums-0.4.0.json)，0.3.9 见 [`release/checksums-0.3.9.json`](release/checksums-0.3.9.json)，0.3.8 见 [`release/checksums-0.3.8.json`](release/checksums-0.3.8.json)，0.3.7 见 [`release/checksums-0.3.7.json`](release/checksums-0.3.7.json)，0.3.6 见 [`release/checksums-0.3.6.json`](release/checksums-0.3.6.json)，0.3.5 见 [`release/checksums-0.3.5.json`](release/checksums-0.3.5.json)，0.3.3 见 [`release/checksums-0.3.3.json`](release/checksums-0.3.3.json)，0.3.2 见 [`release/checksums-0.3.2.json`](release/checksums-0.3.2.json)，0.3.1 见 [`release/checksums-0.3.1.json`](release/checksums-0.3.1.json)，0.3.0 见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json)，0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
+校验值见 [`release/checksums-0.4.8-beta.json`](release/checksums-0.4.8-beta.json) 与发布说明 [`docs/release-notes-0.4.8-beta.md`](docs/release-notes-0.4.8-beta.md)（0.4.7-beta 见 [`release/checksums-0.4.7-beta.json`](release/checksums-0.4.7-beta.json)，0.4.6 见 [`release/checksums-0.4.6.json`](release/checksums-0.4.6.json)，0.4.6-beta 见 [`release/checksums-0.4.6-beta.json`](release/checksums-0.4.6-beta.json)，0.4.5 见 [`release/checksums-0.4.5.json`](release/checksums-0.4.5.json)，0.4.4 见 [`release/checksums-0.4.4.json`](release/checksums-0.4.4.json)，0.4.3 见 [`release/checksums-0.4.3.json`](release/checksums-0.4.3.json)，0.4.2 见 [`release/checksums-0.4.2.json`](release/checksums-0.4.2.json)，0.4.1 见 [`release/checksums-0.4.1.json`](release/checksums-0.4.1.json)，0.4.0 见 [`release/checksums-0.4.0.json`](release/checksums-0.4.0.json)，0.3.9 见 [`release/checksums-0.3.9.json`](release/checksums-0.3.9.json)，0.3.8 见 [`release/checksums-0.3.8.json`](release/checksums-0.3.8.json)，0.3.7 见 [`release/checksums-0.3.7.json`](release/checksums-0.3.7.json)，0.3.6 见 [`release/checksums-0.3.6.json`](release/checksums-0.3.6.json)，0.3.5 见 [`release/checksums-0.3.5.json`](release/checksums-0.3.5.json)，0.3.3 见 [`release/checksums-0.3.3.json`](release/checksums-0.3.3.json)，0.3.2 见 [`release/checksums-0.3.2.json`](release/checksums-0.3.2.json)，0.3.1 见 [`release/checksums-0.3.1.json`](release/checksums-0.3.1.json)，0.3.0 见 [`release/checksums-0.3.0.json`](release/checksums-0.3.0.json)，0.2.0 见 [`release/checksums-0.2.0.json`](release/checksums-0.2.0.json)，0.1.0 见 [`release/checksums.json`](release/checksums.json)）。标准病历导出示例：[PDF](docs/samples/easycase-sample-record.pdf)、[多页 PDF](docs/samples/easycase-sample-record-multipage.pdf)、[PNG 长图](docs/samples/easycase-sample-record.png)。首次使用前需阅读并同意[用户使用条款与隐私说明](docs/TERMS.md)。
 
 > ⚠️ 本工具用于医学教学与病历书写训练，**不替代医院电子病历系统、上级医师诊疗决策及临床规范**。AI 生成内容可能不准确，必须逐项核实后使用；临床警示仅作提醒，危急情况请立即按临床规范处置。
 
@@ -29,7 +29,7 @@
 | 章节模板定制 | 每个科室模板可在「科室模板 → 定制章节模板」选择**任意内置章节**（主诉、现病史、专科问诊、既往史、个人史、婚育史/月经史、家族史、生命体征、体格检查、专科查体、辅助检查、诊断与依据、诊疗计划等）按本院格式修改：章节标题/说明、字段增删与上下排序、字段名称、填写方式（多行/单行/数字/小数/日期/单选/多选/自动计算）、单选/多选选项、必填开关、一键正常/默认值、快捷短语、提示/占位/单位；支持按章节「恢复默认」。修改仅本机保存（`override.<sectionId>`，兼容旧 `override.pe`），不修改内置模板、不随同步/扫码迁移；保留字段 ID 时已有病历内容继续保留，自动计算字段（如 BMI）保留公式 |
 | 模板自定义模块 | 在模板页为任意科室模板添加**自定义模块**（内置预设：案例摘要、学习收获、带教点评、空白模块；也可自由增删字段，支持单行/多行文本、数字、小数、单选、多选、必填、提示、示例、单位与选项），保存后立即出现在病历填写页，并参与质控统计、AI 上下文与标准病历导出 |
 | 首次使用条款 | 首次启动（或条款版本更新后）展示完整的《用户使用条款与隐私说明》（19 节：医疗免责、隐私保护、AI、OCR、同步、责任限制等），需阅读同意后方可使用；设置内可随时查看（修复 Android 设置内打开使用条款因嵌套滚动导致的闪退） |
-| 外观与主题 | 白天 / 黑夜 / 跟随系统；7 个预设主题色 + 跟随系统主题色；**Android 界面材质**：经典纯色 / 毛玻璃（稍透的磨砂底部导航栏 + 顶部圆角/细边线，页面背景微透，上层弹窗背景稍暗）/ 液态玻璃（组件内部透明、只在圆角边缘绘制折射内缘光带/高光并随滑动实时变化；主页底部仅保留悬浮胶囊导航栏，选中液珠 84×48dp 透明椭圆，切换带弹簧拉伸与水滴波纹，参考 shuding/liquid-glass）；**纯黑模式（OLED）**：扩展面板信息与品牌机型判断检测 OLED，可选自动/开启/关闭；**动画效果开关**：可关闭页面切换、导航、折叠、按钮和液态流动动画；**导航栏样式**：单字导航条或可拖动悬浮图标 |
+| 外观与主题 | 白天 / 黑夜 / 跟随系统；7 个预设主题色 + 跟随系统主题色；**Android 界面材质**：经典纯色 / 毛玻璃（稍透的磨砂底部导航栏 + 顶部圆角/细边线，页面背景微透，上层弹窗背景稍暗）/ 液态玻璃（组件内部透明、不填充背景，只在圆角边缘绘制折射内缘光带/高光并随滑动实时变化；主页底部仅保留悬浮胶囊导航栏，周边完全透明，选中液珠 84×48dp 透明椭圆，切换带弹簧拉伸与水滴波纹，参考 shuding/liquid-glass；测试版更新检查发送带 -beta 的版本号）；**纯黑模式（OLED）**：扩展面板信息与品牌机型判断检测 OLED，可选自动/开启/关闭；**动画效果开关**：可关闭页面切换、导航、折叠、按钮和液态流动动画；**导航栏样式**：单字导航条或可拖动悬浮图标 |
 | 病史采集 | 患者基本信息（含民族）、主诉、现病史、既往史、个人史、婚育史/月经史、家族史及科室结构化问诊；**引导式现病史采集**（默认收起，仅在点击「引导式采集」后展开；起病时间提供**数字病程输入框 + 单位**，数字键盘输入）一键合成草稿；现病史示例中的数字用 `{{num}}` 占位，点击示例时弹出**数字键盘**依次填入每个数字（如“患者于（数字）天前无明显诱因出现”→ 输入数字后自动写成“患者于3天前无明显诱因出现”） |
 | 病历页快速导航与折叠 | 字段标题不再显示「预填 X」；章节标题、字段标题、常用预填项均支持**收起/展开**（预填项默认收起），快捷操作区提供**收起全部/展开全部**；多行文本及长文本字段提供**窗口编辑**（独立弹窗、字数统计、上下标工具栏，Windows 同时支持语音输入）。**Android 单字导航条**：滚动时出现，停止滚动约 3 秒后自动隐藏；点击展开完整非单字导航栏，选择位置后或约 3.5 秒无操作后自动收起并隐藏；支持按住大项向左滑/长按展开二级小项面板（约 4 秒无操作收起）；也可切换为可拖动悬浮图标样式；**Windows**：左侧病历目录支持展开字段小项、已填 ✓、点击定位与当前章节高亮 |
 | 界面动画与交互反馈 | Android：页面切换、底部导航栏显隐、导航展开/收起、二级面板、透明度切换、章节/字段/预填项折叠动画与按钮按压缩放反馈；Windows：页面切换与目录/表单布局过渡。**正文上下标**：支持 Unicode 上下标（×10⁹/L、SpO₂、m² 等），长文本编辑提供上标/下标/常用符号按钮，输入 `10^9`、`10^-9`、`SpO_2`、`H_{2}O` 等保存时自动转换为 Unicode 上下标（两端） |
@@ -146,14 +146,14 @@ rm -f publish/win-x64/EasyCase.pdb
 
 ## 版本号与更新
 
-- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，测试版加 `-beta`（如 `0.4.7-beta(20261230005)`）；版本源为 `version.properties`。
-- Android：`versionName=0.4.7-beta`，`BuildConfig.BUILD_NUMBER=20261230005`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026123005`，满足 Android ≤ 2,100,000,000 的限制）。
+- 统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`，测试版加 `-beta`（如 `0.4.8-beta(20261230006)`）；版本源为 `version.properties`。
+- Android：`versionName=0.4.8-beta`，`BuildConfig.BUILD_NUMBER=20261230006`；`versionCode = YYYYMMDD×100 + 当日序号`（如 `2026123006`，满足 Android ≤ 2,100,000,000 的限制）。
 - Windows：`UpdateService.CurrentVersion/CurrentBuild` 与 `.csproj` 的 `InformationalVersion` 保持一致。
-- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.4.7&currentBuild=20261230005`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
+- 更新检查：`GET https://release.878624.xyz/api/v1/check?app=easycase&platform=android|windows&channel=stable|beta&currentVersion=0.4.8-beta&currentBuild=20261230006`（可从“工作台 / 设置 → 版本与更新”切换正式版/测试版并开关启动自动检查）。
 - 客户端行为：下载更新 ZIP → 校验 SHA-256 → Android 解压 APK 并调起系统安装器（需允许“安装未知应用”）；Windows 解压后由 PowerShell 脚本等待进程退出、robocopy 覆盖当前程序目录并重启（病历数据位于 `%LOCALAPPDATA%\EasyCase`，不受影响）。
 - 发布物（缤纷云禁止直接下载 APK，故 Android 以 ZIP 分发）：
-  - `release/easycase-0.4.7-beta-android.zip`（内含 `easycase-0.4.7-beta.apk`）
-  - `release/easycase-0.4.7-beta-windows-x64.zip`（解压后运行 `EasyCase.exe`）
+  - `release/easycase-0.4.8-beta-android.zip`（内含 `easycase-0.4.8-beta.apk`）
+  - `release/easycase-0.4.8-beta-windows-x64.zip`（解压后运行 `EasyCase.exe`）
 - 下载源：缤纷云 S3（`https://software-release.s3.bitiful.net/easycase/…`）为主源，GitHub Release 为镜像源，发布页 `/easycase` 同时展示。详见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ## 文档
@@ -163,7 +163,7 @@ rm -f publish/win-x64/EasyCase.pdb
 - [docs/AI_PROTOCOL.md](docs/AI_PROTOCOL.md) — AI 请求/JSON 响应协议、脱敏规则、各模式提示词、智能问诊、在线 OCR 与语音转写协议
 - [docs/RELEASE.md](docs/RELEASE.md) — 打包、校验值、S3/GitHub 发布与 Release-Pages 配置
 - [docs/TERMS.md](docs/TERMS.md) — 用户使用条款与隐私说明（与 `shared/legal/terms.json` 同步生成）
-- [docs/release-notes-0.4.7-beta.md](docs/release-notes-0.4.7-beta.md) / [docs/release-notes-0.4.6.md](docs/release-notes-0.4.6.md) / [docs/release-notes-0.4.6-beta.md](docs/release-notes-0.4.6-beta.md) / [docs/release-notes-0.4.5.md](docs/release-notes-0.4.5.md) / [docs/release-notes-0.4.4.md](docs/release-notes-0.4.4.md) / [docs/release-notes-0.4.3.md](docs/release-notes-0.4.3.md) / [docs/release-notes-0.4.2.md](docs/release-notes-0.4.2.md) / [docs/release-notes-0.4.1.md](docs/release-notes-0.4.1.md) / [docs/release-notes-0.4.0.md](docs/release-notes-0.4.0.md) / [docs/release-notes-0.3.9.md](docs/release-notes-0.3.9.md) / [docs/release-notes-0.3.8.md](docs/release-notes-0.3.8.md) / [docs/release-notes-0.3.7.md](docs/release-notes-0.3.7.md) / [docs/release-notes-0.3.6.md](docs/release-notes-0.3.6.md) / [docs/release-notes-0.3.5.md](docs/release-notes-0.3.5.md) / [docs/release-notes-0.3.3.md](docs/release-notes-0.3.3.md) / [docs/release-notes-0.3.2.md](docs/release-notes-0.3.2.md) / [docs/release-notes-0.3.1.md](docs/release-notes-0.3.1.md) / [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
+- [docs/release-notes-0.4.8-beta.md](docs/release-notes-0.4.8-beta.md) / [docs/release-notes-0.4.7-beta.md](docs/release-notes-0.4.7-beta.md) / [docs/release-notes-0.4.6.md](docs/release-notes-0.4.6.md) / [docs/release-notes-0.4.6-beta.md](docs/release-notes-0.4.6-beta.md) / [docs/release-notes-0.4.5.md](docs/release-notes-0.4.5.md) / [docs/release-notes-0.4.4.md](docs/release-notes-0.4.4.md) / [docs/release-notes-0.4.3.md](docs/release-notes-0.4.3.md) / [docs/release-notes-0.4.2.md](docs/release-notes-0.4.2.md) / [docs/release-notes-0.4.1.md](docs/release-notes-0.4.1.md) / [docs/release-notes-0.4.0.md](docs/release-notes-0.4.0.md) / [docs/release-notes-0.3.9.md](docs/release-notes-0.3.9.md) / [docs/release-notes-0.3.8.md](docs/release-notes-0.3.8.md) / [docs/release-notes-0.3.7.md](docs/release-notes-0.3.7.md) / [docs/release-notes-0.3.6.md](docs/release-notes-0.3.6.md) / [docs/release-notes-0.3.5.md](docs/release-notes-0.3.5.md) / [docs/release-notes-0.3.3.md](docs/release-notes-0.3.3.md) / [docs/release-notes-0.3.2.md](docs/release-notes-0.3.2.md) / [docs/release-notes-0.3.1.md](docs/release-notes-0.3.1.md) / [docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md) / [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md) / [docs/release-notes-0.1.0.md](docs/release-notes-0.1.0.md) — 发布说明
 
 ## 已知限制与后续方向
 
