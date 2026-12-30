@@ -115,8 +115,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -2457,8 +2460,15 @@ private fun ChecklistGroupCard(vm: AppViewModel, group: String, items: List<Chec
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
             Spacer(Modifier.height(4.dp))
+            val strikeAnimations = LocalAnimationsEnabled.current
             items.forEach { item ->
                 val checked = record.checklist[item.id] == true
+                val strikeProgress by animateFloatAsState(
+                    targetValue = if (checked) 1f else 0f,
+                    animationSpec = if (strikeAnimations) tween(320) else snap(),
+                    label = "checklistStrike_${item.id}",
+                )
+                val strikeColor = MaterialTheme.colorScheme.onSurfaceVariant
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2472,7 +2482,19 @@ private fun ChecklistGroupCard(vm: AppViewModel, group: String, items: List<Chec
                             item.text,
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            textDecoration = if (checked) TextDecoration.LineThrough else null,
+                            modifier = Modifier.drawWithContent {
+                                drawContent()
+                                if (strikeProgress > 0f) {
+                                    val y = size.height * 0.54f
+                                    drawLine(
+                                        color = strikeColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(size.width * strikeProgress, y),
+                                        strokeWidth = 1.5.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                            },
                         )
                         if (item.priority == "high") {
                             Spacer(Modifier.height(2.dp))

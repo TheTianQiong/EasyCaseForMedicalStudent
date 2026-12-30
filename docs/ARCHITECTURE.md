@@ -355,3 +355,8 @@
 - `ui/LiquidGlassControls.kt` 新增 `LiquidGlassCheckbox`：液态玻璃下为 24dp 透明圆角玻璃方框，勾选/取消时对勾 `Animatable` 弹簧缩放、外框水波扩散、整体轻微拉伸；非液态玻璃回退 Material3 `Checkbox`。自定义模块、病历问诊清单、章节模板与会话条款页的 `Checkbox` 全部替换。
 - `ui/RecordPreviewDialog.kt`：弹窗 Column 增加 `verticalScroll`，预览图区域最大高度 560dp→480dp，底部说明文字可完整显示。
 - `ui/UpdateSheet.kt` / `ui/AppViewModel.kt`：徽标与“当前已是最新版本”提示按 `latestVersion` 是否含 beta 判断版本类型，显示「最新版本：正式版/测试版」。
+
+
+### 0.4.12：问诊清单删除线左→右动画
+
+- `ui/EditorScreen.kt` 问诊清单项移除 `TextDecoration.LineThrough`，改为 `animateFloatAsState` 驱动 `drawWithContent` 绘制：勾选时进度 0→1 在文本中线从左向右划出删除线，取消勾选时 1→0 反向收回；动画关闭时使用 `snap()` 即时切换。
