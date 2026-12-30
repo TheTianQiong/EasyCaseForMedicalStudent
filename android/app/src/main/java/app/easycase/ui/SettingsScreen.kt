@@ -1029,7 +1029,7 @@ private fun ProviderRow(
             if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
         ),
-        modifier = Modifier.fillMaxWidth().pressScale(),
+        modifier = Modifier.fillMaxWidth().pressScale().liquidGlassLens(RoundedCornerShape(14.dp)),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1725,7 +1725,7 @@ fun SettingsCard(title: String, subtitle: String, content: @Composable () -> Uni
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().liquidGlassLens(RoundedCornerShape(20.dp)),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Column {

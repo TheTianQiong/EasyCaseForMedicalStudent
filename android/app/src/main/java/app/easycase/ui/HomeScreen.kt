@@ -272,7 +272,7 @@ private fun QuickStartRow(templates: List<Template>, onPick: (Template) -> Unit)
             items(templates, key = { it.id }) { tpl ->
                 Card(
                     onClick = { onPick(tpl) },
-                    modifier = Modifier.width(112.dp),
+                    modifier = Modifier.width(112.dp).liquidGlassLens(RoundedCornerShape(18.dp)),
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
@@ -318,6 +318,7 @@ private fun RecordCard(record: CaseRecord, template: Template?, onClick: () -> U
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth().liquidGlassLens(RoundedCornerShape(18.dp)),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),

@@ -22,14 +22,21 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +61,81 @@ val ThemeColorPresets = listOf(
 val LocalAppDarkTheme = staticCompositionLocalOf { false }
 val LocalGlassStyle = staticCompositionLocalOf { AppearanceOptions.GLASS_CLASSIC }
 val LocalAnimationsEnabled = staticCompositionLocalOf { true }
+val LocalLiquidPhase = staticCompositionLocalOf<State<Float>> { mutableStateOf(0.5f) }
+
+/**
+ * Liquid Glass (iOS 26 / shuding/liquid-glass style) edge refraction & specular layer:
+ * bright curved rim, inner thick-glass light band, subtle top inset shadow and a slow moving
+ * reflection band. Applied on top of transparent surfaces when glassStyle == liquid.
+ */
+@Composable
+fun Modifier.liquidGlassLens(shape: Shape): Modifier {
+    if (LocalGlassStyle.current != AppearanceOptions.GLASS_LIQUID) return this
+    val dark = LocalAppDarkTheme.current
+    val phaseState = LocalLiquidPhase.current
+    return drawWithContent {
+        drawContent()
+        val phase = phaseState.value
+        val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent)) }
+        val w = size.width
+        val h = size.height
+        clipPath(path) {
+            // Top inner shadow similar to `box-shadow: 0 -10px 25px inset rgba(0,0,0,.15)`
+            drawRect(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = if (dark) 0.20f else 0.09f),
+                        Color.Black.copy(alpha = if (dark) 0.07f else 0.03f),
+                        Color.Transparent,
+                    ),
+                    startY = 0f,
+                    endY = h * 0.34f,
+                )
+            )
+            // Thick refracting glass edge (concentric inner light bands pulled inward like the SDF shader)
+            drawPath(path, Color.White.copy(alpha = if (dark) 0.16f else 0.36f), style = Stroke(width = 9.dp.toPx()))
+            drawPath(path, Color.White.copy(alpha = if (dark) 0.24f else 0.52f), style = Stroke(width = 4.dp.toPx()))
+            // Moving reflection / dynamic deformation sheen
+            val sweep = -w * 0.55f + phase * (w * 1.65f)
+            drawRect(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.White.copy(alpha = if (dark) 0.13f else 0.28f),
+                        Color.White.copy(alpha = if (dark) 0.04f else 0.10f),
+                        Color.Transparent,
+                    ),
+                    start = Offset(sweep, 0f),
+                    end = Offset(sweep + w * 0.42f, h),
+                )
+            )
+            // Bottom cool/dark refraction rim
+            drawPath(
+                path,
+                Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.24f else 0.12f)),
+                    startY = h * 0.45f,
+                    endY = h,
+                ),
+                style = Stroke(width = 1.5.dp.toPx()),
+            )
+            // Crisp outer specular rim (bright top-left, softer bottom-right)
+            drawPath(
+                path,
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (dark) 0.62f else 0.96f),
+                        Color.White.copy(alpha = if (dark) 0.12f else 0.24f),
+                        Color.White.copy(alpha = if (dark) 0.34f else 0.58f),
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                ),
+                style = Stroke(width = 1.3.dp.toPx()),
+            )
+        }
+    }
+}
 
 /** Opaque frosted surface for dialogs/bottom sheets: upper windows should obscure the page underneath. */
 @Composable
@@ -355,6 +437,15 @@ fun EasyCaseTheme(
     val dark = isAppDarkTheme(themeMode)
     val context = LocalContext.current
     val glass = AppearanceOptions.normalizeGlass(glassStyle)
+    val liquidPhase: State<Float> = if (glass == AppearanceOptions.GLASS_LIQUID && animationsEnabled) {
+        val transition = rememberInfiniteTransition(label = "liquidGlassSurface")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "liquidSurfacePhase",
+        )
+    } else remember { mutableStateOf(0.5f) }
     val scheme = remember(dark, colorId, pureBlack, glass) {
         var base = when {
             colorId == "system" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
@@ -372,6 +463,7 @@ fun EasyCaseTheme(
         LocalAppDarkTheme provides dark,
         LocalGlassStyle provides glass,
         LocalAnimationsEnabled provides animationsEnabled,
+        LocalLiquidPhase provides liquidPhase,
     ) {
         MaterialTheme(
             colorScheme = scheme,

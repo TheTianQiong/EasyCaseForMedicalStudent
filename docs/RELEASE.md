@@ -437,7 +437,7 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 
 | 文件 | 大小（字节） | SHA-256 | MD5 |
 | --- | --- | --- | --- |
-| `easycase-0.4.6-android.zip`（内含 `easycase-0.4.6.apk`，58,327,413 字节） | 34,421,794 | `a6e70eff53640ae990b70effa6071140e823dc86a4e0a884bb623cbd9d43651d` | `4eaa72dc2ce50853efddd86cecc8efac` |
+| `easycase-0.4.6-android.zip`（内含 `easycase-0.4.6.apk`，58,327,413 字节） | 34,423,793 | `0790f8159a6e2a61d8f962edef363ec92a6ad004b606f435d7abb82aeb3792bb` | `0d0876259fbe6395e21e0d0d26ca8c38` |
 | `easycase-0.4.6-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,004 | `8e4d89a7b4041472b1872c80831acc1cba90959ceaca983e33eb8d72f0f81c12` | `273859aa4b9bdc60ecbef3bb12c2f45d` |
 
 - 版本号：`0.4.6(20261230003)`；Android `versionCode=2026123003`；构建日期 2026-12-30（当日第 3 个版本）。
