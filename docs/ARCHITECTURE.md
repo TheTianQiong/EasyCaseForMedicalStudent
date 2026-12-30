@@ -292,3 +292,10 @@
 
 - `GlassBottomBar` 移除液态胶囊/毛玻璃导航 `.shadow(...)`（阴影轮廓会透过透明胶囊被看到，形成“背后多一层”并使玻璃显得不透明）；保留 `.clip(shape)` 与 `liquidGlassLens(shape)` 细折射边缘及透明内部。
 - `AppRoot` 新增 `MainTabPager`：`HorizontalPager(rememberPagerState)` 承载 HOME/TEMPLATES/SETTINGS；`snapshotFlow { settledPage }` 同步 `vm.navigateTab`，`LaunchedEffect(state.screen)` 在点击底部导航时 `animateScrollToPage`/`scrollToPage`（遵循动画开关）；EDITOR/CONSULT 仍走 `AnimatedContent` 独立分支，从编辑/问诊返回后按当前 screen 重建 pager 初始页。
+
+
+### 0.4.8-beta build 10：底部导航改为内容上方悬浮层
+
+- **根因**：`AppRoot` 之前把底部导航放在 `Scaffold(bottomBar = ...)` 槽位，Scaffold 会为 bottomBar 预留布局高度并从 content padding 中扣除，导致胶囊所在区域永远只有页面/背景底层（没有可透出的页面内容），视觉上就是“胶囊后面一直多一层空背景”，透明玻璃也无内容可折射。
+- `AppRoot` 移除 `Scaffold.bottomBar`，`Scaffold` 仅保留 content；底部导航改为根 `Box` 内 `AnimatedVisibility(Modifier.align(Alignment.BottomCenter))` 的覆盖层（经典 `NavigationBar` 与 `GlassBottomBar` 均如此）。Scaffold content padding 高度仅对应系统栏，不含导航栏高度，因此主页面 `HorizontalPager` 内容延伸至悬浮胶囊后方，透明胶囊可透出滚动中的卡片/文字；胶囊本身仍保留细折射边缘，无背景/阴影衬底。
+- Home/Templates/Settings 的 `LazyColumn` `contentPadding.bottom` 32dp→120dp，保证最后一项可滚出悬浮导航遮挡；SnackbarHost 在显示底部导航时上移 92dp。

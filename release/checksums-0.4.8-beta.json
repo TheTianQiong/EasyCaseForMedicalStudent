@@ -1,12 +1,12 @@
 {
   "easycase-0.4.8-beta-android.zip": {
-    "sha256": "5ee0e23d24beab56215106ef7dee6d6a919a5b9b7222d16c0b1a6c238f0669a7",
-    "md5": "f1b363bc0abf6425ff9074bf12b3c21f",
-    "size": 34435698
+    "sha256": "8414e12547e15be61f996fafc32ed982dd57f9b77cef3d2be26cc0510dd38b6d",
+    "md5": "44d1eefcdd70270c9b4faa0b1b1c301a",
+    "size": 34434998
   },
   "easycase-0.4.8-beta-windows-x64.zip": {
-    "sha256": "69c3c51e7dd7c511be18cf79153d0a36eba770a427dc345049a31d7bf7afd66e",
-    "md5": "6c3327efc03147b2662546fdfa463076",
-    "size": 95719048
+    "sha256": "0215591c16cd9500f44a278ba202703a681cfacafbf0e42129b98f039f51fe83",
+    "md5": "076e4abae4bf89e0b5dd6e09d6713b24",
+    "size": 95719049
   }
 }

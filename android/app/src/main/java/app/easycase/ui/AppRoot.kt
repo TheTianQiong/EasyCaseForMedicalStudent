@@ -21,6 +21,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -171,38 +172,14 @@ fun EasyCaseRoot(vm: AppViewModel) {
                     }
                 }
         ) {
+            val showBottomBar = state.screen != Screen.EDITOR && state.screen != Screen.CONSULT
             Scaffold(
                 containerColor = background,
-                snackbarHost = { SnackbarHost(snackbar) },
-                bottomBar = {
-                    AnimatedVisibility(
-                        visible = state.screen != Screen.EDITOR && state.screen != Screen.CONSULT,
-                        enter = if (state.animationsEnabled) slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(180)) else EnterTransition.None,
-                        exit = if (state.animationsEnabled) slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(140)) else ExitTransition.None,
-                    ) {
-                        if (state.glassStyle == AppearanceOptions.GLASS_CLASSIC) {
-                            NavigationBar {
-                                tabs.forEach { tab ->
-                                    val selected = state.screen == tab.screen
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { vm.navigateTab(tab.screen) },
-                                        modifier = Modifier.pressScale(),
-                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                        label = { Text(tab.label) },
-                                    )
-                                }
-                            }
-                        } else {
-                            GlassBottomBar(
-                                tabs = tabs,
-                                selected = state.screen,
-                                glassStyle = state.glassStyle,
-                                animationsEnabled = state.animationsEnabled,
-                                onSelect = { vm.navigateTab(it.screen) },
-                            )
-                        }
-                    }
+                snackbarHost = {
+                    SnackbarHost(
+                        snackbar,
+                        modifier = Modifier.padding(bottom = if (showBottomBar) 92.dp else 0.dp),
+                    )
                 },
             ) { padding ->
                 Box(
@@ -237,6 +214,38 @@ fun EasyCaseRoot(vm: AppViewModel) {
                     } else {
                         MainTabPager(vm, state)
                     }
+                }
+            }
+
+            // Floating overlay bottom navigation: page content extends beneath the glass capsule,
+            // so the capsule is truly transparent (shows page content behind) instead of sitting over a reserved band.
+            AnimatedVisibility(
+                visible = showBottomBar,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = if (state.animationsEnabled) slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(180)) else EnterTransition.None,
+                exit = if (state.animationsEnabled) slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(140)) else ExitTransition.None,
+            ) {
+                if (state.glassStyle == AppearanceOptions.GLASS_CLASSIC) {
+                    NavigationBar(modifier = Modifier.fillMaxWidth()) {
+                        tabs.forEach { tab ->
+                            val selected = state.screen == tab.screen
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { vm.navigateTab(tab.screen) },
+                                modifier = Modifier.pressScale(),
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                            )
+                        }
+                    }
+                } else {
+                    GlassBottomBar(
+                        tabs = tabs,
+                        selected = state.screen,
+                        glassStyle = state.glassStyle,
+                        animationsEnabled = state.animationsEnabled,
+                        onSelect = { vm.navigateTab(it.screen) },
+                    )
                 }
             }
 
