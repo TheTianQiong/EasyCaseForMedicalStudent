@@ -2,7 +2,7 @@
 
 面向医学生与规培医师的**病历采集、书写训练与 AI 质控工具**。先开发 Android 与 Windows 两端（未来可扩展到 iOS / macOS），共享同一套科室模板、病历数据格式、审核规则与 AI 协议。
 
-- 当前版本：`0.4.9-beta(20261230014)`（测试版；正式版 `0.4.8(20261230011)`；统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
+- 当前版本：`0.4.9-beta(20261230015)`（测试版；正式版 `0.4.8(20261230011)`；统一格式：`主版本.次版本.修订(YYYYMMDD当日序号)`）
 - 源码仓库：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent>
 - 发布页：<https://release.878624.xyz/easycase>
 - GitHub Release：<https://github.com/TheTianQiong/EasyCaseForMedicalStudent/releases/tag/v0.4.9-beta>

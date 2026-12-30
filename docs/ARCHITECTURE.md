@@ -322,3 +322,9 @@
 - **底部导航自动显隐**：`AppRoot` 维护 `bottomBarVisible` 与 `bottomBarActivity`；页面暂停 3.5 秒隐藏，`MainTabPager` 通过 `NestedScrollConnection` 检测纵向滚动方向（向下滚动隐藏、向上滚动显示并重置计时），点击导航/切换页面会短暂显示。
 - **液珠拖动**：`GlassBottomBar` 液态胶囊添加 `detectHorizontalDragGestures`，拖动时液珠跟随手指并横向拉伸，松手按连续位置吸附到最近导航项；`LiquidGlassSwitch` 添加水平拖动改变进度，松手按 0.5 阈值切换；`LiquidDropletHighlight` 保持弹簧缩放入场与水波扩散。
 - **下载源选择**：`LocalStore` 持久化 `update.source`（auto/s3/github）；`AppState.updateSource` 与 `setUpdateSource` 接入；`UpdateClient.selectDownload` 按偏好从 `downloads` 选择缤纷云或 GitHub 地址并在缺失时回退主源；`startUpdate` 使用所选源下载；设置 → 版本与更新新增来源选择芯片。
+
+
+### 0.4.9-beta build 15：服务商配置流程与教程
+
+- `ui/SettingsScreen.kt` `ProviderEditDialog`：仅当 `initialProfile == null && initialPresetId == "custom"`（新增自定义配置）时显示「服务商」选择芯片；点击常用服务商或编辑已有配置时隐藏预设选择，只显示当前服务商名称。新配置的模型字段不再自动填入预设模型，改为显示「推荐模型」芯片（点击填入、可手动修改）；各对话框调用方 `initialModel = profile?.model ?: ""`。
+- 新增 `core/ProviderGuides.kt`：`ProviderGuide(keyUrl, docsUrl, recommendedModels, tutorial)` 与 `ProviderGuides.forId` 覆盖 DeepSeek、通义千问/百炼、智谱 GLM、Kimi、硅基流动、魔搭、本地 vLLM、系统语音与通用教程；配置弹窗提供「获取 API Key」「平台文档」外链按钮及可展开分步教程。

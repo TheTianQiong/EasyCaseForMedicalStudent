@@ -1283,6 +1283,17 @@ class CoreTest {
     }
 
     @Test
+    fun providerGuidesHaveQuickLinksAndTutorials() {
+        val ds = app.easycase.core.ProviderGuides.forId("deepseek")
+        assertTrue(ds.keyUrl.contains("platform.deepseek.com"))
+        assertTrue(ds.recommendedModels.contains("deepseek-chat"))
+        assertTrue(ds.tutorial.contains("API Key"))
+        val custom = app.easycase.core.ProviderGuides.forId("custom")
+        assertTrue(custom.tutorial.isNotBlank())
+        assertFalse(custom.keyUrl.isNotBlank())
+    }
+
+    @Test
     fun scienceTextSuperscriptAndSubscript() {
         assertEquals("4.5×10⁹/L", ScienceText.normalizeScientific("4.5×10^9/L"))
         assertEquals("10⁻⁹", ScienceText.normalizeScientific("10^-9"))

@@ -97,6 +97,7 @@ import app.easycase.core.AppearanceOptions
 import app.easycase.core.AppVersion
 import app.easycase.core.OnlineOcrClient
 import app.easycase.core.OcrPresets
+import app.easycase.core.ProviderGuides
 import app.easycase.core.QrCodeReader
 import app.easycase.core.QrSync
 import app.easycase.core.RecordEngine
@@ -627,7 +628,7 @@ private fun AiSettingsDetail(vm: AppViewModel, state: AppState) {
             initialPresetId = profile?.presetId ?: preset?.id ?: "custom",
             initialName = profile?.name ?: preset?.name ?: "",
             initialBase = profile?.baseUrl ?: preset?.baseUrl ?: "",
-            initialModel = profile?.model ?: preset?.model ?: "",
+            initialModel = profile?.model ?: "",
             initialKey = editingKey,
             initialTemperature = profile?.temperature?.toFloat() ?: 0.2f,
             initialPromptMode = "auto",
@@ -885,7 +886,7 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
             initialPresetId = profile?.presetId ?: preset?.id ?: "custom",
             initialName = profile?.name ?: preset?.name ?: "",
             initialBase = profile?.baseUrl ?: preset?.baseUrl ?: "",
-            initialModel = profile?.model ?: preset?.model ?: "",
+            initialModel = profile?.model ?: "",
             initialKey = ocrEditingKey,
             initialTemperature = 0.2f,
             initialPromptMode = profile?.promptMode ?: "auto",
@@ -917,10 +918,10 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
             categoryTitle = "语音供应商",
             presets = voicePresets,
             initialProfile = profile,
-            initialPresetId = profile?.presetId ?: preset?.id ?: "system",
+            initialPresetId = profile?.presetId ?: preset?.id ?: "custom",
             initialName = profile?.name ?: preset?.name ?: "",
             initialBase = profile?.baseUrl ?: preset?.baseUrl ?: "",
-            initialModel = profile?.model ?: preset?.model ?: "",
+            initialModel = profile?.model ?: "",
             initialKey = voiceEditingKey,
             initialTemperature = 0.2f,
             initialPromptMode = "auto",
@@ -1114,11 +1115,18 @@ private fun ProviderEditDialog(
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf("") }
     var testOk by remember { mutableStateOf(false) }
+    var showTutorial by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
     val isVoiceSystem = presetId == "system" && presets.none { it.id == "deepseek-ocr" } // voice preset "system" only exists for voice
     val requiresEndpoint = !isVoiceSystem
     val validationOk = if (!requiresEndpoint) true else baseUrl.isNotBlank() && model.isNotBlank()
     val currentPreset = presets.firstOrNull { it.id == presetId }
     val deepSeekSelected = OnlineOcrClient.isDeepSeekOcr(ToolSettings(presetId, baseUrl, model, promptMode))
+    // Common provider presets already fix the platform: do not ask the user to pick a preset again.
+    // The provider picker is only shown when adding a brand-new custom configuration.
+    val showPresetPicker = initialProfile == null && initialPresetId == "custom"
+    val guide = ProviderGuides.forId(if (showPresetPicker) presetId else (initialProfile?.presetId ?: initialPresetId))
+    val recommendedModels = (guide.recommendedModels + listOfNotNull(currentPreset?.model?.takeIf { it.isNotBlank() })).distinct()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1128,23 +1136,67 @@ private fun ProviderEditDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("服务商预设", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    presets.forEach { preset ->
-                        SelectChip(preset.name, presetId == preset.id, onClick = {
-                            val wasDefaultName = name.isBlank() || presets.any { it.name == name }
-                            presetId = preset.id
-                            if (preset.baseUrl.isNotBlank()) baseUrl = preset.baseUrl
-                            else if (preset.id == "custom") baseUrl = ""
-                            model = preset.model
-                            if (wasDefaultName) name = preset.name
-                            if (preset.id == "system") { baseUrl = ""; model = ""; apiKey = "" }
-                            testResult = ""
-                        })
+                if (showPresetPicker) {
+                    Text("服务商", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presets.forEach { preset ->
+                            SelectChip(preset.name, presetId == preset.id, onClick = {
+                                val wasDefaultName = name.isBlank() || presets.any { it.name == name }
+                                presetId = preset.id
+                                if (preset.baseUrl.isNotBlank()) baseUrl = preset.baseUrl
+                                else if (preset.id == "custom") baseUrl = ""
+                                // Recommended models are suggestions only; leave the field for the user to fill.
+                                model = ""
+                                if (wasDefaultName) name = preset.name
+                                if (preset.id == "system") { baseUrl = ""; model = ""; apiKey = "" }
+                                testResult = ""
+                            })
+                        }
                     }
+                } else {
+                    val providerLabel = currentPreset?.name ?: initialProfile?.name?.ifBlank { "已保存配置" } ?: "自定义"
+                    Text("服务商：$providerLabel", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
                 if (currentPreset != null && currentPreset.note.isNotBlank()) {
                     Text(currentPreset.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (guide.keyUrl.isNotBlank() || guide.docsUrl.isNotBlank() || guide.tutorial.isNotBlank()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (guide.keyUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri(guide.keyUrl) } },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) { Text("获取 API Key", style = MaterialTheme.typography.labelMedium) }
+                        }
+                        if (guide.docsUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri(guide.docsUrl) } },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) { Text("平台文档", style = MaterialTheme.typography.labelMedium) }
+                        }
+                        if (guide.tutorial.isNotBlank()) {
+                            TextButton(
+                                onClick = { showTutorial = !showTutorial },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) { Text(if (showTutorial) "收起教程" else "配置教程", style = MaterialTheme.typography.labelMedium) }
+                        }
+                    }
+                    if (showTutorial && guide.tutorial.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                guide.tutorial,
+                                modifier = Modifier.padding(10.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = name,
@@ -1166,12 +1218,20 @@ private fun ProviderEditDialog(
                         shape = RoundedCornerShape(12.dp),
                         supportingText = { Text(if (showTemperature) "程序会自动拼接 /chat/completions" else "填到 /v1 即可，程序会拼接对应接口路径") },
                     )
+                    if (recommendedModels.isNotEmpty()) {
+                        Text("推荐模型（点击填入，可自行修改）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            recommendedModels.forEach { rec ->
+                                SelectChip(rec, model == rec, onClick = { model = rec; testResult = "" })
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = model,
                         onValueChange = { model = it; testResult = "" },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(if (showTemperature) "模型名称" else "视觉/语音模型名称") },
-                        placeholder = { Text(if (showTemperature) "deepseek-chat / qwen-plus" else "qwen-vl-ocr-latest / deepseek-ai/DeepSeek-OCR") },
+                        placeholder = { Text(if (recommendedModels.isNotEmpty()) "推荐：${recommendedModels.first()}（可自行填写平台其他模型）" else "请填写平台支持的模型名称") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                     )
