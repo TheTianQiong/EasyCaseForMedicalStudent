@@ -281,3 +281,8 @@
 - `Modifier.liquidGlassLens` 重写：移除 7dp/2.4dp/1.9dp 白色粗描边与所有内部填充；仅保留 2.2dp 暗/亮斜边线性渐变折射、1.0dp 随 phase+motion 移动的细高光段、1.0dp 底部暗折射边、0.85dp 极细外沿高光；内部完全透明，后方页面文字可透过组件显示。
 - `GlassBottomBar` 液态玻璃：完整导航栏移除 `.shadow`、`.clip` 背景、`.liquidGlassLens(shape)` 衬底；选中液珠由 84×48dp 调整为 84×56dp，去掉白色 `.border`，仅保留 `liquidGlassLens(CircleShape)` 细折射边缘；水波环改为 1dp 低透明度纯边框。
 - `AppRoot` 玻璃模式 `systemBarBackground = Color.Transparent`：`SystemBarsEffect` 将 `navigationBarColor` 与 `decorView` 背景均设为透明，使系统导航区域透出应用背景，修复毛玻璃首页导航栏后方出现的浅色小白条。
+
+
+### 0.4.8-beta build 8：液态玻璃导航恢复悬浮胶囊玻璃层
+
+- `GlassBottomBar` 液态玻璃恢复 `GlassBottomBar` 的胶囊层：`Modifier.shadow(10.dp, shape, clip=false).clip(shape).liquidGlassLens(shape)`（透明内部 + 细折射边缘 + 悬浮阴影），底部 padding 增至 14dp，周边不铺背景/底板；保留 84×56dp 无声粗边椭圆透明液珠、水波环、弱化折射边缘与系统导航透明。

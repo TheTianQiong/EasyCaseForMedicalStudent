@@ -68,7 +68,7 @@ fun GlassBottomBar(
         Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 10.dp)
+            .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 14.dp)
     } else {
         Modifier.fillMaxWidth().navigationBarsPadding()
     }
@@ -79,8 +79,11 @@ fun GlassBottomBar(
                 .height(if (liquid) 66.dp else 70.dp)
                 .then(
                     if (liquid) {
-                        // Liquid Glass nav: no backing plate, no shadow, no outline; only icons/labels and the selected droplet.
+                        // Floating Liquid Glass capsule: transparent interior with thin refracting edges + lift shadow.
                         Modifier
+                            .shadow(10.dp, shape, clip = false)
+                            .clip(shape)
+                            .liquidGlassLens(shape)
                     } else {
                         Modifier
                             .shadow(9.dp, shape, clip = false)
