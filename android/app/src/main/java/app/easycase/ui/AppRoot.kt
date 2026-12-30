@@ -17,6 +17,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -41,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.easycase.core.AppearanceOptions
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 data class TabItem(val screen: Screen, val label: String, val icon: ImageVector)
 
@@ -208,34 +212,69 @@ fun EasyCaseRoot(vm: AppViewModel) {
                         .consumeWindowInsets(padding)
                         .imePadding()
                 ) {
-                    AnimatedContent(
-                        targetState = state.screen,
-                        modifier = Modifier.fillMaxSize(),
-                        transitionSpec = {
-                            if (!state.animationsEnabled) {
-                                EnterTransition.None togetherWith ExitTransition.None
-                            } else {
-                                val forward = targetState.ordinal >= initialState.ordinal
-                                val dir = if (forward) 1 else -1
-                                (slideInHorizontally(animationSpec = tween(260)) { width -> width * dir / 4 } + fadeIn(tween(220))) togetherWith
-                                    (slideOutHorizontally(animationSpec = tween(200)) { width -> -width * dir / 6 } + fadeOut(tween(140)))
+                    if (state.screen == Screen.EDITOR || state.screen == Screen.CONSULT) {
+                        AnimatedContent(
+                            targetState = state.screen,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                if (!state.animationsEnabled) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val forward = targetState.ordinal >= initialState.ordinal
+                                    val dir = if (forward) 1 else -1
+                                    (slideInHorizontally(animationSpec = tween(260)) { width -> width * dir / 4 } + fadeIn(tween(220))) togetherWith
+                                        (slideOutHorizontally(animationSpec = tween(200)) { width -> -width * dir / 6 } + fadeOut(tween(140)))
+                                }
+                            },
+                            label = "screenTransition",
+                        ) { screen ->
+                            when (screen) {
+                                Screen.EDITOR -> EditorScreen(vm, state)
+                                Screen.CONSULT -> ConsultScreen(vm, state)
+                                else -> Unit
                             }
-                        },
-                        label = "screenTransition",
-                    ) { screen ->
-                        when (screen) {
-                            Screen.HOME -> HomeScreen(vm, state)
-                            Screen.TEMPLATES -> TemplatesScreen(vm, state)
-                            Screen.SETTINGS -> SettingsScreen(vm, state)
-                            Screen.EDITOR -> EditorScreen(vm, state)
-                            Screen.CONSULT -> ConsultScreen(vm, state)
                         }
+                    } else {
+                        MainTabPager(vm, state)
                     }
                 }
             }
 
             if (state.showUpdateDialog) UpdateSheet(vm, state)
         }
+        }
+    }
+}
+
+
+private val mainPages = listOf(Screen.HOME, Screen.TEMPLATES, Screen.SETTINGS)
+
+/** Main tabs (首页 / 模板 / 设置) with horizontal swipe navigation; bottom navigation stays in sync. */
+@Composable
+private fun MainTabPager(vm: AppViewModel, state: AppState) {
+    val initialPage = mainPages.indexOf(state.screen).coerceAtLeast(0)
+    val pagerState = rememberPagerState(initialPage = initialPage) { mainPages.size }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.distinctUntilChanged().collect { page ->
+            val target = mainPages.getOrNull(page) ?: return@collect
+            if (vm.state.value.screen != target) vm.navigateTab(target)
+        }
+    }
+    LaunchedEffect(state.screen) {
+        val target = mainPages.indexOf(state.screen)
+        if (target >= 0 && pagerState.currentPage != target) {
+            if (state.animationsEnabled) pagerState.animateScrollToPage(target) else pagerState.scrollToPage(target)
+        }
+    }
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.fillMaxSize(),
+    ) { page ->
+        when (mainPages[page]) {
+            Screen.HOME -> HomeScreen(vm, state)
+            Screen.TEMPLATES -> TemplatesScreen(vm, state)
+            Screen.SETTINGS -> SettingsScreen(vm, state)
+            else -> Unit
         }
     }
 }

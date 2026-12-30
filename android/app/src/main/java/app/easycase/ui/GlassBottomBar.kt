@@ -33,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,14 +78,13 @@ fun GlassBottomBar(
                 .height(if (liquid) 66.dp else 70.dp)
                 .then(
                     if (liquid) {
-                        // Floating Liquid Glass capsule: transparent interior with thin refracting edges + lift shadow.
+                        // Floating Liquid Glass capsule: truly transparent interior with only thin refracting edges.
+                        // No shadow/graphicsLayer behind it (a shadow silhouette showed through as an extra gray layer).
                         Modifier
-                            .shadow(10.dp, shape, clip = false)
                             .clip(shape)
                             .liquidGlassLens(shape)
                     } else {
                         Modifier
-                            .shadow(9.dp, shape, clip = false)
                             .clip(shape)
                             .background(
                                 Brush.verticalGradient(

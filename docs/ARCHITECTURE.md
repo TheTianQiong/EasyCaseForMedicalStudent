@@ -286,3 +286,9 @@
 ### 0.4.8-beta build 8：液态玻璃导航恢复悬浮胶囊玻璃层
 
 - `GlassBottomBar` 液态玻璃恢复 `GlassBottomBar` 的胶囊层：`Modifier.shadow(10.dp, shape, clip=false).clip(shape).liquidGlassLens(shape)`（透明内部 + 细折射边缘 + 悬浮阴影），底部 padding 增至 14dp，周边不铺背景/底板；保留 84×56dp 无声粗边椭圆透明液珠、水波环、弱化折射边缘与系统导航透明。
+
+
+### 0.4.8-beta build 9：去除导航阴影层 + 主页左右滑动
+
+- `GlassBottomBar` 移除液态胶囊/毛玻璃导航 `.shadow(...)`（阴影轮廓会透过透明胶囊被看到，形成“背后多一层”并使玻璃显得不透明）；保留 `.clip(shape)` 与 `liquidGlassLens(shape)` 细折射边缘及透明内部。
+- `AppRoot` 新增 `MainTabPager`：`HorizontalPager(rememberPagerState)` 承载 HOME/TEMPLATES/SETTINGS；`snapshotFlow { settledPage }` 同步 `vm.navigateTab`，`LaunchedEffect(state.screen)` 在点击底部导航时 `animateScrollToPage`/`scrollToPage`（遵循动画开关）；EDITOR/CONSULT 仍走 `AnimatedContent` 独立分支，从编辑/问诊返回后按当前 screen 重建 pager 初始页。
