@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.4.5` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261230001` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.4.6-beta` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261230002` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
-| `android/app/build.gradle.kts` | `versionCode` | `2026123001` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230001` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.5` / `0.4.5(20261230001)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.5"` / `20261230001L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `versionCode` | `2026123002` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230002` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.6-beta` / `0.4.6-beta(20261230002)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.6"` / `20261230002L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -416,3 +416,18 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - GitHub Release：`v0.4.5`（预发布 prerelease，资产同名，tag 目标 `main`）。
 - Release-Pages：仅 `beta` 渠道更新为 `0.4.5` / build `20261230001`，`releaseDate: 2026-12-30`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致；`stable` 保持 `0.4.4`。
 - 校验值同时保存在 `release/checksums-0.4.5.json`。
+
+
+## 24. 0.4.6-beta(20261230002) 测试版发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.4.6-beta-android.zip`（内含 `easycase-0.4.6-beta.apk`，58,327,417 字节） | 34,414,258 | `0a0f8e150873e1afb554509cc0f45e22729f040ce161e33293324daf86b9a2cf` | `c750626f1a62e884018dbc661d17f201` |
+| `easycase-0.4.6-beta-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,045 | `f50361ec4d91a73d6a7c0cc38b07035b6985ad91e6612cf94dab0a474163985d` | `0843f6cdcd06149b89f0e62f028b45dc` |
+
+- 版本号：`0.4.6-beta(20261230002)`；Android `versionName=0.4.6-beta`、`versionCode=2026123002`；构建日期 2026-12-30（当日第 2 个版本）。
+- 发布渠道：**仅更新测试版（beta）**；正式版（stable）保持 `0.4.4(20261229004)`。主要变更：AI/OCR/语音供应商改为常见服务商列表（已配置置顶、点击弹窗修改/删除、末尾新增配置）；毛玻璃/液态玻璃重做为仿 iOS 系统材质；新增动画效果开关；测试版版本号/文件名明确带 beta 标识（详见 `docs/release-notes-0.4.6-beta.md`）。
+- S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.4.6-beta-android.zip`、`.../easycase-0.4.6-beta-windows-x64.zip`。
+- GitHub Release：`v0.4.6-beta`（预发布 prerelease，资产同名，tag 目标 `main`）。
+- Release-Pages：仅 `beta` 渠道更新为 `0.4.6-beta` / build `20261230002`，`releaseDate: 2026-12-30`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致；`stable` 保持 `0.4.4`。
+- 校验值同时保存在 `release/checksums-0.4.6-beta.json`。

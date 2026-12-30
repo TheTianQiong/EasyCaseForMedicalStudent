@@ -15,9 +15,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>Assets/app-icon.ico</ApplicationIcon>
-    <Version>0.4.5</Version>
-    <FileVersion>0.4.5.0</FileVersion>
-    <InformationalVersion>0.4.5(20261230001)</InformationalVersion>
+    <Version>0.4.6-beta</Version>
+    <FileVersion>0.4.6.0</FileVersion>
+    <InformationalVersion>0.4.6-beta(20261230002)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>

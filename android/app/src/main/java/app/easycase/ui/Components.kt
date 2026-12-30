@@ -90,7 +90,7 @@ fun TemplateAvatar(accentHex: String, icon: String, size: Dp = 44.dp) {
 /** Subtle spring scale feedback for clickable surfaces/buttons (used alongside Material ripple). */
 @Composable
 fun Modifier.pressScale(enabled: Boolean = true): Modifier {
-    if (!enabled) return this
+    if (!enabled || !LocalAnimationsEnabled.current) return this
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,

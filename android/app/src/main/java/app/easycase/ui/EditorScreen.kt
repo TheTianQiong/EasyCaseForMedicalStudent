@@ -6,7 +6,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -172,6 +175,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val animationsEnabled = LocalAnimationsEnabled.current
     val progress = remember(record, template) { RecordEngine.progress(record, template) }
     val localReport = remember(record, template, state.catalog) { RecordEngine.localReport(record, template, state.catalog) }
 
@@ -391,7 +395,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
         fieldCollapsed.remove(fieldId)
         scope.launch {
             listState.scrollToItem(idx + 2)
-            delay(180)
+            delay(if (animationsEnabled) 180 else 40)
             val requester = fieldRequesters[fieldId]
             if (requester != null) {
                 try { requester.bringIntoView() } catch (_: Exception) { }
@@ -601,7 +605,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                             entries = railEntries,
                             activeId = activeSectionId,
                             opacity = if (railSubSectionId != null || railInteracting) 1f else state.navRailOpacity,
-                            onJump = { id -> jumpToRailSection(id, smooth = true) },
+                            onJump = { id -> jumpToRailSection(id, smooth = animationsEnabled) },
                             onOpenSub = { id -> railSubSectionId = id },
                             onInteractingChange = { railInteracting = it },
                             modifier = Modifier.heightIn(max = railMaxHeight),
@@ -618,8 +622,8 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .offset { IntOffset((floatX * maxXPx).roundToInt(), (floatY * maxYPx).roundToInt()) },
-                        enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = tween(220)),
-                        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(160)),
+                        enter = if (animationsEnabled) fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = tween(220)) else EnterTransition.None,
+                        exit = if (animationsEnabled) fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(160)) else ExitTransition.None,
                     ) {
                         FloatingRailIcon(
                             opacity = state.navRailOpacity,
@@ -640,13 +644,13 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     ) {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = railExpanded,
-                            enter = expandHorizontally(tween(240), expandFrom = Alignment.End) + fadeIn(tween(220)),
-                            exit = shrinkHorizontally(tween(200), shrinkTowards = Alignment.End) + fadeOut(tween(140)),
+                            enter = if (animationsEnabled) expandHorizontally(tween(240), expandFrom = Alignment.End) + fadeIn(tween(220)) else EnterTransition.None,
+                            exit = if (animationsEnabled) shrinkHorizontally(tween(200), shrinkTowards = Alignment.End) + fadeOut(tween(140)) else ExitTransition.None,
                         ) {
                             ExpandedSectionRail(
                                 entries = railEntries,
                                 activeId = activeSectionId,
-                                onJump = { id -> jumpToRailSection(id, smooth = true) },
+                                onJump = { id -> jumpToRailSection(id, smooth = animationsEnabled) },
                                 onSelect = {
                                     railExpanded = false
                                     railSubSectionId = null
@@ -667,8 +671,8 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                 val railSubSection = template.sections.firstOrNull { it.id == railSubSectionId }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = railSubSection != null && (stripStyle || railExpanded),
-                    enter = fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 4 },
-                    exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 4 },
+                    enter = if (animationsEnabled) fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 4 } else EnterTransition.None,
+                    exit = if (animationsEnabled) fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 4 } else ExitTransition.None,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = if (stripStyle) 42.dp else 120.dp, top = 56.dp, bottom = 56.dp),
@@ -1191,6 +1195,7 @@ private fun SectionCard(
     onToggleGuide: () -> Unit,
     onGenerateHpi: () -> Unit,
 ) {
+    val animationsEnabled = LocalAnimationsEnabled.current
     val done = progress.sectionDone[section.id] ?: 0
     val total = progress.sectionTotal[section.id] ?: 0
     val hasAnyValue = section.fields.any { it.type != "computed" && record.values[it.id].isNullOrBlank().not() }
@@ -1268,8 +1273,8 @@ private fun SectionCard(
             }
             AnimatedVisibility(
                 visible = !collapsed,
-                enter = expandVertically(tween(260)) + fadeIn(tween(220)),
-                exit = shrinkVertically(tween(200)) + fadeOut(tween(140)),
+                enter = if (animationsEnabled) expandVertically(tween(260)) + fadeIn(tween(220)) else EnterTransition.None,
+                exit = if (animationsEnabled) shrinkVertically(tween(200)) + fadeOut(tween(140)) else ExitTransition.None,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (section.id == "hpi" || normalCount > 0 || hasAnyValue) {
@@ -1304,8 +1309,8 @@ private fun SectionCard(
             }
             AnimatedVisibility(
                 visible = collapsed,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(100)),
+                enter = if (animationsEnabled) fadeIn(tween(180)) else EnterTransition.None,
+                exit = if (animationsEnabled) fadeOut(tween(100)) else ExitTransition.None,
             ) {
                 Text(
                     "已收起 · 点击标题展开 ${section.fields.count { it.type != "computed" }} 个字段" + if (hasAnyValue) " · 本节已有填写内容" else "",
@@ -1449,6 +1454,7 @@ private fun HpiGuidePanel(vm: AppViewModel, catalog: Catalog, record: CaseRecord
 
 @Composable
 private fun SuggestionRow(vm: AppViewModel, field: FieldDef, currentValue: String, suggestions: List<String>) {
+    val animationsEnabled = LocalAnimationsEnabled.current
     if (suggestions.isEmpty()) return
     var pending by remember { mutableStateOf<String?>(null) }
     var nums by remember { mutableStateOf(listOf<String>()) }
@@ -1474,8 +1480,8 @@ private fun SuggestionRow(vm: AppViewModel, field: FieldDef, currentValue: Strin
         }
         AnimatedVisibility(
             visible = open,
-            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+            enter = if (animationsEnabled) expandVertically(tween(220)) + fadeIn(tween(180)) else EnterTransition.None,
+            exit = if (animationsEnabled) shrinkVertically(tween(160)) + fadeOut(tween(120)) else ExitTransition.None,
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 suggestions.forEach { raw ->
@@ -1752,10 +1758,11 @@ private fun CollapsibleField(
                 }
             }
         }
+        val animationsEnabled = LocalAnimationsEnabled.current
         AnimatedVisibility(
             visible = !collapsed || computed || femaleOnly,
-            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+            enter = if (animationsEnabled) expandVertically(tween(220)) + fadeIn(tween(180)) else EnterTransition.None,
+            exit = if (animationsEnabled) shrinkVertically(tween(180)) + fadeOut(tween(120)) else ExitTransition.None,
         ) {
             FieldBlock(vm, record, field, showLabel = computed || femaleOnly)
         }
@@ -1875,9 +1882,10 @@ private fun FloatingRailIcon(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val animationsEnabled = LocalAnimationsEnabled.current
     val animatedOpacity by animateFloatAsState(
         targetValue = opacity.coerceIn(0.15f, 1f),
-        animationSpec = tween(300),
+        animationSpec = if (animationsEnabled) tween(300) else snap(),
         label = "floatingRailOpacity",
     )
     val glass = LocalGlassStyle.current
@@ -1943,9 +1951,10 @@ private fun SingleCharRail(
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) return
+    val animationsEnabled = LocalAnimationsEnabled.current
     val animatedOpacity by animateFloatAsState(
         targetValue = opacity.coerceIn(0.15f, 1f),
-        animationSpec = tween(260),
+        animationSpec = if (animationsEnabled) tween(260) else snap(),
         label = "stripRailOpacity",
     )
     val glass = LocalGlassStyle.current

@@ -91,6 +91,7 @@ data class AppState(
     val pureBlackMode: String = AppearanceOptions.PURE_BLACK_AUTO, // auto | on | off
     val oledDetected: Boolean = false,
     val glassStyle: String = AppearanceOptions.GLASS_CLASSIC, // classic | frosted | liquid
+    val animationsEnabled: Boolean = true,
     // Terms of use
     val termsDoc: TermsDoc = TermsDoc(),
     val termsAccepted: Boolean = false,
@@ -262,6 +263,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 pureBlackMode = store.loadPureBlackMode(),
                 oledDetected = runCatching { OledSupport.detectOled() }.getOrDefault(false),
                 glassStyle = store.loadGlassStyle(),
+                animationsEnabled = store.loadAnimationsEnabled(),
                 termsDoc = termsDoc,
                 termsAccepted = termsDoc.version.isNotBlank() && acceptedVersion == termsDoc.version,
                 syncConfig = syncConfig,
@@ -913,6 +915,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         showMessage("已保存为新的 AI 供应商配置：${profile.name}")
     }
 
+    fun getProviderKey(category: String, id: String): String = store.loadProviderKey(category, id)
+
+    fun updateAiProfile(id: String, name: String, settings: AiSettings, apiKey: String) {
+        if (_state.value.aiProfiles.none { it.id == id }) return
+        val cleaned = settings.copy(
+            baseUrl = settings.baseUrl.trim(),
+            model = settings.model.trim(),
+            temperature = settings.temperature.coerceIn(0.0, 1.0),
+        )
+        val key = apiKey.trim()
+        val list = _state.value.aiProfiles.map { old ->
+            if (old.id == id) old.copy(
+                name = name.trim().ifBlank { old.name },
+                presetId = cleaned.presetId,
+                baseUrl = cleaned.baseUrl,
+                model = cleaned.model,
+                temperature = cleaned.temperature,
+                updatedAt = RecordEngine.nowIso(),
+            ) else old
+        }
+        runCatching {
+            store.saveProviderProfiles("ai", list)
+            store.saveProviderKey("ai", id, key)
+        }
+        val active = _state.value.activeAiProfileId == id
+        if (active) runCatching { store.saveSettings(cleaned); store.saveApiKey(key) }
+        _state.update {
+            it.copy(
+                aiProfiles = list,
+                aiSettings = if (active) cleaned else it.aiSettings,
+                apiKey = if (active) key else it.apiKey,
+                aiError = if (active) "" else it.aiError,
+            )
+        }
+        AppLog.action("ai_profile_update", "profile=$id preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${key.isNotBlank()}")
+        showMessage("已修改 AI 供应商配置")
+    }
+
     fun activateAiProfile(id: String) {
         val profile = _state.value.aiProfiles.firstOrNull { it.id == id } ?: return
         val key = store.loadProviderKey("ai", id)
@@ -1012,6 +1052,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         showMessage("已保存为新的 OCR 供应商配置：${profile.name}")
     }
 
+    fun updateOcrProfile(id: String, name: String, settings: ToolSettings, apiKey: String) {
+        if (_state.value.ocrProfiles.none { it.id == id }) return
+        val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim(), promptMode = settings.promptMode.ifBlank { "auto" })
+        val key = apiKey.trim()
+        val list = _state.value.ocrProfiles.map { old ->
+            if (old.id == id) old.copy(
+                name = name.trim().ifBlank { old.name },
+                presetId = cleaned.presetId,
+                baseUrl = cleaned.baseUrl,
+                model = cleaned.model,
+                promptMode = cleaned.promptMode,
+                updatedAt = RecordEngine.nowIso(),
+            ) else old
+        }
+        runCatching {
+            store.saveProviderProfiles("ocr", list)
+            store.saveProviderKey("ocr", id, key)
+        }
+        val active = _state.value.activeOcrProfileId == id
+        if (active) runCatching { store.saveOcrSettings(cleaned, key) }
+        _state.update {
+            it.copy(
+                ocrProfiles = list,
+                ocrSettings = if (active) cleaned else it.ocrSettings,
+                ocrApiKey = if (active) key else it.ocrApiKey,
+            )
+        }
+        AppLog.action("ocr_profile_update", "profile=$id preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${key.isNotBlank()}")
+        showMessage("已修改 OCR 供应商配置")
+    }
+
     fun activateOcrProfile(id: String) {
         val profile = _state.value.ocrProfiles.firstOrNull { it.id == id } ?: return
         val key = store.loadProviderKey("ocr", id)
@@ -1088,6 +1159,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(voiceProfiles = list, activeVoiceProfileId = id, voiceSettings = cleaned, voiceApiKey = key) }
         AppLog.action("voice_profile_create", "profile=$id name=${profile.name} preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${key.isNotBlank()}")
         showMessage("已保存为新的语音供应商配置：${profile.name}")
+    }
+
+    fun updateVoiceProfile(id: String, name: String, settings: ToolSettings, apiKey: String) {
+        if (_state.value.voiceProfiles.none { it.id == id }) return
+        val cleaned = settings.copy(baseUrl = settings.baseUrl.trim(), model = settings.model.trim())
+        val key = if (cleaned.presetId == "system") "" else apiKey.trim()
+        val list = _state.value.voiceProfiles.map { old ->
+            if (old.id == id) old.copy(
+                name = name.trim().ifBlank { old.name },
+                presetId = cleaned.presetId,
+                baseUrl = cleaned.baseUrl,
+                model = cleaned.model,
+                updatedAt = RecordEngine.nowIso(),
+            ) else old
+        }
+        runCatching {
+            store.saveProviderProfiles("voice", list)
+            store.saveProviderKey("voice", id, key)
+        }
+        val active = _state.value.activeVoiceProfileId == id
+        if (active) runCatching { store.saveVoiceSettings(cleaned, key) }
+        _state.update {
+            it.copy(
+                voiceProfiles = list,
+                voiceSettings = if (active) cleaned else it.voiceSettings,
+                voiceApiKey = if (active) key else it.voiceApiKey,
+            )
+        }
+        AppLog.action("voice_profile_update", "profile=$id preset=${cleaned.presetId} model=${cleaned.model} keyProvided=${key.isNotBlank()}")
+        showMessage("已修改语音供应商配置")
     }
 
     fun activateVoiceProfile(id: String) {
@@ -1505,6 +1606,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { store.saveGlassStyle(v) }
         _state.update { it.copy(glassStyle = v) }
         AppLog.action("glass_style", "style=$v")
+    }
+
+    fun setAnimationsEnabled(enabled: Boolean) {
+        runCatching { store.saveAnimationsEnabled(enabled) }
+        _state.update { it.copy(animationsEnabled = enabled) }
+        AppLog.action("animations_enabled", "enabled=$enabled")
     }
 
     // ------------------------------------------------------------------- terms

@@ -53,6 +53,7 @@ val ThemeColorPresets = listOf(
 
 val LocalAppDarkTheme = staticCompositionLocalOf { false }
 val LocalGlassStyle = staticCompositionLocalOf { AppearanceOptions.GLASS_CLASSIC }
+val LocalAnimationsEnabled = staticCompositionLocalOf { true }
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF0F766E),
@@ -182,13 +183,13 @@ private fun pureBlackScheme(scheme: ColorScheme): ColorScheme = scheme.copy(
 )
 
 private fun glassScheme(scheme: ColorScheme, dark: Boolean, liquid: Boolean): ColorScheme {
-    // Lower alpha = more visible colorful backdrop and stronger frosted/liquid contrast.
+    // iOS-like materials: frosted is a fairly opaque blurred surface, liquid is clearer glass with bright rims.
     val alpha = if (liquid) {
-        if (dark) listOf(0.24f, 0.18f, 0.13f, 0.16f, 0.20f, 0.14f)
-        else listOf(0.36f, 0.28f, 0.22f, 0.26f, 0.32f, 0.18f)
+        if (dark) listOf(0.38f, 0.32f, 0.27f, 0.30f, 0.36f, 0.24f)
+        else listOf(0.48f, 0.42f, 0.36f, 0.40f, 0.46f, 0.30f)
     } else {
-        if (dark) listOf(0.46f, 0.38f, 0.31f, 0.35f, 0.42f, 0.32f)
-        else listOf(0.58f, 0.48f, 0.40f, 0.45f, 0.52f, 0.36f)
+        if (dark) listOf(0.64f, 0.56f, 0.49f, 0.53f, 0.59f, 0.44f)
+        else listOf(0.76f, 0.68f, 0.60f, 0.65f, 0.71f, 0.50f)
     }
     return scheme.copy(
         background = Color.Transparent,
@@ -200,21 +201,32 @@ private fun glassScheme(scheme: ColorScheme, dark: Boolean, liquid: Boolean): Co
         surfaceContainerHigh = scheme.surfaceContainerHigh.copy(alpha = alpha[3]),
         surfaceContainerHighest = scheme.surfaceContainerHighest.copy(alpha = alpha[4]),
         surfaceVariant = scheme.surfaceVariant.copy(alpha = alpha[5]),
-        outlineVariant = Color.White.copy(alpha = if (dark) (if (liquid) 0.34f else 0.24f) else (if (liquid) 0.85f else 0.70f)),
+        outlineVariant = Color.White.copy(
+            alpha = if (dark) (if (liquid) 0.36f else 0.18f) else (if (liquid) 0.90f else 0.68f)
+        ),
     )
 }
 
 @Composable
 private fun GlassBackdrop(dark: Boolean, liquid: Boolean, pureBlack: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val baseTop = if (pureBlack && dark) Color.Black else if (dark) Color(0xFF070B18) else Color(0xFFE8F3FF)
-    val baseBottom = if (pureBlack && dark) Color.Black else if (dark) Color(0xFF03050C) else Color(0xFFF5E9FF)
-    val phase = if (liquid) {
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val baseTop = when {
+        pureBlack && dark -> Color.Black
+        dark -> Color(0xFF101014)
+        else -> Color(0xFFF5F5F7)
+    }
+    val baseBottom = when {
+        pureBlack && dark -> Color.Black
+        dark -> Color(0xFF1B1B20)
+        else -> Color(0xFFE9E9EF)
+    }
+    val phase = if (liquid && animationsEnabled) {
         val transition = rememberInfiniteTransition(label = "liquidBackdrop")
         val value by transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
+            animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse),
             label = "liquidPhase",
         )
         value
@@ -223,13 +235,17 @@ private fun GlassBackdrop(dark: Boolean, liquid: Boolean, pureBlack: Boolean) {
         val w = size.width
         val h = size.height
         val t = phase
-        val liquidShift = if (liquid) (t - 0.5f) * 2f else 0f
-        val scale = if (pureBlack && dark) 0.42f else 1f
+        val shift = if (liquid && animationsEnabled) (t - 0.5f) * 2f else 0f
+        val scale = if (pureBlack && dark) 0.35f else 1f
         drawRect(Brush.verticalGradient(listOf(baseTop, baseBottom)))
         fun glow(cx: Float, cy: Float, radius: Float, color: Color, alpha: Float) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(color.copy(alpha = (alpha * scale).coerceIn(0f, 1f)), color.copy(alpha = (alpha * 0.55f * scale).coerceIn(0f, 1f)), Color.Transparent),
+                    colors = listOf(
+                        color.copy(alpha = (alpha * scale).coerceIn(0f, 1f)),
+                        color.copy(alpha = (alpha * 0.5f * scale).coerceIn(0f, 1f)),
+                        Color.Transparent,
+                    ),
                     center = Offset(cx, cy),
                     radius = radius,
                 ),
@@ -237,66 +253,45 @@ private fun GlassBackdrop(dark: Boolean, liquid: Boolean, pureBlack: Boolean) {
                 center = Offset(cx, cy),
             )
         }
-        val base = if (liquid) 1.22f else 1f
-        // Theme-driven orbs
-        glow(w * (0.12f + liquidShift * 0.10f), h * (0.14f + liquidShift * 0.06f), w * 0.82f, scheme.primary, 0.80f * base)
-        glow(w * (0.92f - liquidShift * 0.08f), h * (0.20f + liquidShift * 0.05f), w * 0.72f, scheme.secondary, 0.66f * base)
-        glow(w * (0.18f - liquidShift * 0.08f), h * (0.86f + liquidShift * 0.04f), w * 0.86f, scheme.tertiary, 0.55f * base)
-        // Vivid complementary orbs make glass panels clearly translucent
-        glow(w * (0.80f + liquidShift * 0.10f), h * (0.78f - liquidShift * 0.08f), w * 0.72f, Color(0xFF8B5CF6), 0.62f * base)
-        glow(w * (0.48f - liquidShift * 0.12f), h * (0.44f + liquidShift * 0.08f), w * 0.58f, Color(0xFF06B6D4), 0.48f * base)
-        if (!pureBlack) {
-            glow(w * 0.06f, h * 0.55f, w * 0.55f, Color(0xFFF472B6), 0.34f * base)
-            glow(w * 0.96f, h * 0.48f, w * 0.52f, Color(0xFFF59E0B), 0.30f * base)
+        // Subtle iOS-style pastel background: low saturation, large soft blurs, no neon or rings.
+        if (dark) {
+            glow(w * (0.18f + shift * 0.06f), h * (0.18f + shift * 0.03f), w * 0.82f, Color(0xFF5B8DEF), 0.30f * (if (liquid) 1.15f else 1f))
+            glow(w * (0.88f - shift * 0.05f), h * (0.24f), w * 0.72f, Color(0xFF9B7BF0), 0.20f * (if (liquid) 1.15f else 1f))
+            glow(w * (0.22f), h * (0.86f + shift * 0.03f), w * 0.78f, scheme.primary, 0.18f * (if (liquid) 1.15f else 1f))
+            glow(w * (0.84f), h * (0.82f - shift * 0.04f), w * 0.68f, Color(0xFFE8799E), 0.10f * (if (liquid) 1.15f else 1f))
+        } else {
+            glow(w * (0.16f + shift * 0.05f), h * (0.14f + shift * 0.03f), w * 0.84f, Color(0xFF8DB8FF), 0.20f * (if (liquid) 1.12f else 1f))
+            glow(w * (0.88f - shift * 0.04f), h * (0.22f), w * 0.72f, Color(0xFFC3ADFF), 0.16f * (if (liquid) 1.12f else 1f))
+            glow(w * (0.20f), h * (0.88f + shift * 0.02f), w * 0.80f, Color(0xFFFFB8C8), 0.14f * (if (liquid) 1.12f else 1f))
+            glow(w * (0.86f), h * (0.84f - shift * 0.04f), w * 0.70f, Color(0xFF9BE2D0), 0.10f * (if (liquid) 1.12f else 1f))
         }
-        // Diagonal glass sheen (static for frosted, sweeping for liquid)
-        val sheenAlpha = if (dark) 0.10f else 0.26f
-        drawRect(
-            Brush.linearGradient(
-                colors = listOf(Color.Transparent, Color.White.copy(alpha = sheenAlpha), Color.Transparent),
-                start = Offset(-w * 0.4f + t * w * 1.3f, 0f),
-                end = Offset(w * 0.05f + t * w * 1.3f, h),
-            )
-        )
         if (liquid) {
-            // Specular rings / flowing liquid highlights
-            val cx = w * (0.30f + liquidShift * 0.18f)
-            val cy = h * (0.26f + liquidShift * 0.10f)
-            drawCircle(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color.White.copy(alpha = if (dark) 0.28f else 0.55f), Color.Transparent, Color.White.copy(alpha = if (dark) 0.12f else 0.30f)),
-                    start = Offset(cx - w * 0.4f, cy - h * 0.28f),
-                    end = Offset(cx + w * 0.42f, cy + h * 0.30f),
-                ),
-                radius = w * 0.36f,
-                center = Offset(cx, cy),
-                style = Stroke(width = 10.dp.toPx()),
+            // Liquid glass: clear top highlight / thin specular edge light, very subtle movement.
+            drawRect(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
+                        Color.White.copy(alpha = if (dark) 0.03f else 0.10f),
+                        Color.Transparent,
+                    ),
+                    startY = 0f,
+                    endY = h * 0.42f,
+                )
             )
-            drawCircle(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color.Transparent, Color.White.copy(alpha = if (dark) 0.16f else 0.40f), Color.Transparent),
-                    start = Offset(w * (0.55f - liquidShift * 0.12f), h * 0.58f),
-                    end = Offset(w * 1.08f, h * (0.90f + liquidShift * 0.05f)),
-                ),
-                radius = w * 0.48f,
-                center = Offset(w * (0.82f - liquidShift * 0.10f), h * (0.72f + liquidShift * 0.06f)),
-                style = Stroke(width = 16.dp.toPx()),
-            )
-            // Moving highlight ribbon
             drawRect(
                 Brush.linearGradient(
-                    colors = listOf(Color.Transparent, Color.White.copy(alpha = if (dark) 0.09f else 0.22f), Color.Transparent),
-                    start = Offset(w * (0.95f - t * 1.2f), 0f),
-                    end = Offset(w * (0.45f - t * 1.2f), h),
+                    colors = listOf(Color.Transparent, Color.White.copy(alpha = if (dark) 0.07f else 0.20f), Color.Transparent),
+                    start = Offset(w * (-0.2f + t * 0.9f), 0f),
+                    end = Offset(w * (0.15f + t * 0.9f), h),
                 )
             )
         } else {
-            // Frosted soft top glow
+            // Frosted glass: gentle top light diffusion, static and calm.
             drawRect(
                 Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = if (dark) 0.06f else 0.22f), Color.Transparent),
+                    colors = listOf(Color.White.copy(alpha = if (dark) 0.05f else 0.30f), Color.Transparent),
                     startY = 0f,
-                    endY = h * 0.45f,
+                    endY = h * 0.36f,
                 )
             )
         }
@@ -345,6 +340,7 @@ fun EasyCaseTheme(
     colorId: String = "teal",
     pureBlack: Boolean = false,
     glassStyle: String = AppearanceOptions.GLASS_CLASSIC,
+    animationsEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val dark = isAppDarkTheme(themeMode)
@@ -366,6 +362,7 @@ fun EasyCaseTheme(
     CompositionLocalProvider(
         LocalAppDarkTheme provides dark,
         LocalGlassStyle provides glass,
+        LocalAnimationsEnabled provides animationsEnabled,
     ) {
         MaterialTheme(
             colorScheme = scheme,

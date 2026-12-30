@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -84,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -96,6 +98,7 @@ import app.easycase.core.QrCodeReader
 import app.easycase.core.QrSync
 import app.easycase.core.RecordEngine
 import app.easycase.core.VoicePresets
+import app.easycase.data.AiSettings
 import app.easycase.data.ProviderProfile
 import app.easycase.data.SyncConfig
 import app.easycase.data.ToolSettings
@@ -388,10 +391,24 @@ private fun AppearanceDetail(vm: AppViewModel, state: AppState) {
             SelectChip("液态玻璃", state.glassStyle == AppearanceOptions.GLASS_LIQUID, onClick = { vm.setGlassStyle(AppearanceOptions.GLASS_LIQUID) })
         }
         Text(
-            "毛玻璃：卡片与面板改为半透明磨砂层，透出主题色柔光背景；液态玻璃：更高通透度与流动高光渐变，并带缓慢流动的液态光斑。两种材质都会与当前主题色/深浅色模式配合。",
+            "仿 iOS 系统材质：毛玻璃为柔和的半透明磨砂表层 + 低饱和浅色模糊背景；液态玻璃为更通透的玻璃表层 + 顶部高光与柔和边缘反光。两种材质都会与当前主题色/深浅色模式配合。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+
+    SettingsCard(title = "动画效果", subtitle = "关闭后页面切换、导航栏展开、折叠与按钮动画立即完成，适合旧设备或性能较弱机型") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(if (state.animationsEnabled) "已开启动画效果" else "已关闭动画效果", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "关闭后不影响功能使用：页面直接切换、导航展开/收起与折叠/展开瞬时生效，按压按钮不再缩放，液态玻璃背景停止流动。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = state.animationsEnabled, onCheckedChange = { vm.setAnimationsEnabled(it) })
+        }
     }
 
     SettingsCard(title = "纯黑模式（OLED）", subtitle = "检测 OLED 屏幕，深色主题下使用 #000000 纯黑背景") {
@@ -524,37 +541,38 @@ private fun ThemeSwatch(preset: ThemeColorPreset, selected: Boolean, onClick: ()
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AiSettingsDetail(vm: AppViewModel, state: AppState) {
-    val scope = rememberCoroutineScope()
-    val presets = state.catalog.aiPresets
-    var presetId by rememberSaveable { mutableStateOf(state.aiSettings.presetId) }
-    var baseUrl by rememberSaveable { mutableStateOf(state.aiSettings.baseUrl) }
-    var model by rememberSaveable { mutableStateOf(state.aiSettings.model) }
-    var temperature by rememberSaveable { mutableStateOf(state.aiSettings.temperature.toFloat()) }
-    var apiKey by remember { mutableStateOf(state.apiKey) }
-    var showKey by rememberSaveable { mutableStateOf(false) }
-    var testing by remember { mutableStateOf(false) }
-    var testResult by remember { mutableStateOf("") }
-    var testOk by remember { mutableStateOf(false) }
-    var profileName by remember { mutableStateOf("") }
-    LaunchedEffect(state.activeAiProfileId, state.aiSettings, state.apiKey) {
-        presetId = state.aiSettings.presetId
-        baseUrl = state.aiSettings.baseUrl
-        model = state.aiSettings.model
-        temperature = state.aiSettings.temperature.toFloat()
-        apiKey = state.apiKey
-        profileName = state.aiProfiles.firstOrNull { it.id == state.activeAiProfileId }?.name.orEmpty()
-        testResult = ""
-        testOk = false
+    val presets = state.catalog.aiPresets.map { ProviderOption(it.id, it.name, it.baseUrl, it.model, it.note) }
+    var editingProfile by remember { mutableStateOf<ProviderProfile?>(null) }
+    var editingPreset by remember { mutableStateOf<ProviderOption?>(null) }
+    var editingNew by remember { mutableStateOf(false) }
+    var editingKey by remember { mutableStateOf("") }
+
+    fun openProfile(profile: ProviderProfile) {
+        editingKey = vm.getProviderKey("ai", profile.id)
+        editingProfile = profile
+        editingPreset = null
+        editingNew = false
+    }
+    fun openPreset(preset: ProviderOption) {
+        editingKey = ""
+        editingProfile = null
+        editingPreset = preset
+        editingNew = false
+    }
+    fun openNew() {
+        editingKey = ""
+        editingProfile = null
+        editingPreset = null
+        editingNew = true
+    }
+    fun closeEditor() {
+        editingProfile = null
+        editingPreset = null
+        editingNew = false
+        editingKey = ""
     }
 
-    fun candidate() = state.aiSettings.copy(
-        presetId = presetId,
-        baseUrl = baseUrl.trim(),
-        model = model.trim(),
-        temperature = temperature.toDouble().coerceIn(0.0, 1.0),
-    )
-
-    SettingsCard(title = "AI 助手", subtitle = "支持任意 OpenAI 兼容的 /chat/completions 接口") {
+    SettingsCard(title = "AI 助手", subtitle = "常见 AI 服务商列表：已配置的置顶，点击任意配置可修改；列表末尾可新增配置") {
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
@@ -566,164 +584,67 @@ private fun AiSettingsDetail(vm: AppViewModel, state: AppState) {
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        SavedProviderChips(
+        ProviderListSection(
             profiles = state.aiProfiles,
             activeId = state.activeAiProfileId,
-            onSelect = { vm.activateAiProfile(it) },
-            onDelete = { vm.deleteAiProfile(it) },
-        )
-        OutlinedTextField(
-            value = profileName,
-            onValueChange = { profileName = it.take(40) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("供应商配置名称（便于区分多个 AI 供应商）") },
-            placeholder = { Text("例如：DeepSeek 官方 / 通义千问 / 实验室代理") },
-            singleLine = true,
-        )
-        Text("选择服务商", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            presets.forEach { preset ->
-                SelectChip(
-                    text = preset.name,
-                    selected = presetId == preset.id,
-                    onClick = {
-                        presetId = preset.id
-                        if (preset.baseUrl.isNotBlank()) {
-                            baseUrl = preset.baseUrl
-                            model = preset.model
-                        }
-                        testResult = ""
-                    },
-                )
-            }
-        }
-        val currentPreset = presets.firstOrNull { it.id == presetId }
-        if (currentPreset != null && currentPreset.note.isNotBlank()) {
-            Text(
-                currentPreset.note,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        OutlinedTextField(
-            value = baseUrl,
-            onValueChange = { baseUrl = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("接口地址 Base URL") },
-            placeholder = { Text("https://api.deepseek.com/v1") },
-            singleLine = true,
-            supportingText = { Text("填写到 /v1 等版本路径即可，程序会自动拼接 /chat/completions") },
-        )
-        OutlinedTextField(
-            value = model,
-            onValueChange = { model = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("模型名称") },
-            placeholder = { Text("deepseek-chat / qwen-plus / glm-4-flash") },
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("API Key") },
-            placeholder = { Text("sk-…") },
-            singleLine = true,
-            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "隐藏" else "显示") }
+            commonPresets = presets,
+            icon = Icons.Rounded.AutoAwesome,
+            isConfigured = { p -> vm.getProviderKey("ai", p.id).isNotBlank() || (p.id != "default" && p.baseUrl.isNotBlank() && p.model.isNotBlank()) },
+            configuredSubtitle = { profile ->
+                "${profile.model.ifBlank { "未填写模型" }} · ${profile.baseUrl.ifBlank { "未填写接口" }}"
             },
-            supportingText = { Text("按供应商配置分别使用 Android Keystore（AES-GCM）加密保存在本机，切换供应商自动带出对应 Key；不会写入备份文件、不会随同步上传。") },
+            presetSubtitle = { preset ->
+                if (preset.note.isNotBlank()) "${preset.model.ifBlank { "自定义" }} · ${preset.note}" else preset.model
+            },
+            onEditProfile = { openProfile(it) },
+            onEditPreset = { openPreset(it) },
+            onAddNew = { openNew() },
         )
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "创造性（temperature）",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    String.format(Locale.US, "%.1f", temperature),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            Slider(
-                value = temperature,
-                onValueChange = { temperature = (kotlin.math.round(it * 10f) / 10f).coerceIn(0f, 1f) },
-                valueRange = 0f..1f,
-                steps = 9,
-            )
-            Text(
-                "建议 0.1–0.3：输出更稳定；过高可能降低 JSON 结构化结果的可靠性。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    vm.saveAiSettings(candidate(), apiKey, profileName)
-                    testResult = ""
-                },
-                shape = RoundedCornerShape(12.dp),
-            ) { Text("保存当前配置") }
-            OutlinedButton(
-                onClick = {
-                    vm.saveAiProfileAsNew(profileName, candidate(), apiKey)
-                    testResult = ""
-                },
-                enabled = baseUrl.isNotBlank() && model.isNotBlank(),
-                shape = RoundedCornerShape(12.dp),
-            ) { Text("另存为新供应商") }
-            OutlinedButton(
-                onClick = {
-                    testing = true
-                    testResult = ""
-                    scope.launch {
-                        val result = runCatching { vm.testConnection(candidate(), apiKey) }
-                        result.onSuccess {
-                            testOk = true
-                            testResult = "连接成功，模型回复：${it.trim().take(60)}"
-                        }.onFailure {
-                            testOk = false
-                            testResult = "连接失败：${it.message ?: "未知错误"}"
-                        }
-                        testing = false
-                    }
-                },
-                enabled = !testing,
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                if (testing) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(if (testing) "测试中…" else "测试连接")
-            }
-        }
-        if (testResult.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (testOk) SuccessColor().copy(alpha = 0.12f) else CriticalContainer(),
-            ) {
-                Text(
-                    testResult,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (testOk) SuccessColor() else CriticalColor(),
-                )
-            }
-        }
+        Text(
+            "已配置的供应商会显示在最上方，点击一行即可修改名称/接口/模型/API Key、删除或改回其他供应商；未配置的常见服务商点击后填写 API Key 即可添加。API Key 按配置分别使用 Android Keystore 加密保存在本机，不写入备份、不随同步上传。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     AiUsageStatsSection(state.aiUsage)
-}
 
-// ---------------------------------------------------------------------------
-// PC → phone settings sync via QR code
-// ---------------------------------------------------------------------------
+    if (editingProfile != null || editingPreset != null || editingNew) {
+        val profile = editingProfile
+        val preset = editingPreset
+        ProviderEditDialog(
+            categoryTitle = "AI 供应商",
+            presets = presets,
+            initialProfile = profile,
+            initialPresetId = profile?.presetId ?: preset?.id ?: "custom",
+            initialName = profile?.name ?: preset?.name ?: "",
+            initialBase = profile?.baseUrl ?: preset?.baseUrl ?: "",
+            initialModel = profile?.model ?: preset?.model ?: "",
+            initialKey = editingKey,
+            initialTemperature = profile?.temperature?.toFloat() ?: 0.2f,
+            initialPromptMode = "auto",
+            showTemperature = true,
+            showPromptMode = false,
+            canDelete = profile != null && state.aiProfiles.size > 1,
+            onDismiss = { closeEditor() },
+            onSave = { name, presetId, base, model, key, temperature, _ ->
+                val settings = AiSettings(presetId = presetId, baseUrl = base.trim(), model = model.trim(), temperature = temperature.toDouble().coerceIn(0.0, 1.0))
+                if (profile != null) {
+                    vm.updateAiProfile(profile.id, name, settings, key)
+                    vm.activateAiProfile(profile.id)
+                } else {
+                    vm.saveAiProfileAsNew(name, settings, key)
+                }
+                closeEditor()
+            },
+            onDelete = if (profile != null && state.aiProfiles.size > 1) {
+                { vm.deleteAiProfile(profile.id); closeEditor() }
+            } else null,
+            onTest = { presetId, base, model, key, temperature ->
+                vm.testConnection(AiSettings(presetId = presetId, baseUrl = base.trim(), model = model.trim(), temperature = temperature.toDouble().coerceIn(0.0, 1.0)), key)
+            },
+        )
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -846,24 +767,46 @@ private fun QrSyncDetail(vm: AppViewModel, state: AppState) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ToolsDetail(vm: AppViewModel, state: AppState) {
-    // ---- Online OCR ----
-    var ocrPreset by rememberSaveable { mutableStateOf(state.ocrSettings.presetId.ifBlank { "bailian-ocr" }) }
-    var ocrBase by rememberSaveable { mutableStateOf(state.ocrSettings.baseUrl) }
-    var ocrModel by rememberSaveable { mutableStateOf(state.ocrSettings.model) }
-    var ocrPromptMode by rememberSaveable { mutableStateOf(state.ocrSettings.promptMode.ifBlank { "auto" }) }
-    var ocrKey by remember { mutableStateOf(state.ocrApiKey) }
-    var showOcrKey by rememberSaveable { mutableStateOf(false) }
-    var ocrProfileName by remember { mutableStateOf("") }
-    LaunchedEffect(state.activeOcrProfileId, state.ocrSettings, state.ocrApiKey) {
-        ocrPreset = state.ocrSettings.presetId.ifBlank { "bailian-ocr" }
-        ocrBase = state.ocrSettings.baseUrl
-        ocrModel = state.ocrSettings.model
-        ocrPromptMode = state.ocrSettings.promptMode.ifBlank { "auto" }
-        ocrKey = state.ocrApiKey
-        ocrProfileName = state.ocrProfiles.firstOrNull { it.id == state.activeOcrProfileId }?.name.orEmpty()
+    val ocrPresets = OcrPresets.items.map { ProviderOption(it.id, it.name, it.baseUrl, it.model, it.note) }
+    val voicePresets = VoicePresets.items.map { ProviderOption(it.id, it.name, it.baseUrl, it.model, it.note) }
+
+    var ocrEditingProfile by remember { mutableStateOf<ProviderProfile?>(null) }
+    var ocrEditingPreset by remember { mutableStateOf<ProviderOption?>(null) }
+    var ocrEditingNew by remember { mutableStateOf(false) }
+    var ocrEditingKey by remember { mutableStateOf("") }
+    fun openOcrProfile(profile: ProviderProfile) {
+        ocrEditingKey = vm.getProviderKey("ocr", profile.id)
+        ocrEditingProfile = profile; ocrEditingPreset = null; ocrEditingNew = false
+    }
+    fun openOcrPreset(preset: ProviderOption) {
+        ocrEditingKey = ""; ocrEditingProfile = null; ocrEditingPreset = preset; ocrEditingNew = false
+    }
+    fun openOcrNew() {
+        ocrEditingKey = ""; ocrEditingProfile = null; ocrEditingPreset = null; ocrEditingNew = true
+    }
+    fun closeOcrEditor() {
+        ocrEditingProfile = null; ocrEditingPreset = null; ocrEditingNew = false; ocrEditingKey = ""
     }
 
-    SettingsCard(title = "在线 OCR · 手写识别", subtitle = "本地离线 OCR 适合印刷体；手写、复杂版面可改用在线视觉 OCR 服务（支持多供应商保存切换）") {
+    var voiceEditingProfile by remember { mutableStateOf<ProviderProfile?>(null) }
+    var voiceEditingPreset by remember { mutableStateOf<ProviderOption?>(null) }
+    var voiceEditingNew by remember { mutableStateOf(false) }
+    var voiceEditingKey by remember { mutableStateOf("") }
+    fun openVoiceProfile(profile: ProviderProfile) {
+        voiceEditingKey = vm.getProviderKey("voice", profile.id)
+        voiceEditingProfile = profile; voiceEditingPreset = null; voiceEditingNew = false
+    }
+    fun openVoicePreset(preset: ProviderOption) {
+        voiceEditingKey = ""; voiceEditingProfile = null; voiceEditingPreset = preset; voiceEditingNew = false
+    }
+    fun openVoiceNew() {
+        voiceEditingKey = ""; voiceEditingProfile = null; voiceEditingPreset = null; voiceEditingNew = true
+    }
+    fun closeVoiceEditor() {
+        voiceEditingProfile = null; voiceEditingPreset = null; voiceEditingNew = false; voiceEditingKey = ""
+    }
+
+    SettingsCard(title = "在线 OCR · 手写识别", subtitle = "常见 OCR 服务商列表：已配置的置顶，点击配置可修改；末尾可新增配置") {
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
@@ -875,206 +818,440 @@ private fun ToolsDetail(vm: AppViewModel, state: AppState) {
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        SavedProviderChips(
+        ProviderListSection(
             profiles = state.ocrProfiles,
             activeId = state.activeOcrProfileId,
-            onSelect = { vm.activateOcrProfile(it) },
-            onDelete = { vm.deleteOcrProfile(it) },
+            commonPresets = ocrPresets,
+            icon = Icons.Rounded.Description,
+            isConfigured = { p -> vm.getProviderKey("ocr", p.id).isNotBlank() || (p.id != "default" && p.baseUrl.isNotBlank() && p.model.isNotBlank()) },
+            configuredSubtitle = { profile ->
+                "${profile.model.ifBlank { "未填写模型" }} · ${profile.baseUrl.ifBlank { "未填写接口" }}"
+            },
+            presetSubtitle = { preset ->
+                if (preset.note.isNotBlank()) "${preset.model.ifBlank { "自定义" }} · ${preset.note}" else preset.model
+            },
+            onEditProfile = { openOcrProfile(it) },
+            onEditPreset = { openOcrPreset(it) },
+            onAddNew = { openOcrNew() },
         )
-        OutlinedTextField(
-            value = ocrProfileName,
-            onValueChange = { ocrProfileName = it.take(40) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("OCR 供应商配置名称（便于区分多个供应商）") },
-            placeholder = { Text("例如：百炼 Qwen-OCR / DeepSeek-OCR 硅基流动 / 自建 vLLM") },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-        )
-        Text("选择服务商", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OcrPresets.items.forEach { preset ->
-                SelectChip(preset.name, ocrPreset == preset.id, onClick = {
-                    ocrPreset = preset.id
-                    if (preset.baseUrl.isNotBlank()) {
-                        ocrBase = preset.baseUrl
-                        ocrModel = preset.model
-                    } else {
-                        ocrBase = ""
-                        ocrModel = preset.model
-                    }
-                    if (preset.id.startsWith("deepseek-ocr")) ocrPromptMode = "auto"
-                })
-            }
-        }
-        val currentOcrPreset = OcrPresets.items.firstOrNull { it.id == ocrPreset }
-        if (currentOcrPreset != null && currentOcrPreset.note.isNotBlank()) {
-            Text(currentOcrPreset.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        OutlinedTextField(ocrBase, { ocrBase = it }, Modifier.fillMaxWidth(), label = { Text("接口地址 Base URL") }, placeholder = { Text("https://dashscope.aliyuncs.com/compatible-mode/v1") }, singleLine = true, shape = RoundedCornerShape(12.dp), supportingText = { Text("填到 /v1 即可；DeepSeek-OCR 官方 vLLM 默认为 http://127.0.0.1:8000/v1 或你的服务地址") })
-        OutlinedTextField(ocrModel, { ocrModel = it }, Modifier.fillMaxWidth(), label = { Text("视觉模型名称") }, placeholder = { Text("qwen-vl-ocr-latest / deepseek-ai/DeepSeek-OCR") }, singleLine = true, shape = RoundedCornerShape(12.dp))
-        val deepSeekSelected = OnlineOcrClient.isDeepSeekOcr(ToolSettings(ocrPreset, ocrBase, ocrModel, ocrPromptMode))
-        if (deepSeekSelected) {
-            Text("DeepSeek-OCR 官方提示词模式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SelectChip("自动（版面 Markdown）", ocrPromptMode == "auto", onClick = { ocrPromptMode = "auto" })
-                SelectChip("Free OCR（纯文本）", ocrPromptMode == "free", onClick = { ocrPromptMode = "free" })
-                SelectChip("Convert to markdown", ocrPromptMode == "markdown", onClick = { ocrPromptMode = "markdown" })
-            }
-            Text(
-                "按 DeepSeek-OCR 官方模型卡配置：vLLM/OpenAI 兼容接口，模型 deepseek-ai/DeepSeek-OCR，temperature=0.0；自动/Markdown 使用官方提示词 “\\n<|grounding|>Convert the document to markdown. ”，Free OCR 使用 “\\nFree OCR. ”，并自动清理 grounding 版面标记；PDF 会逐页渲染后识别。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        OutlinedTextField(
-            ocrKey,
-            { ocrKey = it },
-            Modifier.fillMaxWidth(),
-            label = { Text("API Key") },
-            placeholder = { Text("sk-…（百炼 DashScope / 硅基流动 / 魔搭 Token 或所选服务 Key）") },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            visualTransformation = if (showOcrKey) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = { TextButton(onClick = { showOcrKey = !showOcrKey }) { Text(if (showOcrKey) "隐藏" else "显示") } },
-            supportingText = { Text("按 OCR 供应商配置分别使用 Android Keystore（AES-GCM）加密保存，不写入备份、不随同步上传。") },
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { vm.saveOcrSettings(ToolSettings(ocrPreset, ocrBase, ocrModel, ocrPromptMode), ocrKey, ocrProfileName) },
-                shape = RoundedCornerShape(12.dp),
-            ) { Text("保存当前配置") }
-            OutlinedButton(
-                onClick = {
-                    val cleanedKey = if (ocrPreset == "custom" && ocrBase.isBlank()) "" else ocrKey
-                    vm.saveOcrProfileAsNew(ocrProfileName, ToolSettings(ocrPreset, ocrBase, ocrModel, ocrPromptMode), cleanedKey)
-                },
-                enabled = ocrBase.isNotBlank() && ocrModel.isNotBlank(),
-                shape = RoundedCornerShape(12.dp),
-            ) { Text("另存为新供应商") }
-        }
         Text(
-            "拍照识病历 / 辅助检查附件流程：拍摄或选择 PNG / JPG / PDF → 选择离线或在线 OCR 识别（PDF 最多前 10 页）→ 校对文字 → 交给 AI 整理到病历字段、填入辅助检查或填入现病史。",
+            "DeepSeek-OCR 建议选择官方预置：硅基流动 / 魔搭 ModelScope / 官方 vLLM 自建，模型 deepseek-ai/DeepSeek-OCR；官方提示词 Free OCR 与 Convert the document to markdown 会在配置中自动适配。PDF 最多解析前 10 页逐页识别。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
-    // ---- Voice input ----
-    var voicePreset by rememberSaveable { mutableStateOf(state.voiceSettings.presetId.ifBlank { "system" }) }
-    var voiceBase by rememberSaveable { mutableStateOf(state.voiceSettings.baseUrl) }
-    var voiceModel by rememberSaveable { mutableStateOf(state.voiceSettings.model) }
-    var voiceKey by remember { mutableStateOf(state.voiceApiKey) }
-    var showVoiceKey by rememberSaveable { mutableStateOf(false) }
-    var voiceProfileName by remember { mutableStateOf("") }
-    LaunchedEffect(state.activeVoiceProfileId, state.voiceSettings, state.voiceApiKey) {
-        voicePreset = state.voiceSettings.presetId.ifBlank { "system" }
-        voiceBase = state.voiceSettings.baseUrl
-        voiceModel = state.voiceSettings.model
-        voiceKey = state.voiceApiKey
-        voiceProfileName = state.voiceProfiles.firstOrNull { it.id == state.activeVoiceProfileId }?.name.orEmpty()
-    }
-
-    SettingsCard(title = "语音输入", subtitle = "在病历文本字段和智能问诊回答处点击「语音输入」即可把语音转为文字（支持多供应商保存切换）") {
-        SavedProviderChips(
+    SettingsCard(title = "语音输入", subtitle = "在病历文本字段和智能问诊回答处点击「语音输入」即可把语音转为文字（常见语音供应商列表）") {
+        ProviderListSection(
             profiles = state.voiceProfiles,
             activeId = state.activeVoiceProfileId,
-            onSelect = { vm.activateVoiceProfile(it) },
-            onDelete = { vm.deleteVoiceProfile(it) },
+            commonPresets = voicePresets,
+            icon = Icons.Rounded.Mic,
+            isConfigured = { p -> p.presetId == "system" || vm.getProviderKey("voice", p.id).isNotBlank() || (p.id != "default" && p.baseUrl.isNotBlank() && p.model.isNotBlank()) },
+            configuredSubtitle = { profile ->
+                if (profile.presetId == "system") "系统语音识别 · 无需 API Key"
+                else "${profile.model.ifBlank { "未填写模型" }} · ${profile.baseUrl.ifBlank { "未填写接口" }}"
+            },
+            presetSubtitle = { preset ->
+                if (preset.note.isNotBlank()) preset.note else preset.model
+            },
+            onEditProfile = { openVoiceProfile(it) },
+            onEditPreset = { openVoicePreset(it) },
+            onAddNew = { openVoiceNew() },
         )
-        OutlinedTextField(
-            value = voiceProfileName,
-            onValueChange = { voiceProfileName = it.take(40) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("语音供应商配置名称") },
-            placeholder = { Text("例如：系统语音 / 硅基流动 SenseVoice / 自定义 Whisper") },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-        )
-        Text("选择语音识别方式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            VoicePresets.items.forEach { preset ->
-                SelectChip(preset.name, voicePreset == preset.id, onClick = {
-                    voicePreset = preset.id
-                    if (preset.id != "system") {
-                        voiceBase = preset.baseUrl
-                        voiceModel = preset.model
-                    }
-                })
-            }
-        }
-        val currentVoicePreset = VoicePresets.items.firstOrNull { it.id == voicePreset }
-        if (currentVoicePreset != null && currentVoicePreset.note.isNotBlank()) {
-            Text(currentVoicePreset.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (voicePreset != "system") {
-            OutlinedTextField(voiceBase, { voiceBase = it }, Modifier.fillMaxWidth(), label = { Text("转写接口 Base URL") }, placeholder = { Text("https://api.siliconflow.cn/v1") }, singleLine = true, shape = RoundedCornerShape(12.dp), supportingText = { Text("程序会自动拼接 /audio/transcriptions（OpenAI 兼容）") })
-            OutlinedTextField(voiceModel, { voiceModel = it }, Modifier.fillMaxWidth(), label = { Text("语音模型名称") }, placeholder = { Text("FunAudioLLM/SenseVoiceSmall / whisper-1") }, singleLine = true, shape = RoundedCornerShape(12.dp))
-            OutlinedTextField(
-                voiceKey,
-                { voiceKey = it },
-                Modifier.fillMaxWidth(),
-                label = { Text("API Key") },
-                placeholder = { Text("sk-…") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                visualTransformation = if (showVoiceKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = { TextButton(onClick = { showVoiceKey = !showVoiceKey }) { Text(if (showVoiceKey) "隐藏" else "显示") } },
-                supportingText = { Text("按语音供应商配置分别使用 Android Keystore（AES-GCM）加密保存；录音会上传到所选语音服务进行转写。") },
-            )
-        } else {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    "系统语音识别无需配置。点击字段旁的「语音输入」会打开系统听写界面，识别完成后自动追加到字段末尾；若设备没有系统语音服务，请改用在线语音转写。在线转写会录制一段音频并上传到你配置的服务。",
-                    modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { vm.saveVoiceSettings(ToolSettings(voicePreset, voiceBase, voiceModel), if (voicePreset == "system") "" else voiceKey, voiceProfileName) },
-                shape = RoundedCornerShape(12.dp),
-            ) { Text("保存当前配置") }
-            OutlinedButton(
-                onClick = { vm.saveVoiceProfileAsNew(voiceProfileName, ToolSettings(voicePreset, voiceBase, voiceModel), if (voicePreset == "system") "" else voiceKey) },
-                enabled = voicePreset == "system" || (voiceBase.isNotBlank() && voiceModel.isNotBlank()),
-                shape = RoundedCornerShape(12.dp),
-            ) { Text("另存为新供应商") }
-        }
         Text(
             "语音输入结果会自动追加到当前字段末尾（自动补中文逗号）；请核对后使用，尤其是药名、剂量、数值和阴阳性描述。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+
+    if (ocrEditingProfile != null || ocrEditingPreset != null || ocrEditingNew) {
+        val profile = ocrEditingProfile
+        val preset = ocrEditingPreset
+        ProviderEditDialog(
+            categoryTitle = "OCR 供应商",
+            presets = ocrPresets,
+            initialProfile = profile,
+            initialPresetId = profile?.presetId ?: preset?.id ?: "custom",
+            initialName = profile?.name ?: preset?.name ?: "",
+            initialBase = profile?.baseUrl ?: preset?.baseUrl ?: "",
+            initialModel = profile?.model ?: preset?.model ?: "",
+            initialKey = ocrEditingKey,
+            initialTemperature = 0.2f,
+            initialPromptMode = profile?.promptMode ?: "auto",
+            showTemperature = false,
+            showPromptMode = true,
+            canDelete = profile != null && state.ocrProfiles.size > 1,
+            onDismiss = { closeOcrEditor() },
+            onSave = { name, presetId, base, model, key, _, promptMode ->
+                val settings = ToolSettings(presetId = presetId, baseUrl = base.trim(), model = model.trim(), promptMode = promptMode)
+                if (profile != null) {
+                    vm.updateOcrProfile(profile.id, name, settings, key)
+                    vm.activateOcrProfile(profile.id)
+                } else {
+                    vm.saveOcrProfileAsNew(name, settings, key)
+                }
+                closeOcrEditor()
+            },
+            onDelete = if (profile != null && state.ocrProfiles.size > 1) {
+                { vm.deleteOcrProfile(profile.id); closeOcrEditor() }
+            } else null,
+            onTest = null,
+        )
+    }
+
+    if (voiceEditingProfile != null || voiceEditingPreset != null || voiceEditingNew) {
+        val profile = voiceEditingProfile
+        val preset = voiceEditingPreset
+        ProviderEditDialog(
+            categoryTitle = "语音供应商",
+            presets = voicePresets,
+            initialProfile = profile,
+            initialPresetId = profile?.presetId ?: preset?.id ?: "system",
+            initialName = profile?.name ?: preset?.name ?: "",
+            initialBase = profile?.baseUrl ?: preset?.baseUrl ?: "",
+            initialModel = profile?.model ?: preset?.model ?: "",
+            initialKey = voiceEditingKey,
+            initialTemperature = 0.2f,
+            initialPromptMode = "auto",
+            showTemperature = false,
+            showPromptMode = false,
+            canDelete = profile != null && state.voiceProfiles.size > 1,
+            onDismiss = { closeVoiceEditor() },
+            onSave = { name, presetId, base, model, key, _, _ ->
+                val settings = ToolSettings(presetId = presetId, baseUrl = base.trim(), model = model.trim())
+                val cleanedKey = if (presetId == "system") "" else key
+                if (profile != null) {
+                    vm.updateVoiceProfile(profile.id, name, settings, cleanedKey)
+                    vm.activateVoiceProfile(profile.id)
+                } else {
+                    vm.saveVoiceProfileAsNew(name, settings, cleanedKey)
+                }
+                closeVoiceEditor()
+            },
+            onDelete = if (profile != null && state.voiceProfiles.size > 1) {
+                { vm.deleteVoiceProfile(profile.id); closeVoiceEditor() }
+            } else null,
+            onTest = null,
+        )
+    }
+}
+
+private data class ProviderOption(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val model: String,
+    val note: String,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProviderListSection(
+    profiles: List<ProviderProfile>,
+    activeId: String,
+    commonPresets: List<ProviderOption>,
+    icon: ImageVector,
+    isConfigured: (ProviderProfile) -> Boolean,
+    configuredSubtitle: (ProviderProfile) -> String,
+    presetSubtitle: (ProviderOption) -> String,
+    onEditProfile: (ProviderProfile) -> Unit,
+    onEditPreset: (ProviderOption) -> Unit,
+    onAddNew: () -> Unit,
+) {
+    val configuredProfiles = profiles.filter(isConfigured)
+    val hiddenProfilesByPreset = profiles.filterNot(isConfigured).associateBy { it.presetId }
+    val sortedProfiles = configuredProfiles.sortedWith(
+        compareByDescending<ProviderProfile> { it.id == activeId }.thenBy { it.name.lowercase() }
+    )
+    if (sortedProfiles.isNotEmpty()) {
+        Text("已配置（点击修改 / 切换）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            sortedProfiles.forEach { profile ->
+                val active = profile.id == activeId
+                ProviderRow(
+                    title = profile.name.ifBlank { profile.model.ifBlank { "未命名配置" } },
+                    subtitle = configuredSubtitle(profile),
+                    badge = if (active) "当前使用" else "已配置",
+                    highlighted = active,
+                    configured = true,
+                    icon = icon,
+                    onClick = { onEditProfile(profile) },
+                )
+            }
+        }
+    }
+    val configuredPresetIds = configuredProfiles.map { it.presetId }.toSet()
+    val unconfigured = commonPresets.filter { it.id !in configuredPresetIds }
+    if (unconfigured.isNotEmpty()) {
+        Text("常见服务商（点击添加配置）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            unconfigured.forEach { preset ->
+                val existingHidden = hiddenProfilesByPreset[preset.id]
+                ProviderRow(
+                    title = preset.name,
+                    subtitle = presetSubtitle(preset),
+                    badge = "未配置",
+                    highlighted = false,
+                    configured = false,
+                    icon = icon,
+                    onClick = { if (existingHidden != null) onEditProfile(existingHidden) else onEditPreset(preset) },
+                )
+            }
+        }
+    }
+    OutlinedButton(
+        onClick = onAddNew,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("＋ 新增配置") }
+}
+
+@Composable
+private fun ProviderRow(
+    title: String,
+    subtitle: String,
+    badge: String,
+    highlighted: Boolean,
+    configured: Boolean,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            1.dp,
+            if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        ),
+        modifier = Modifier.fillMaxWidth().pressScale(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (configured) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = if (configured) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (highlighted) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)) {
+                            Text("当前", modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                badge,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (configured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SavedProviderChips(
-    profiles: List<ProviderProfile>,
-    activeId: String,
-    onSelect: (String) -> Unit,
-    onDelete: (String) -> Unit,
+private fun ProviderEditDialog(
+    categoryTitle: String,
+    presets: List<ProviderOption>,
+    initialProfile: ProviderProfile?,
+    initialPresetId: String,
+    initialName: String,
+    initialBase: String,
+    initialModel: String,
+    initialKey: String,
+    initialTemperature: Float,
+    initialPromptMode: String,
+    showTemperature: Boolean,
+    showPromptMode: Boolean,
+    canDelete: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (name: String, presetId: String, base: String, model: String, key: String, temperature: Float, promptMode: String) -> Unit,
+    onDelete: (() -> Unit)? = null,
+    onTest: (suspend (presetId: String, base: String, model: String, key: String, temperature: Float) -> String)? = null,
 ) {
-    if (profiles.isEmpty()) return
-    Text("已保存的供应商（点击切换使用）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        profiles.forEach { profile ->
-            SelectChip(
-                profile.name.ifBlank { profile.model.ifBlank { "未命名配置" } },
-                profile.id == activeId,
-                onClick = { onSelect(profile.id) },
-            )
-        }
-    }
-    if (profiles.size > 1) {
-        TextButton(onClick = { onDelete(activeId) }) { Text("删除当前供应商配置") }
-    }
+    val scope = rememberCoroutineScope()
+    var presetId by remember { mutableStateOf(initialPresetId) }
+    var name by remember { mutableStateOf(initialName) }
+    var baseUrl by remember { mutableStateOf(initialBase) }
+    var model by remember { mutableStateOf(initialModel) }
+    var apiKey by remember { mutableStateOf(initialKey) }
+    var showKey by remember { mutableStateOf(false) }
+    var temperature by remember { mutableStateOf(initialTemperature) }
+    var promptMode by remember { mutableStateOf(initialPromptMode.ifBlank { "auto" }) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf("") }
+    var testOk by remember { mutableStateOf(false) }
+    val isVoiceSystem = presetId == "system" && presets.none { it.id == "deepseek-ocr" } // voice preset "system" only exists for voice
+    val requiresEndpoint = !isVoiceSystem
+    val validationOk = if (!requiresEndpoint) true else baseUrl.isNotBlank() && model.isNotBlank()
+    val currentPreset = presets.firstOrNull { it.id == presetId }
+    val deepSeekSelected = OnlineOcrClient.isDeepSeekOcr(ToolSettings(presetId, baseUrl, model, promptMode))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("$categoryTitle · ${if (initialProfile == null) "新增配置" else "修改配置"}") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("服务商预设", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    presets.forEach { preset ->
+                        SelectChip(preset.name, presetId == preset.id, onClick = {
+                            val wasDefaultName = name.isBlank() || presets.any { it.name == name }
+                            presetId = preset.id
+                            if (preset.baseUrl.isNotBlank()) baseUrl = preset.baseUrl
+                            else if (preset.id == "custom") baseUrl = ""
+                            model = preset.model
+                            if (wasDefaultName) name = preset.name
+                            if (preset.id == "system") { baseUrl = ""; model = ""; apiKey = "" }
+                            testResult = ""
+                        })
+                    }
+                }
+                if (currentPreset != null && currentPreset.note.isNotBlank()) {
+                    Text(currentPreset.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(40) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("配置名称") },
+                    placeholder = { Text("例如：DeepSeek 官方 / 实验室代理") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                )
+                if (requiresEndpoint) {
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it; testResult = "" },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("接口地址 Base URL") },
+                        placeholder = { Text("https://api.deepseek.com/v1") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        supportingText = { Text(if (showTemperature) "程序会自动拼接 /chat/completions" else "填到 /v1 即可，程序会拼接对应接口路径") },
+                    )
+                    OutlinedTextField(
+                        value = model,
+                        onValueChange = { model = it; testResult = "" },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (showTemperature) "模型名称" else "视觉/语音模型名称") },
+                        placeholder = { Text(if (showTemperature) "deepseek-chat / qwen-plus" else "qwen-vl-ocr-latest / deepseek-ai/DeepSeek-OCR") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it; testResult = "" },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("API Key") },
+                        placeholder = { Text("sk-…（本地 vLLM 可留空）") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "隐藏" else "显示") } },
+                        supportingText = { Text("每个供应商配置独立使用 Android Keystore（AES-GCM）加密保存，不写入备份、不随同步上传。") },
+                    )
+                }
+                if (showTemperature) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("创造性（temperature）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Text(String.format(Locale.US, "%.1f", temperature), style = MaterialTheme.typography.labelMedium)
+                    }
+                    Slider(
+                        value = temperature,
+                        onValueChange = { temperature = (kotlin.math.round(it * 10f) / 10f).coerceIn(0f, 1f) },
+                        valueRange = 0f..1f,
+                        steps = 9,
+                    )
+                    Text("建议 0.1–0.3：输出更稳定；过高可能降低 JSON 结构化结果的可靠性。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (showPromptMode && deepSeekSelected) {
+                    Text("DeepSeek-OCR 官方提示词模式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SelectChip("自动（Markdown）", promptMode == "auto", onClick = { promptMode = "auto" })
+                        SelectChip("Free OCR（纯文本）", promptMode == "free", onClick = { promptMode = "free" })
+                        SelectChip("Convert to markdown", promptMode == "markdown", onClick = { promptMode = "markdown" })
+                    }
+                    Text(
+                        "按 DeepSeek-OCR 官方模型卡：temperature=0，使用 “\\nFree OCR. ” 或 “\\n<|grounding|>Convert the document to markdown. ”；自动模式默认版面 Markdown 并清理 grounding 标记。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (onTest != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                testing = true
+                                testResult = ""
+                                scope.launch {
+                                    val result = runCatching { onTest(presetId, baseUrl, model, apiKey, temperature) }
+                                    result.onSuccess { testOk = true; testResult = "连接成功，模型回复：${it.trim().take(60)}" }
+                                        .onFailure { testOk = false; testResult = "连接失败：${it.message ?: "未知错误"}" }
+                                    testing = false
+                                }
+                            },
+                            enabled = !testing && validationOk,
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            if (testing) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (testing) "测试中…" else "测试连接")
+                        }
+                    }
+                    if (testResult.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (testOk) SuccessColor().copy(alpha = 0.12f) else CriticalContainer(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(testResult, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = if (testOk) SuccessColor() else CriticalColor())
+                        }
+                    }
+                }
+                if (onDelete != null && canDelete) {
+                    TextButton(onClick = onDelete) { Text("删除此供应商配置", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(name, presetId, baseUrl, model, apiKey, temperature, promptMode) },
+                enabled = validationOk,
+                shape = RoundedCornerShape(12.dp),
+            ) { Text(if (initialProfile == null) "添加并保存" else "保存修改") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

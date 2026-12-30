@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -109,6 +111,7 @@ fun EasyCaseRoot(vm: AppViewModel) {
         colorId = state.themeColor,
         pureBlack = pureBlackActive,
         glassStyle = state.glassStyle,
+        animationsEnabled = state.animationsEnabled,
     ) {
         val dark = LocalAppDarkTheme.current
         val background = MaterialTheme.colorScheme.background
@@ -146,8 +149,8 @@ fun EasyCaseRoot(vm: AppViewModel) {
                 bottomBar = {
                     AnimatedVisibility(
                         visible = state.screen != Screen.EDITOR && state.screen != Screen.CONSULT,
-                        enter = slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(180)),
-                        exit = slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(140)),
+                        enter = if (state.animationsEnabled) slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(180)) else EnterTransition.None,
+                        exit = if (state.animationsEnabled) slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(140)) else ExitTransition.None,
                     ) {
                         NavigationBar {
                             tabs.forEach { tab ->
@@ -175,10 +178,14 @@ fun EasyCaseRoot(vm: AppViewModel) {
                         targetState = state.screen,
                         modifier = Modifier.fillMaxSize(),
                         transitionSpec = {
-                            val forward = targetState.ordinal >= initialState.ordinal
-                            val dir = if (forward) 1 else -1
-                            (slideInHorizontally(animationSpec = tween(260)) { width -> width * dir / 4 } + fadeIn(tween(220))) togetherWith
-                                (slideOutHorizontally(animationSpec = tween(200)) { width -> -width * dir / 6 } + fadeOut(tween(140)))
+                            if (!state.animationsEnabled) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                val forward = targetState.ordinal >= initialState.ordinal
+                                val dir = if (forward) 1 else -1
+                                (slideInHorizontally(animationSpec = tween(260)) { width -> width * dir / 4 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(animationSpec = tween(200)) { width -> -width * dir / 6 } + fadeOut(tween(140)))
+                            }
                         },
                         label = "screenTransition",
                     ) { screen ->

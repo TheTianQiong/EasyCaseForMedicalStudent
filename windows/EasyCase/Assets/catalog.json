@@ -106,6 +106,13 @@
       "note": "月之暗面开放平台，长病历可换更大上下文模型"
     },
     {
+      "id": "siliconflow",
+      "name": "硅基流动",
+      "baseUrl": "https://api.siliconflow.cn/v1",
+      "model": "deepseek-ai/DeepSeek-V3",
+      "note": "硅基流动 SiliconCloud，OpenAI 兼容接口，模型名可按控制台可用模型修改"
+    },
+    {
       "id": "custom",
       "name": "自定义",
       "baseUrl": "",

@@ -48,7 +48,7 @@ object UpdateClient {
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    fun check(channel: String, currentVersion: String = AppVersion.name, currentBuild: Long = AppVersion.buildNumber): UpdateCheckDto {
+    fun check(channel: String, currentVersion: String = AppVersion.numericName, currentBuild: Long = AppVersion.buildNumber): UpdateCheckDto {
         val ch = if (channel == "beta") "beta" else "stable"
         val url = "${AppVersion.RELEASE_BASE}/api/v1/check?app=${AppVersion.APP_ID}&platform=android" +
             "&channel=$ch&currentVersion=${Uri.encode(currentVersion)}&currentBuild=$currentBuild"

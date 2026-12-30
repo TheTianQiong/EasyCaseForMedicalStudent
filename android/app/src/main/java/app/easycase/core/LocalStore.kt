@@ -336,6 +336,12 @@ class LocalStore(context: Context) {
         prefs.edit().putString("appearance.glass", AppearanceOptions.normalizeGlass(style)).apply()
     }
 
+    fun loadAnimationsEnabled(): Boolean = prefs.getBoolean("appearance.animations", true)
+
+    fun saveAnimationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("appearance.animations", enabled).apply()
+    }
+
     // ---------------------------------------------------------------- terms
 
     /** Version string of the terms the user accepted, or "" if not yet accepted. */

@@ -8,6 +8,8 @@ object AppVersion {
     const val APP_ID = "easycase"
 
     val name: String = BuildConfig.VERSION_NAME
+    /** Numeric semantic version sent to the update API (strips a -beta suffix). */
+    val numericName: String = name.substringBefore("-")
     val buildNumber: Long = BuildConfig.BUILD_NUMBER.toLongOrNull() ?: 0L
     val display: String get() = "$name($buildNumber)"
 }
