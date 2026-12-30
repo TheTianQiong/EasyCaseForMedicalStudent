@@ -58,8 +58,15 @@ object OcrPresets {
             note = "使用魔搭社区 Inference API 调用 deepseek-ai/DeepSeek-OCR；需在魔搭控制台绑定阿里云账号并创建 API Token（作为 API Key）。",
         ),
         AiPreset(
-            id = "deepseek-ocr",
-            name = "DeepSeek-OCR · 官方 vLLM / 自建",
+            id = "deepseek",
+            name = "DeepSeek · 官方 API（与 AI 助手合并）",
+            baseUrl = "https://api.deepseek.com/v1",
+            model = "deepseek-chat",
+            note = "官方 DeepSeek-OCR 与 DeepSeek API 共用同一模型名称与 OpenAI 兼容接口，已与 AI 助手的 DeepSeek 预设合并：直接填写 DeepSeek 开放平台的 API Key，即可同时用于 AI 助手与 OCR；提示词仍按 DeepSeek-OCR 官方 Free OCR / Convert the document to markdown. 调用。",
+        ),
+        AiPreset(
+            id = "deepseek-ocr-local",
+            name = "DeepSeek-OCR · 本地 vLLM / 自建",
             baseUrl = "http://127.0.0.1:8000/v1",
             model = "deepseek-ai/DeepSeek-OCR",
             note = "按官方 GitHub/网页说明用 vLLM 启动 deepseek-ai/DeepSeek-OCR（如 vllm serve deepseek-ai/DeepSeek-OCR），OpenAI 兼容地址默认 /v1；也可把 Base URL 换成其他 DeepSeek-OCR 兼容服务。提示词使用官方 Free OCR / <|grounding|>Convert the document to markdown.。",
@@ -142,6 +149,7 @@ object OnlineOcrClient {
     fun isDeepSeekOcr(settings: ToolSettings): Boolean {
         val model = settings.model.lowercase()
         return settings.presetId.startsWith("deepseek-ocr") ||
+            settings.presetId == "deepseek" ||
             model.contains("deepseek-ocr") ||
             settings.baseUrl.lowercase().contains("deepseek-ocr")
     }

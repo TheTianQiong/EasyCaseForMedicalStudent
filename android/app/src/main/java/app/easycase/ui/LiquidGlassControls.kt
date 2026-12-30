@@ -1,0 +1,157 @@
+package app.easycase.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import app.easycase.core.AppearanceOptions
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * App switch. In liquid glass mode the track and thumb are transparent glass edges and toggling
+ * stretches the thumb like a small water droplet with an expanding ripple ring.
+ */
+@Composable
+fun LiquidGlassSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    if (LocalGlassStyle.current != AppearanceOptions.GLASS_LIQUID) {
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled, modifier = modifier)
+        return
+    }
+    val animations = LocalAnimationsEnabled.current
+    val progress = remember { Animatable(if (checked) 1f else 0f) }
+    val stretch = remember { Animatable(0f) }
+    val ripple = remember { Animatable(1f) }
+    val primary = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(50)
+    LaunchedEffect(checked, animations) {
+        if (!animations) {
+            progress.snapTo(if (checked) 1f else 0f)
+            stretch.snapTo(0f)
+            ripple.snapTo(1f)
+        } else {
+            launch { progress.animateTo(if (checked) 1f else 0f, spring(dampingRatio = 0.56f, stiffness = 270f)) }
+            launch {
+                stretch.snapTo(0f)
+                stretch.animateTo(1f, tween(105))
+                stretch.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 175f))
+            }
+            launch {
+                ripple.snapTo(0f)
+                ripple.animateTo(1f, tween(440))
+            }
+        }
+    }
+    val width = 54.dp
+    val height = 32.dp
+    val thumb = 26.dp
+    val pad = 3.dp
+    val travel = 22.dp
+    Box(
+        modifier = modifier
+            .size(width, height)
+            .clip(shape)
+            .background(primary.copy(alpha = if (checked) 0.14f else 0f), shape)
+            .liquidGlassLens(shape)
+            .clickable(
+                enabled = enabled,
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) { onCheckedChange(!checked) },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        // Expanding water ripple around the thumb while toggling.
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(pad.roundToPx() + (progress.value * travel.toPx()).roundToInt(), 0) }
+                .size(thumb)
+                .graphicsLayer {
+                    scaleX = 1f + ripple.value * 0.62f
+                    scaleY = 1f + ripple.value * 0.30f
+                    alpha = (1f - ripple.value) * 0.55f
+                }
+                .border(1.dp, primary.copy(alpha = 0.55f), CircleShape),
+        )
+        // Transparent glass droplet thumb with spring stretch.
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(pad.roundToPx() + (progress.value * travel.toPx()).roundToInt(), 0) }
+                .size(thumb)
+                .graphicsLayer {
+                    scaleX = 1f + stretch.value * 0.42f
+                    scaleY = 1f - stretch.value * 0.24f
+                }
+                .clip(CircleShape)
+                .liquidGlassLens(CircleShape),
+        )
+    }
+}
+
+/** Reusable liquid droplet highlight used for active items in the editor navigation. */
+@Composable
+fun LiquidDropletHighlight(
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    tint: Color = MaterialTheme.colorScheme.primary,
+) {
+    val animations = LocalAnimationsEnabled.current
+    val scale = remember { Animatable(if (animations) 0.72f else 1f) }
+    val ripple = remember { Animatable(if (animations) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (animations) {
+            launch { scale.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 260f)) }
+            launch {
+                ripple.snapTo(0f)
+                ripple.animateTo(1f, tween(460))
+            }
+        }
+    }
+    Box(modifier) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    scaleX = 1f + ripple.value * 0.24f
+                    scaleY = 1f + ripple.value * 0.12f
+                    alpha = (1f - ripple.value) * 0.45f
+                }
+                .border(1.dp, tint.copy(alpha = 0.55f), shape),
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
+                .clip(shape)
+                .liquidGlassLens(shape),
+        )
+    }
+}

@@ -92,6 +92,8 @@ data class AppState(
     val oledDetected: Boolean = false,
     val glassStyle: String = AppearanceOptions.GLASS_CLASSIC, // classic | frosted | liquid
     val animationsEnabled: Boolean = true,
+    // Developer mode (enabled by tapping the version number 5 times in About)
+    val developerMode: Boolean = false,
     // Terms of use
     val termsDoc: TermsDoc = TermsDoc(),
     val termsAccepted: Boolean = false,
@@ -264,6 +266,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 oledDetected = runCatching { OledSupport.detectOled() }.getOrDefault(false),
                 glassStyle = store.loadGlassStyle(),
                 animationsEnabled = store.loadAnimationsEnabled(),
+                developerMode = store.loadDeveloperMode(),
                 termsDoc = termsDoc,
                 termsAccepted = termsDoc.version.isNotBlank() && acceptedVersion == termsDoc.version,
                 syncConfig = syncConfig,
@@ -1612,6 +1615,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { store.saveAnimationsEnabled(enabled) }
         _state.update { it.copy(animationsEnabled = enabled) }
         AppLog.action("animations_enabled", "enabled=$enabled")
+    }
+
+    // ----------------------------------------------------------- developer mode
+
+    fun setDeveloperMode(enabled: Boolean) {
+        runCatching { store.saveDeveloperMode(enabled) }
+        _state.update { it.copy(developerMode = enabled) }
+        AppLog.action("developer_mode", "enabled=$enabled")
+        showMessage(if (enabled) "开发者模式已开启" else "开发者模式已关闭")
+    }
+
+    /** Re-runs OLED panel detection (useful on devices where detection differs between launches). */
+    fun refreshOledDetection() {
+        val detected = runCatching { OledSupport.detectOled() }.getOrDefault(false)
+        _state.update { it.copy(oledDetected = detected) }
+        AppLog.action("dev_oled_refresh", "oled=$detected")
+        showMessage(if (detected) "检测到 OLED 屏幕" else "未检测到 OLED（LCD 或无法确认）")
+    }
+
+    /** Resets appearance toggles to defaults for troubleshooting rendering issues. */
+    fun resetAppearanceDefaults() {
+        setThemeMode("system")
+        setThemeColor("teal")
+        setPureBlackMode(AppearanceOptions.PURE_BLACK_AUTO)
+        setGlassStyle(AppearanceOptions.GLASS_CLASSIC)
+        setAnimationsEnabled(true)
+        setNavRailStyle(AppearanceOptions.NAV_STYLE_STRIP)
+        setNavRailOpacity(0.55f)
+        setNavFloatingPosition(1f, 0.5f)
+        AppLog.action("dev_appearance_reset")
+        showMessage("外观设置已恢复默认")
+    }
+
+    /** Writes a diagnostic marker into the log to verify logging/export works. */
+    fun writeDevTestLog() {
+        AppLog.action("dev_test_log", "message=developer diagnostic test")
+        showMessage("测试日志已写入，可到运行日志查看")
     }
 
     // ------------------------------------------------------------------- terms

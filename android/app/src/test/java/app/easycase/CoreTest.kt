@@ -885,7 +885,8 @@ class CoreTest {
         try { QrSync.decode("nope") } catch (e: IllegalArgumentException) { bad = true }
         assertTrue(bad)
         assertTrue(OcrPresets.items.any { it.id == "bailian-ocr" && it.baseUrl.contains("dashscope") })
-        assertTrue(OcrPresets.items.any { it.id == "deepseek-ocr" && it.model == "deepseek-ai/DeepSeek-OCR" })
+        assertTrue(OcrPresets.items.any { it.id == "deepseek" && it.baseUrl.contains("api.deepseek.com") && it.model == "deepseek-chat" })
+        assertTrue(OcrPresets.items.any { it.id == "deepseek-ocr-local" && it.model == "deepseek-ai/DeepSeek-OCR" })
         assertTrue(OcrPresets.items.any { it.id == "deepseek-ocr-siliconflow" && it.baseUrl.contains("siliconflow") })
         assertTrue(VoicePresets.items.any { it.id == "system" } && VoicePresets.items.any { it.id == "siliconflow" })
 
@@ -1248,8 +1249,10 @@ class CoreTest {
 
     @Test
     fun deepSeekOcrPromptDetectionAndCleanup() {
-        val ds = app.easycase.data.ToolSettings("deepseek-ocr", "http://127.0.0.1:8000/v1", "deepseek-ai/DeepSeek-OCR")
+        val ds = app.easycase.data.ToolSettings("deepseek-ocr-local", "http://127.0.0.1:8000/v1", "deepseek-ai/DeepSeek-OCR")
         assertTrue(app.easycase.core.OnlineOcrClient.isDeepSeekOcr(ds))
+        val dsApi = app.easycase.data.ToolSettings("deepseek", "https://api.deepseek.com/v1", "deepseek-chat")
+        assertTrue(app.easycase.core.OnlineOcrClient.isDeepSeekOcr(dsApi))
         val sf = app.easycase.data.ToolSettings("deepseek-ocr-siliconflow", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-OCR")
         assertTrue(app.easycase.core.OnlineOcrClient.isDeepSeekOcr(sf))
         val qwen = app.easycase.data.ToolSettings("bailian-ocr", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-vl-ocr-latest")

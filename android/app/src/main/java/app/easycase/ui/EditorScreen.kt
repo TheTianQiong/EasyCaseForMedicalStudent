@@ -1951,8 +1951,9 @@ private fun FloatingRailIcon(
         label = "floatingRailOpacity",
     )
     val glass = LocalGlassStyle.current
+    val liquid = glass == AppearanceOptions.GLASS_LIQUID
     val bgAlpha = when (glass) {
-        AppearanceOptions.GLASS_LIQUID -> 0.88f
+        AppearanceOptions.GLASS_LIQUID -> 0f
         AppearanceOptions.GLASS_FROSTED -> 0.92f
         else -> 1f
     }
@@ -1961,6 +1962,7 @@ private fun FloatingRailIcon(
             .size(44.dp)
             .graphicsLayer { alpha = animatedOpacity }
             .pressScale()
+            .clip(CircleShape)
             .liquidGlassLens(CircleShape)
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -1988,10 +1990,10 @@ private fun FloatingRailIcon(
                 }
             },
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = bgAlpha),
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
-        shadowElevation = 6.dp,
+        color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.primaryContainer.copy(alpha = bgAlpha),
+        contentColor = if (liquid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer,
+        border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
+        shadowElevation = 0.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -2021,17 +2023,20 @@ private fun SingleCharRail(
         label = "stripRailOpacity",
     )
     val glass = LocalGlassStyle.current
+    val liquid = glass == AppearanceOptions.GLASS_LIQUID
     val bgAlpha = when (glass) {
-        AppearanceOptions.GLASS_LIQUID -> 0.84f
+        AppearanceOptions.GLASS_LIQUID -> 0f
         AppearanceOptions.GLASS_FROSTED -> 0.90f
         else -> 0.94f
     }
     Surface(
-        modifier = modifier.graphicsLayer { alpha = animatedOpacity }.liquidGlassLens(RoundedCornerShape(16.dp)),
+        modifier = modifier
+            .graphicsLayer { alpha = animatedOpacity }
+            .then(if (liquid) Modifier.clip(RoundedCornerShape(16.dp)).liquidGlassLens(RoundedCornerShape(16.dp)) else Modifier),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = bgAlpha),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-        shadowElevation = 6.dp,
+        color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = bgAlpha),
+        border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        shadowElevation = if (liquid) 0.dp else 6.dp,
     ) {
         Column(
             modifier = Modifier
@@ -2047,7 +2052,10 @@ private fun SingleCharRail(
                         .width(28.dp)
                         .height(30.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .then(
+                            if (liquid) Modifier
+                            else Modifier.background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        )
                         .pressScale()
                         .pointerInput(entry.id) {
                             awaitEachGesture {
@@ -2079,12 +2087,17 @@ private fun SingleCharRail(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
+                    if (liquid && active) {
+                        LiquidDropletHighlight(Modifier.matchParentSize(), CircleShape)
+                    }
                     Text(
                         entry.shortLabel,
                         fontSize = 13.sp,
                         lineHeight = 15.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (active) {
+                            if (liquid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer
+                        } else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }
@@ -2106,17 +2119,19 @@ private fun ExpandedSectionRail(
     if (entries.isEmpty()) return
     val fontSize = if (entries.size > 14) 9.5.sp else 10.5.sp
     val glass = LocalGlassStyle.current
+    val liquid = glass == AppearanceOptions.GLASS_LIQUID
     val cardAlpha = when (glass) {
-        AppearanceOptions.GLASS_LIQUID -> 0.90f
+        AppearanceOptions.GLASS_LIQUID -> 0f
         AppearanceOptions.GLASS_FROSTED -> 0.94f
         else -> 0.97f
     }
     Surface(
-        modifier = modifier.liquidGlassLens(RoundedCornerShape(18.dp)),
+        modifier = modifier
+            .then(if (liquid) Modifier.clip(RoundedCornerShape(18.dp)).liquidGlassLens(RoundedCornerShape(18.dp)) else Modifier),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = cardAlpha),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-        shadowElevation = 6.dp,
+        color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = cardAlpha),
+        border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        shadowElevation = if (liquid) 0.dp else 6.dp,
     ) {
         Column(
             modifier = Modifier
@@ -2157,7 +2172,10 @@ private fun ExpandedSectionRail(
                         .weight(1f)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .then(
+                            if (liquid) Modifier
+                            else Modifier.background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        )
                         .pressScale()
                         .pointerInput(entry.id) {
                             awaitEachGesture {
@@ -2190,13 +2208,18 @@ private fun ExpandedSectionRail(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
+                    if (liquid && active) {
+                        LiquidDropletHighlight(Modifier.matchParentSize(), RoundedCornerShape(50))
+                    }
                     Text(
                         entry.label + if (entry.hasSub) " ‹" else "",
                         fontSize = fontSize,
                         lineHeight = fontSize * 1.2f,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (active) {
+                            if (liquid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer
+                        } else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     )
                 }

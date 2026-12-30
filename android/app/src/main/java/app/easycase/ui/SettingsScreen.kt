@@ -1,6 +1,8 @@
 package app.easycase.ui
 
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -117,6 +120,7 @@ private enum class SettingsCategory(val key: String, val title: String, val icon
     DATA("data", "数据管理", Icons.Rounded.Storage),
     UPDATE("update", "版本与更新", Icons.Rounded.Update),
     LOGS("logs", "运行日志", Icons.Rounded.BugReport),
+    DEV("dev", "开发者工具", Icons.Rounded.Build),
     TERMS("terms", "使用条款", Icons.Rounded.Description),
     ABOUT("about", "关于", Icons.Rounded.Info),
 }
@@ -127,7 +131,10 @@ fun SettingsScreen(vm: AppViewModel, state: AppState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var categoryKey by rememberSaveable { mutableStateOf("") }
-    val category = SettingsCategory.entries.firstOrNull { it.key == categoryKey }
+    val categories = remember(state.developerMode) {
+        SettingsCategory.entries.filter { it != SettingsCategory.DEV || state.developerMode }
+    }
+    val category = categories.firstOrNull { it.key == categoryKey }
 
     var pendingBackup by remember { mutableStateOf("") }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -172,11 +179,11 @@ fun SettingsScreen(vm: AppViewModel, state: AppState) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(SettingsCategory.entries.size, key = { SettingsCategory.entries[it].key }) { index ->
+                items(categories.size, key = { categories[it].key }) { index ->
                     SettingsHubRow(
-                        category = SettingsCategory.entries[index],
-                        subtitle = hubSubtitle(SettingsCategory.entries[index], state),
-                        onClick = { categoryKey = SettingsCategory.entries[index].key },
+                        category = categories[index],
+                        subtitle = hubSubtitle(categories[index], state),
+                        onClick = { categoryKey = categories[index].key },
                     )
                 }
                 item {
@@ -202,8 +209,9 @@ fun SettingsScreen(vm: AppViewModel, state: AppState) {
                     }, onImport = { importLauncher.launch(arrayOf("*/*")) })
                     SettingsCategory.UPDATE -> UpdateDetail(vm, state)
                     SettingsCategory.LOGS -> LogsDetail(vm)
+                    SettingsCategory.DEV -> DeveloperDetail(vm, state)
                     SettingsCategory.TERMS -> TermsDetail(state)
-                    SettingsCategory.ABOUT -> AboutDetail(state, onOpenTerms = { categoryKey = SettingsCategory.TERMS.key })
+                    SettingsCategory.ABOUT -> AboutDetail(state, vm, onOpenTerms = { categoryKey = SettingsCategory.TERMS.key })
                 }
             }
         }
@@ -239,6 +247,7 @@ private fun hubSubtitle(category: SettingsCategory, state: AppState): String = w
     SettingsCategory.DATA -> "本机共保存 ${state.records.size} 份病历 · 导入 / 导出备份"
     SettingsCategory.UPDATE -> "当前版本 ${AppVersion.display} · ${if (state.updateChannel == "beta") "测试版" else "正式版"}渠道"
     SettingsCategory.LOGS -> "查看、复制、分享或导出脱敏后的运行日志，便于排查问题"
+    SettingsCategory.DEV -> "开发者模式已开启 · 诊断信息、OLED 检测、测试日志与外观重置"
     SettingsCategory.TERMS -> "用户使用条款与隐私说明 · 版本 ${state.termsDoc.version}"
     SettingsCategory.ABOUT -> "易病历 EasyCase · Android v${AppVersion.display}"
 }
@@ -407,7 +416,7 @@ private fun AppearanceDetail(vm: AppViewModel, state: AppState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = state.animationsEnabled, onCheckedChange = { vm.setAnimationsEnabled(it) })
+            LiquidGlassSwitch(checked = state.animationsEnabled, onCheckedChange = { vm.setAnimationsEnabled(it) })
         }
     }
 
@@ -1390,7 +1399,7 @@ private fun SyncDetail(vm: AppViewModel, state: AppState) {
                     Text("兼容路径风格（Path-style）", style = MaterialTheme.typography.bodyMedium)
                     Text("适用于自建 MinIO 或未配置虚拟主机域名的 S3 兼容服务；缤纷云/AWS 保持关闭。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = s3PathStyle, onCheckedChange = { s3PathStyle = it })
+                LiquidGlassSwitch(checked = s3PathStyle, onCheckedChange = { s3PathStyle = it })
             }
             if (s3AccessKey.isNotBlank() || s3SecretKey.isNotBlank()) {
                 TextButton(onClick = { showSecrets = !showSecrets }) { Text(if (showSecrets) "隐藏密钥" else "显示密钥") }
@@ -1402,35 +1411,35 @@ private fun SyncDetail(vm: AppViewModel, state: AppState) {
                     Text("同步病历", style = MaterialTheme.typography.bodyMedium)
                     Text("上传并合并全部病历记录（records.json）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = syncRecords, onCheckedChange = { syncRecords = it })
+                LiquidGlassSwitch(checked = syncRecords, onCheckedChange = { syncRecords = it })
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text("同步设置", style = MaterialTheme.typography.bodyMedium)
                     Text("外观主题、AI 接口配置（不含 Key）、更新渠道等（settings.json）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = syncSettings, onCheckedChange = { syncSettings = it })
+                LiquidGlassSwitch(checked = syncSettings, onCheckedChange = { syncSettings = it })
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text("同步 AI 使用统计", style = MaterialTheme.typography.bodyMedium)
                     Text("跨设备汇总 AI 调用次数、字符量、耗时与使用设备情况（ai-usage.json，不含提问/回复正文或 Key）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = syncAiUsage, onCheckedChange = { syncAiUsage = it })
+                LiquidGlassSwitch(checked = syncAiUsage, onCheckedChange = { syncAiUsage = it })
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text("同步设置时包含 API Key", style = MaterialTheme.typography.bodyMedium)
                     Text("开启后 AI / 在线 OCR / 语音转写的 API Key 会以明文写入远端 settings.json，方便其他设备拉取后直接可用；请确保远端存储空间私密。关闭时仅同步非密钥设置。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = syncApiKeys, onCheckedChange = { syncApiKeys = it })
+                LiquidGlassSwitch(checked = syncApiKeys, onCheckedChange = { syncApiKeys = it })
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text("启动时自动同步", style = MaterialTheme.typography.bodyMedium)
                     Text("打开应用后自动执行一次双向同步（静默进行，不打断使用）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = autoSync, onCheckedChange = { autoSync = it })
+                LiquidGlassSwitch(checked = autoSync, onCheckedChange = { autoSync = it })
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { persist(); vm.showMessage("同步设置已保存") }, shape = RoundedCornerShape(12.dp)) { Text("保存设置") }
@@ -1508,7 +1517,39 @@ private fun DataDetail(vm: AppViewModel, state: AppState, onExportBackup: () -> 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UpdateDetail(vm: AppViewModel, state: AppState) {
+    var showCurrentNotes by remember { mutableStateOf(false) }
+    var versionTaps by remember { mutableStateOf(0) }
+    var firstTapAt by remember { mutableStateOf(0L) }
     SettingsCard(title = "版本与更新", subtitle = "当前版本 ${AppVersion.display}") {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - firstTapAt > 3500L) {
+                        firstTapAt = now
+                        versionTaps = 0
+                    }
+                    versionTaps++
+                    if (versionTaps >= 5) {
+                        versionTaps = 0
+                        firstTapAt = 0L
+                        if (state.developerMode) vm.showMessage("开发者模式已开启") else vm.setDeveloperMode(true)
+                    } else if (versionTaps >= 3 && !state.developerMode) {
+                        vm.showMessage("再点击 ${5 - versionTaps} 次版本号开启开发者模式")
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(
+                "当前版本：v${AppVersion.display}" + if (state.developerMode) " · 开发者模式已开启" else "（连续点击 5 次可开启开发者模式）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
         Text("更新渠道", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SelectChip("正式版（stable）", state.updateChannel == "stable", onClick = { vm.setUpdateChannel("stable") })
@@ -1529,7 +1570,12 @@ private fun UpdateDetail(vm: AppViewModel, state: AppState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = state.autoCheckUpdate, onCheckedChange = { vm.setAutoCheckUpdate(it) })
+            LiquidGlassSwitch(checked = state.autoCheckUpdate, onCheckedChange = { vm.setAutoCheckUpdate(it) })
+        }
+        OutlinedButton(onClick = { showCurrentNotes = true }, shape = RoundedCornerShape(12.dp)) {
+            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("查看当前版本更新内容")
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onClick = { vm.checkForUpdate(manual = true) }, enabled = !state.updateChecking, shape = RoundedCornerShape(12.dp)) {
@@ -1549,6 +1595,24 @@ private fun UpdateDetail(vm: AppViewModel, state: AppState) {
             "版本号格式：主版本.次版本.修订（YYYYMMDD当日序号）。安装包来自发布页，APK 以 ZIP 分发；下载后校验 SHA-256 再调用系统安装器。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (showCurrentNotes) {
+        AlertDialog(
+            onDismissRequest = { showCurrentNotes = false },
+            title = { Text("当前版本更新内容") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    SelectionContainer {
+                        Text(AppVersion.currentReleaseNotes, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showCurrentNotes = false }) { Text("关闭") } },
         )
     }
 }
@@ -1663,9 +1727,118 @@ private fun TermsDetail(state: AppState) {
     TermsBody(state.termsDoc, scrollable = false)
 }
 
+@Suppress("DEPRECATION")
+private fun buildDiagnostics(context: android.content.Context, state: AppState): String {
+    val dm = context.resources.displayMetrics
+    val logsDir = File(context.filesDir, "logs")
+    val logFiles = logsDir.listFiles().orEmpty()
+    val logBytes = logFiles.sumOf { it.length() }
+    val attachments = state.records.sumOf { it.attachments.size }
+    val pkgInfo = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0)
+    }.getOrNull()
+    val customTemplates = state.catalog.templates.count { t -> t.sections.any { it.id.startsWith("custom.") } }
+    return buildString {
+        appendLine("【应用】")
+        appendLine("版本：${AppVersion.display}（name=${AppVersion.name} build=${AppVersion.buildNumber}）")
+        appendLine("包名：${context.packageName} · versionCode=${pkgInfo?.versionCode ?: -1}")
+        appendLine("更新渠道：${state.updateChannel} · 自动检查=${state.autoCheckUpdate} · 检查中=${state.updateChecking} · 错误=${state.updateError.ifBlank { "无" }}")
+        appendLine()
+        appendLine("【设备】")
+        appendLine("制造商/品牌：${Build.MANUFACTURER} / ${Build.BRAND}")
+        appendLine("机型：${Build.MODEL}（${Build.DEVICE}）")
+        appendLine("Android：${Build.VERSION.RELEASE}（SDK ${Build.VERSION.SDK_INT}）")
+        appendLine("ABI：${Build.SUPPORTED_ABIS.joinToString(",")}")
+        appendLine("屏幕：${dm.widthPixels}×${dm.heightPixels} px · density=${dm.density} · ${dm.xdpi.toInt()}×${dm.ydpi.toInt()} dpi")
+        appendLine("OLED 检测：${state.oledDetected} · 纯黑模式：${state.pureBlackMode}")
+        appendLine()
+        appendLine("【外观】")
+        appendLine("主题：${state.themeMode} · 主题色：${state.themeColor} · 材质：${state.glassStyle}")
+        appendLine("动画：${state.animationsEnabled} · 导航样式：${state.navRailStyle} · 导航透明度：${state.navRailOpacity}")
+        appendLine("悬浮位置：${"%.2f".format(Locale.US, state.navFloatingX)}, ${"%.2f".format(Locale.US, state.navFloatingY)}")
+        appendLine()
+        appendLine("【数据】")
+        appendLine("病历：${state.records.size} 份 · 附件：$attachments 个 · 科室模板：${state.catalog.templates.size} 个（含自定义模块模板 $customTemplates 个）")
+        appendLine("AI 配置：${state.aiProfiles.size} 个（当前 ${state.activeAiProfileId.ifBlank { "无" }}，模型 ${state.aiSettings.model}）")
+        appendLine("OCR 配置：${state.ocrProfiles.size} 个（当前 ${state.ocrSettings.presetId}/${state.ocrSettings.model}）")
+        appendLine("语音配置：${state.voiceProfiles.size} 个（当前 ${state.voiceSettings.presetId}）")
+        appendLine("同步：${state.syncConfig.provider} · 病历=${state.syncConfig.syncRecords} 设置=${state.syncConfig.syncSettings} 用量=${state.syncConfig.syncAiUsage} 自动=${state.syncConfig.autoSync} · 上次=${state.lastSyncAt.ifBlank { "从未" }}")
+        appendLine()
+        appendLine("【存储】")
+        appendLine("filesDir：${context.filesDir.absolutePath}")
+        appendLine("日志目录：${logsDir.absolutePath}（${logFiles.size} 个文件，${logBytes / 1024} KB）")
+        appendLine("条款：${state.termsDoc.version} · 已同意=${state.termsAccepted} · 开发者模式=${state.developerMode}")
+    }
+}
+
 @Composable
-private fun AboutDetail(state: AppState, onOpenTerms: () -> Unit) {
+private fun DeveloperDetail(vm: AppViewModel, state: AppState) {
+    val context = LocalContext.current
+    var refreshKey by remember { mutableStateOf(0) }
+    val diagnostics = remember(
+        refreshKey, state.oledDetected, state.themeMode, state.themeColor, state.glassStyle,
+        state.animationsEnabled, state.navRailStyle, state.navRailOpacity, state.records.size,
+        state.developerMode, state.updateChannel, state.updateError, state.lastSyncAt,
+    ) { buildDiagnostics(context, state) }
+    SettingsCard(title = "开发者模式", subtitle = "用于排查渲染、检测、更新与日志问题；在「关于」连续点击版本号 5 次可开启") {
+        Text(
+            "诊断信息已自动脱敏：不包含病历正文、患者信息、API Key、同步密码或登录凭据。分享前仍请自行检查。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                FileIo.copyText(context, "易病历诊断信息", diagnostics)
+                vm.showMessage("诊断信息已复制到剪贴板")
+            }, shape = RoundedCornerShape(12.dp)) { Text("复制诊断信息") }
+            OutlinedButton(onClick = {
+                FileIo.shareText(context, "易病历诊断信息", diagnostics)
+            }, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("分享诊断信息")
+            }
+            OutlinedButton(onClick = { refreshKey++ }, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("刷新")
+            }
+        }
+    }
+    SettingsCard(title = "快捷排查工具", subtitle = "针对设备检测、渲染与日志的常用恢复操作") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { vm.refreshOledDetection() }, shape = RoundedCornerShape(12.dp)) { Text("重新检测 OLED") }
+            OutlinedButton(onClick = { vm.writeDevTestLog() }, shape = RoundedCornerShape(12.dp)) { Text("写入测试日志") }
+            OutlinedButton(onClick = { vm.resetAppearanceDefaults() }, shape = RoundedCornerShape(12.dp)) { Text("恢复默认外观") }
+            OutlinedButton(onClick = { vm.checkForUpdate(manual = true) }, enabled = !state.updateChecking, shape = RoundedCornerShape(12.dp)) {
+                Text(if (state.updateChecking) "检查中…" else "强制检查更新")
+            }
+            OutlinedButton(onClick = { vm.setDeveloperMode(false) }, shape = RoundedCornerShape(12.dp)) { Text("关闭开发者模式") }
+        }
+    }
+    SettingsCard(title = "诊断信息预览", subtitle = "设备、外观、数据与存储概况") {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SelectionContainer {
+                Text(
+                    diagnostics,
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutDetail(state: AppState, vm: AppViewModel, onOpenTerms: () -> Unit) {
     val uriHandler = LocalUriHandler.current
+    var versionTaps by remember { mutableStateOf(0) }
+    var firstTapAt by remember { mutableStateOf(0L) }
     val repoUrl = "https://github.com/TheTianQiong/EasyCaseForMedicalStudent"
     val releaseUrl = "https://release.878624.xyz/easycase"
     val issuesUrl = "https://github.com/TheTianQiong/EasyCaseForMedicalStudent/issues"
@@ -1675,6 +1848,35 @@ private fun AboutDetail(state: AppState, onOpenTerms: () -> Unit) {
             "面向医学生与规培医师的病历采集与质控训练工具：按科室模板采集病史、问诊清单与体格检查，内置规则自动检查，并可通过自备 API Key 使用 AI 审核、补全、润色、问答、智能问诊与现病史草拟。",
             style = MaterialTheme.typography.bodySmall,
         )
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - firstTapAt > 3500L) {
+                        firstTapAt = now
+                        versionTaps = 0
+                    }
+                    versionTaps++
+                    if (versionTaps >= 5) {
+                        versionTaps = 0
+                        firstTapAt = 0L
+                        if (state.developerMode) vm.showMessage("开发者模式已开启") else vm.setDeveloperMode(true)
+                    } else if (versionTaps >= 3 && !state.developerMode) {
+                        vm.showMessage("再点击 ${5 - versionTaps} 次版本号开启开发者模式")
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(
+                "当前版本：v${AppVersion.display}" + if (state.developerMode) " · 开发者模式已开启" else "（连续点击 5 次可开启开发者模式）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
         Text(
             "模板库版本：${state.catalog.updatedAt} · 共 ${state.catalog.templates.size} 个科室模板",
             style = MaterialTheme.typography.labelSmall,

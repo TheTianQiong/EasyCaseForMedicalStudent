@@ -342,6 +342,14 @@ class LocalStore(context: Context) {
         prefs.edit().putBoolean("appearance.animations", enabled).apply()
     }
 
+    // ---------------------------------------------------------- developer mode
+
+    fun loadDeveloperMode(): Boolean = prefs.getBoolean("dev.mode", false)
+
+    fun saveDeveloperMode(enabled: Boolean) {
+        prefs.edit().putBoolean("dev.mode", enabled).apply()
+    }
+
     // ---------------------------------------------------------------- terms
 
     /** Version string of the terms the user accepted, or "" if not yet accepted. */

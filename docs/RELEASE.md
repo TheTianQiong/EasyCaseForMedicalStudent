@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.4.8` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261230011` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.4.9-beta` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261230012` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
 | `android/app/build.gradle.kts` | `versionCode` | `2026123006` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230011` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.8` / `0.4.8(20261230011)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.8"` / `20261230011L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230012` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.9-beta` / `0.4.9-beta(20261230012)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.9-beta"` / `20261230012L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -491,3 +491,18 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - GitHub Release：`v0.4.8`（正式发布，资产同名，tag 目标 `main`）。
 - Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.4.8` / build `20261230011`，`releaseDate: 2026-12-30`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致。
 - 校验值同时保存在 `release/checksums-0.4.8.json`。
+
+
+## 29. 0.4.9-beta(20261230012) 测试版发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.4.9-beta-android.zip`（内含 `easycase-0.4.9-beta.apk`，58,360,185 字节） | 34,455,750 | `d2be7c9ad0ec85c20edd94fee2a2fb29f1adc4106049cbc455ec340fa7ee7f34` | `7e3242d26926c338f4f4e7e68168627d` |
+| `easycase-0.4.9-beta-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,039 | `168a2c2f21621ed6e4e2989c6f8543cef404a5026138d7368a294dc0a5ea8c35` | `6f8662ef39fee7e4bb8b875363584f0a` |
+
+- 版本号：`0.4.9-beta(20261230012)`；Android `versionName=0.4.9-beta`、`versionCode=2026123012`；构建日期 2026-12-30（当日第 12 个版本）。
+- 发布渠道：**仅更新测试版（beta）**；正式版（stable）保持 `0.4.8(20261230011)`。主要变更：DeepSeek-OCR 官方预设与 DeepSeek API 合并；液态玻璃开关水滴动画；病历导航栏液态玻璃样式与悬浮图标去阴影；版本与更新查看当前版本更新内容；开发者模式（连续点击版本号 5 次）与诊断工具（详见 `docs/release-notes-0.4.9-beta.md`）。
+- S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.4.9-beta-android.zip`、`.../easycase-0.4.9-beta-windows-x64.zip`。
+- GitHub Release：`v0.4.9-beta`（预发布 prerelease，资产同名，tag 目标 `main`）。
+- Release-Pages：仅 `beta` 渠道更新为 `0.4.9-beta` / build `20261230012`，`releaseDate: 2026-12-30`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致；`stable` 保持 `0.4.8(20261230011)`。
+- 校验值同时保存在 `release/checksums-0.4.9-beta.json`。

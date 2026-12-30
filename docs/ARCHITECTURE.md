@@ -305,3 +305,12 @@
 
 - `ui/Theme.kt` `Modifier.liquidGlassLens` 加宽并提高对比：暗/亮折射斜边 Stroke 2.2dp→3.4dp，动态折射高光 1.0dp→1.6dp，底部暗折射边 1.0dp→1.4dp，外沿高光 0.85dp→1.3dp；玻璃内部仍不填充，保留透明透出后方页面内容。
 - 合并 0.4.7-beta / 0.4.8-beta：底部导航为内容上方悬浮覆盖层（不再占用 `Scaffold.bottomBar`），首页/模板/设置 `HorizontalPager` 左右滑动切换，主页面 LazyColumn 底部留白 120dp，透明胶囊透出后方页面内容。
+
+
+### 0.4.9-beta：DeepSeek 预设合并、液态玻璃开关与导航、开发者模式
+
+- **DeepSeek-OCR 官方预设合并**（`core/AiTools.kt`）：`OcrPresets` 移除独立官方 vLLM 入口，新增 `deepseek` 预设（`https://api.deepseek.com/v1`，`deepseek-chat`），与 AI 助手 `catalog.aiPresets` 中的 DeepSeek 预设共用同一模型与 Key；原本地 vLLM 预设保留为 `deepseek-ocr-local`；`OnlineOcrClient.isDeepSeekOcr` 增加 `presetId == "deepseek"` 判断。
+- **液态玻璃开关**（`ui/LiquidGlassControls.kt`）：`LiquidGlassSwitch` 在 `GLASS_LIQUID` 下用透明玻璃轨道与圆形滑块，切换时 `Animatable` 弹簧位移 + 滑块横向拉伸（小液珠）+ 水波环扩散；其他材质回退 Material3 `Switch`。设置页全部 `Switch` 替换为该组件。
+- **病历导航栏液态玻璃与去阴影**（`ui/EditorScreen.kt`）：`FloatingRailIcon` 去掉 `shadowElevation`（0dp），液态玻璃下透明圆底 + `liquidGlassLens(CircleShape)`；`SingleCharRail` 与 `ExpandedSectionRail` 在液态玻璃下 Surface 透明、无边框与阴影，选中项使用 `LiquidDropletHighlight`（弹簧缩放入场 + 水波扩散环 + 透明液珠边缘折射）。
+- **当前版本更新内容**（`core/AppVersion.kt` + `ui/SettingsScreen.kt`）：`AppVersion.currentReleaseNotes` 内置当前版本说明，「版本与更新」页新增「查看当前版本更新内容」弹窗。
+- **开发者模式**（`core/LocalStore.kt`、`ui/AppViewModel.kt`、`ui/SettingsScreen.kt`）：`dev.mode` 持久化；关于/版本与更新页连续点击版本号 5 次（3.5 秒窗口）开启，设置首页显示「开发者工具」分类；`DeveloperDetail` 提供脱敏诊断信息（设备/版本/外观/数据/存储）复制与分享、刷新、重新检测 OLED、写入测试日志、恢复默认外观、强制检查更新、关闭开发者模式。

@@ -12,4 +12,15 @@ object AppVersion {
     val numericName: String = name.substringBefore("-")
     val buildNumber: Long = BuildConfig.BUILD_NUMBER.toLongOrNull() ?: 0L
     val display: String get() = "$name($buildNumber)"
+
+    /** Release notes for the currently installed version, shown in Settings → 版本与更新. */
+    val currentReleaseNotes: String = """
+版本号：0.4.9-beta(20261230012)
+更新内容：
+【优化】DeepSeek-OCR 官方预设与 DeepSeek API 合并：官方 DeepSeek-OCR 与 DeepSeek API 共用模型名称与接口，现与 AI 助手共用同一 DeepSeek 预设与 API Key，本地 vLLM 预设单独保留。
+【优化】液态玻璃开关：开关轨道与滑块改为透明玻璃边缘，切换时滑块弹簧拉伸为小液珠并伴随水波扩散动画；非液态玻璃材质保持原样式。
+【修复】病历页悬浮导航图标去掉阴影，更贴合页面；单字导航条、完整导航栏与悬浮图标在液态玻璃下改为透明边缘玻璃样式，选中位置显示可伸缩的小液珠高亮。
+【新增】版本与更新中可查看当前版本的更新内容。
+【新增】开发者模式：设置 → 关于 中连续点击版本号 5 次开启；提供诊断信息复制/分享、重新检测 OLED、写入测试日志、恢复默认外观、关闭开发者模式等排查工具。
+""".trimIndent()
 }
