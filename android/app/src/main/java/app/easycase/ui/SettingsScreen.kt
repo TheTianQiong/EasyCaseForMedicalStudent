@@ -1173,6 +1173,8 @@ private fun ProviderEditDialog(
     val guide = ProviderGuides.forId(if (showPresetPicker) presetId else (initialProfile?.presetId ?: initialPresetId))
     val recommendedModels = (guide.recommendedModels + listOfNotNull(currentPreset?.model?.takeIf { it.isNotBlank() })).distinct()
     val matchingSharedKeys = sharedKeys.filter { it.key.isNotBlank() && ProviderGuides.samePlatform(presetId, baseUrl, it.presetId, it.baseUrl) }
+    // Built-in system speech recognition cannot be deleted (otherwise it could not be re-added from the provider list).
+    val deletable = onDelete != null && canDelete && !isVoiceSystem
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1182,7 +1184,7 @@ private fun ProviderEditDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (initialProfile != null && onDelete != null && canDelete) {
+                if (initialProfile != null && deletable && onDelete != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1398,7 +1400,7 @@ private fun ProviderEditDialog(
                         }
                     }
                 }
-                if (onDelete != null && canDelete) {
+                if (deletable && onDelete != null) {
                     TextButton(onClick = { confirmDelete = true }) {
                         Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.width(4.dp))

@@ -341,3 +341,9 @@
 - `ui/AppViewModel.kt` `deleteAiProfile` / `deleteOcrProfile` / `deleteVoiceProfile` 允许删除最后一个配置：删除后清空对应列表、删除 Keystore Key 并将设置重置为空自定义配置，不再提示“至少保留一个”。
 - `ui/SettingsScreen.kt` `ProviderEditDialog`：已有配置顶部新增醒目「删除配置」按钮，点击弹出二次确认对话框；所有已有配置均显示删除入口，`canDelete = profile != null`。开发者模式不再在版本号旁显示文字；开启时仅在版本号后显示 14dp 扳手 `Icons.Rounded.Build` 图标，`setDeveloperMode(true)` 不再弹出文字提示。
 - `ui/EditorScreen.kt`：`SingleCharRail` 与 `ExpandedSectionRail` 增加按压上下拖动：按固定项高度/行高计算目标索引，拖动期间通过 `dragTargetId` 移动液珠高亮并实时 `onJump`/`onScrub`，松手定位或收起；修复单字导航条纵向差值计算错误。
+
+
+### 0.4.10：禁止删除系统语音内置配置
+
+- `ui/SettingsScreen.kt` `ProviderEditDialog` 新增 `deletable = onDelete != null && canDelete && !isVoiceSystem`，系统语音配置（`presetId == "system"`）不再显示顶部与底部删除入口。
+- `ui/AppViewModel.kt` `deleteVoiceProfile` 增加保护：`presetId == "system"` 时提示「系统语音输入为内置配置，不能删除」并返回；其他语音供应商配置仍可正常删除。

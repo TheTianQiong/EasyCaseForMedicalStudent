@@ -1226,6 +1226,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteVoiceProfile(id: String) {
         val list = _state.value.voiceProfiles
+        if (list.firstOrNull { it.id == id }?.presetId == "system") {
+            showMessage("系统语音输入为内置配置，不能删除")
+            return
+        }
         val remaining = list.filter { it.id != id }
         runCatching { store.saveProviderProfiles("voice", remaining); store.deleteProviderKey("voice", id) }
         if (remaining.isEmpty()) {
