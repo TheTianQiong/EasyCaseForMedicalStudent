@@ -78,6 +78,7 @@ private fun SystemBarsEffect(dark: Boolean, background: Color) {
         if (window != null) {
             // Paint the decor view with the same theme background as the app so transparent system
             // bars (especially on Editor/Consult pages without a bottom tab bar) never show a black strip.
+            // In glass mode bgArgb is fully transparent so the app backdrop shows through the nav inset seamlessly.
             window.decorView.setBackgroundColor(bgArgb)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.isNavigationBarContrastEnforced = false
@@ -120,11 +121,8 @@ fun EasyCaseRoot(vm: AppViewModel) {
         val dark = LocalAppDarkTheme.current
         val background = MaterialTheme.colorScheme.background
         val glass = LocalGlassStyle.current != AppearanceOptions.GLASS_CLASSIC
-        val systemBarBackground = when {
-            glass && dark && pureBlackActive -> Color.Black
-            glass -> if (dark) Color(0xFF060A09) else Color(0xFFEAF3F2)
-            else -> background
-        }
+        // In glass mode keep the system navigation area transparent so no light/dark strip appears behind the floating glass bar.
+        val systemBarBackground = if (glass) Color.Transparent else background
         SystemBarsEffect(dark, systemBarBackground)
 
         if (state.loading) {

@@ -274,3 +274,10 @@
 ### 0.4.8-beta 测试版更新检查修复
 
 - `UpdateClient.check` 默认 `currentVersion` 改回 `AppVersion.name`（保留 `-beta` 后缀），Windows `UpdateService.CurrentVersion` 改为 `0.4.8-beta`、`DisplayVersion` 使用 `CurrentVersion(CurrentBuild)`；修复当 Release-Pages beta 渠道 `latestVersion=0.4.7-beta` 而客户端发送数字版本号 `0.4.7` 时 semver 判定 `0.4.7-beta < 0.4.7` 导致不提示更新的问题。beta 构建号递增后旧 0.4.7-beta 与 0.4.6 用户均可检测到 0.4.8-beta。
+
+
+### 0.4.8-beta build 7：液态玻璃细折射边缘与系统导航透明
+
+- `Modifier.liquidGlassLens` 重写：移除 7dp/2.4dp/1.9dp 白色粗描边与所有内部填充；仅保留 2.2dp 暗/亮斜边线性渐变折射、1.0dp 随 phase+motion 移动的细高光段、1.0dp 底部暗折射边、0.85dp 极细外沿高光；内部完全透明，后方页面文字可透过组件显示。
+- `GlassBottomBar` 液态玻璃：完整导航栏移除 `.shadow`、`.clip` 背景、`.liquidGlassLens(shape)` 衬底；选中液珠由 84×48dp 调整为 84×56dp，去掉白色 `.border`，仅保留 `liquidGlassLens(CircleShape)` 细折射边缘；水波环改为 1dp 低透明度纯边框。
+- `AppRoot` 玻璃模式 `systemBarBackground = Color.Transparent`：`SystemBarsEffect` 将 `navigationBarColor` 与 `decorView` 背景均设为透明，使系统导航区域透出应用背景，修复毛玻璃首页导航栏后方出现的浅色小白条。

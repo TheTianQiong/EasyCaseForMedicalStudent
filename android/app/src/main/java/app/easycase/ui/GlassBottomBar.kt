@@ -77,14 +77,14 @@ fun GlassBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (liquid) 66.dp else 70.dp)
-                .shadow(if (liquid) 5.dp else 9.dp, shape, clip = false)
-                .clip(shape)
                 .then(
                     if (liquid) {
-                        // No fill behind the capsule: only the transparent glass bar with refracting edges.
-                        Modifier.liquidGlassLens(shape)
+                        // Liquid Glass nav: no backing plate, no shadow, no outline; only icons/labels and the selected droplet.
+                        Modifier
                     } else {
                         Modifier
+                            .shadow(9.dp, shape, clip = false)
+                            .clip(shape)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
@@ -106,7 +106,7 @@ fun GlassBottomBar(
             val barHeightPx = constraints.maxHeight.toFloat()
             val tabWidthPx = barWidthPx / tabs.size.coerceAtLeast(1)
             val indicatorWidthPx = with(density) { 84.dp.toPx() }
-            val indicatorHeightPx = with(density) { 48.dp.toPx() }
+            val indicatorHeightPx = with(density) { 56.dp.toPx() }
             if (liquid) {
                 val indicatorIndex = remember { Animatable(selectedIndex.toFloat()) }
                 val stretch = remember { Animatable(0f) }
@@ -134,23 +134,23 @@ fun GlassBottomBar(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .width(84.dp)
-                        .height(48.dp)
+                        .height(56.dp)
                         .graphicsLayer {
                             translationX = indicatorIndex.value * tabWidthPx + (tabWidthPx - indicatorWidthPx) / 2f
                             translationY = (barHeightPx - indicatorHeightPx) / 2f
                             val p = ripple.value
                             scaleX = 1f + p * 0.36f
                             scaleY = 1f + p * 0.16f
-                            alpha = (1f - p) * if (dark) 0.45f else 0.55f
+                            alpha = (1f - p) * if (dark) 0.30f else 0.38f
                         }
-                        .border(1.4.dp, Color.White, CircleShape),
+                        .border(1.dp, Color.White.copy(alpha = if (dark) 0.45f else 0.60f), CircleShape),
                 )
                 // Elliptical selected position (circle/ellipse) with spring stretch
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .width(84.dp)
-                        .height(48.dp)
+                        .height(56.dp)
                         .graphicsLayer {
                             translationX = indicatorIndex.value * tabWidthPx + (tabWidthPx - indicatorWidthPx) / 2f
                             translationY = (barHeightPx - indicatorHeightPx) / 2f
@@ -158,7 +158,6 @@ fun GlassBottomBar(
                             scaleY = 1f - stretch.value * 0.12f
                         }
                         .clip(CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = if (dark) 0.26f else 0.52f), CircleShape)
                         .liquidGlassLens(CircleShape),
                 )
             }

@@ -84,75 +84,60 @@ fun Modifier.liquidGlassLens(shape: Shape): Modifier {
         val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent)) }
         val w = size.width
         val h = size.height
-        // Transparent interior: only edge strokes (refraction bands / specular rim / dark lower edge) are drawn.
+        // Transparent glass: only thin refraction/bevel strokes at the rim; no fill, no thick white lines.
         clipPath(path) {
-            // Thick glass inner edge band; gradient slides around the rim as the page is swiped
+            // Soft dark/light bevel simulating light bending along the thick glass edge
             drawPath(
                 path,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (dark) 0.10f else 0.26f),
-                        Color.White.copy(alpha = if (dark) 0.34f else 0.72f),
-                        Color.White.copy(alpha = if (dark) 0.07f else 0.18f),
-                        Color.White.copy(alpha = if (dark) 0.26f else 0.54f),
+                        Color.Black.copy(alpha = if (dark) 0.28f else 0.10f),
+                        Color.Transparent,
+                        Color.White.copy(alpha = if (dark) 0.14f else 0.24f),
+                        Color.Black.copy(alpha = if (dark) 0.22f else 0.08f),
                     ),
-                    start = Offset(w * flow, 0f),
-                    end = Offset(w * (1f - flow * 0.45f), h),
+                    start = Offset(0f, 0f),
+                    end = Offset(w * (0.92f + motion * 0.08f), h),
                 ),
-                style = Stroke(width = 7.dp.toPx()),
+                style = Stroke(width = 2.2.dp.toPx()),
             )
-            // Thin bright refraction ring just inside the outer rim
-            drawPath(
-                path,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (dark) 0.16f else 0.40f),
-                        Color.White.copy(alpha = if (dark) 0.58f else 0.94f),
-                        Color.White.copy(alpha = if (dark) 0.10f else 0.28f),
-                        Color.White.copy(alpha = if (dark) 0.34f else 0.64f),
-                    ),
-                    start = Offset(w * (1f - flow), 0f),
-                    end = Offset(w * flow, h),
-                ),
-                style = Stroke(width = 2.4.dp.toPx()),
-            )
-            // Moving edge-only specular segment (no interior fill or sweep)
+            // Thin moving refraction rim highlight (subtle, never a thick white stroke)
             drawPath(
                 path,
                 brush = Brush.linearGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color.White.copy(alpha = if (dark) 0.58f else 0.88f),
+                        Color.White.copy(alpha = if (dark) 0.26f else 0.42f),
                         Color.Transparent,
                     ),
-                    start = Offset(w * (flow * 0.55f), h * 0.08f),
-                    end = Offset(w * (0.45f + flow * 0.55f), h * 0.92f),
+                    start = Offset(w * (flow * 0.4f), 0f),
+                    end = Offset(w * (0.6f + flow * 0.4f), h),
                 ),
-                style = Stroke(width = 1.9.dp.toPx()),
+                style = Stroke(width = 1.0.dp.toPx()),
             )
-            // Bottom dark refraction rim for depth
+            // Slight bottom dark refraction edge
             drawPath(
                 path,
                 Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.30f else 0.14f)),
-                    startY = h * 0.50f,
+                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.30f else 0.12f)),
+                    startY = h * 0.55f,
                     endY = h,
                 ),
-                style = Stroke(width = 1.2.dp.toPx()),
+                style = Stroke(width = 1.0.dp.toPx()),
             )
-            // Crisp outer specular rim, brightest toward top-left
+            // Hairline outer specular edge, brightest toward top-left
             drawPath(
                 path,
                 Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (dark) 0.72f else 0.98f),
-                        Color.White.copy(alpha = if (dark) 0.14f else 0.26f),
-                        Color.White.copy(alpha = if (dark) 0.40f else 0.62f),
+                        Color.White.copy(alpha = if (dark) 0.40f else 0.58f),
+                        Color.White.copy(alpha = if (dark) 0.06f else 0.12f),
+                        Color.White.copy(alpha = if (dark) 0.22f else 0.34f),
                     ),
-                    start = Offset(w * (motion * 0.25f), 0f),
-                    end = Offset(w * (1f + motion * 0.18f), h),
+                    start = Offset(w * (motion * 0.2f), 0f),
+                    end = Offset(w * (1f + motion * 0.12f), h),
                 ),
-                style = Stroke(width = 1.15.dp.toPx()),
+                style = Stroke(width = 0.85.dp.toPx()),
             )
         }
     }

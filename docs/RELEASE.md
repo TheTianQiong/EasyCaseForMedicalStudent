@@ -9,12 +9,12 @@
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
 | `version.properties` | `versionName` | `0.4.8-beta` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261230006` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `buildNumber` | `20261230007` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
 | `android/app/build.gradle.kts` | `versionCode` | `2026123006` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230006` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.8-beta` / `0.4.8-beta(20261230006)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.8-beta"` / `20261230006L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230007` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.8-beta` / `0.4.8-beta(20261230007)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.8-beta"` / `20261230007L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -263,7 +263,7 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 | `easycase-0.3.5-android.zip`（内含 `easycase-0.3.5.apk`，58,056,517 字节） | 33,262,673 | `e5103a3ede8723e7a55d52ba5bf4ca08076651bc3f20fb8dd38bfe4e463657ce` | `a6577cd8d91149961fb94de5806aea28` |
 | `easycase-0.3.5-windows-x64.zip`（529 个文件，自包含 x64） | 95,640,464 | `e8cc6fbf8e11f6868f39b25ac11fff1a2264a7b893f51990b27f3c7843b0a465` | `ddb2b28bff15ce6fd66e5801a0a2552e` |
 
-- 版本号：`0.3.5(20261228006)`；Android `versionCode=2026122806`；构建日期 2026-12-28（当日第 6 个版本）。
+- 版本号：`0.3.5(20261228006)`；Android `versionCode=2026122806`；构建日期 2026-12-28（当日第 7 个版本）。
 - 主要变更：去除基本信息中间与下方分割线；生命体征表格改为内外均无框；上方「初步诊断」改为与诊断依据左对齐，并在诊疗计划后新增整体靠右的「初步诊断」与医师签名左平齐；点击分享/导出可先预览标准病历图片（Android 预览并分享 300 DPI 图片，Windows 预览并保存 PNG/PDF 或进入更多导出）；修复 Android 设置内查看使用条款因嵌套滚动约束导致的闪退（`TermsBody` 支持 `scrollable = false`）。
 - S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.3.5-android.zip`、`.../easycase-0.3.5-windows-x64.zip`。
 - GitHub Release：`v0.3.5`（资产同名，tag 目标 `main`）。
@@ -453,7 +453,7 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 | 文件 | 大小（字节） | SHA-256 | MD5 |
 | --- | --- | --- | --- |
 | `easycase-0.4.7-beta-android.zip`（内含 `easycase-0.4.7-beta.apk`，58,343,801 字节） | 34,434,712 | `c48d32ea272cdc19b9fb651d171d7ec17ab9b154afa34a69942b738e2fa8c8de` | `5a073c7ceb03ca6038584dcd647bf8d7` |
-| `easycase-0.4.7-beta-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,033 | `428b14936d40af88e75f3c3ce439aa7ad163528b1e608152ea20b44f86ee1c68` | `34ccb302489f72604face44c8f7ddeaf` |
+| `easycase-0.4.7-beta-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,043 | `428b14936d40af88e75f3c3ce439aa7ad163528b1e608152ea20b44f86ee1c68` | `34ccb302489f72604face44c8f7ddeaf` |
 
 - 版本号：`0.4.7-beta(20261230005)`；Android `versionName=0.4.7-beta`、`versionCode=2026123005`；构建日期 2026-12-30（当日第 5 个版本）。
 - 发布渠道：**仅更新测试版（beta）**；正式版（stable）保持 `0.4.6(20261230003)`。主要变更：液态玻璃胶囊形底部导航栏（圆形/椭圆选中位、切换弹簧拉伸+水滴波纹、滑动页面边缘实时折射变化）、毛玻璃半透明底部导航栏、上层背景稍暗与页面微透（详见 `docs/release-notes-0.4.7-beta.md`）。
@@ -463,16 +463,16 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - 校验值同时保存在 `release/checksums-0.4.7-beta.json`。
 
 
-## 27. 0.4.8-beta(20261230006) 测试版发布记录
+## 27. 0.4.8-beta(20261230007) 测试版发布记录
 
 | 文件 | 大小（字节） | SHA-256 | MD5 |
 | --- | --- | --- | --- |
-| `easycase-0.4.8-beta-android.zip`（内含 `easycase-0.4.8-beta.apk`，58,343,801 字节） | 34,434,595 | `bb3f053ec954329a1bd9b21f7bd42918b0371e3c59ccea961b8ceeb522b0ab90` | `a61b48345b2a538b76e09dbb97dcf8f9` |
-| `easycase-0.4.8-beta-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,033 | `b93c37e4f6e73893d8c2612e0e65d4bc3ce63631c4517ac8ed1bed8b260c6220` | `a0ec64596e45d802234965b87d33f095` |
+| `easycase-0.4.8-beta-android.zip`（内含 `easycase-0.4.8-beta.apk`，58,343,801 字节） | 34,432,045 | `46b707a2dfc70a0d256b54f8d1f92e96644a568f67a1b04c786ea542b11b0e4f` | `67d5075807b23115dff2ce8fba1d97c8` |
+| `easycase-0.4.8-beta-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,043 | `09920217541fbe5c0696403bdd21c3f23b2ff9d40b0b33612c627cecd45a3019` | `631af354158c5b1ecd67748ab5f04567` |
 
-- 版本号：`0.4.8-beta(20261230006)`；Android `versionName=0.4.8-beta`、`versionCode=2026123006`；构建日期 2026-12-30（当日第 6 个版本）。
+- 版本号：`0.4.8-beta(20261230007)`；Android `versionName=0.4.8-beta`、`versionCode=2026123007`；构建日期 2026-12-30（当日第 7 个版本）。
 - 发布渠道：**仅更新测试版（beta）**；正式版（stable）保持 `0.4.6(20261230003)`。主要变更：液态玻璃组件内部透明、只在边缘绘制折射/高光并随滑动实时变化；主页仅保留悬浮胶囊导航栏、周边透明；选中液珠调大至 84×48dp 透明椭圆；修复测试版更新检查发送数字版本号导致 0.4.7->0.4.8-beta 不提示更新（改为发送带 `-beta` 的版本号）。
 - S3 正式地址：`https://software-release.s3.bitiful.net/easycase/easycase-0.4.8-beta-android.zip`、`.../easycase-0.4.8-beta-windows-x64.zip`。
 - GitHub Release：`v0.4.8-beta`（预发布 prerelease，资产同名，tag 目标 `main`）。
-- Release-Pages：仅 `beta` 渠道更新为 `0.4.8-beta` / build `20261230006`，`releaseDate: 2026-12-30`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致；`stable` 保持 `0.4.6`。
+- Release-Pages：仅 `beta` 渠道更新为 `0.4.8-beta` / build `20261230007`，`releaseDate: 2026-12-30`，下载源为缤纷云主源 + GitHub 备用源，`sha256/md5/size` 与上表一致；`stable` 保持 `0.4.6`。
 - 校验值同时保存在 `release/checksums-0.4.8-beta.json`。
