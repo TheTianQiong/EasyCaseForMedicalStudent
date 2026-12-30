@@ -668,7 +668,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                                     railVisible = false
                                 },
                                 modifier = Modifier
-                                    .width(108.dp)
+                                    .width(124.dp)
                                     .fillMaxHeight(),
                             )
                         }
@@ -723,7 +723,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                                     railSubSectionId = null
                                 },
                                 modifier = Modifier
-                                    .width(108.dp)
+                                    .width(124.dp)
                                     .fillMaxHeight(),
                             )
                         }
@@ -737,7 +737,7 @@ fun EditorScreen(vm: AppViewModel, state: AppState) {
                     exit = if (animationsEnabled) fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 4 } else ExitTransition.None,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 120.dp, top = 56.dp, bottom = 56.dp),
+                        .padding(end = 136.dp, top = 56.dp, bottom = 56.dp),
                 ) {
                     if (railSubSection != null) {
                         RailSubPanel(
@@ -1993,7 +1993,7 @@ private fun FloatingRailIcon(
         color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.primaryContainer.copy(alpha = bgAlpha),
         contentColor = if (liquid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer,
         border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
-        shadowElevation = 0.dp,
+        shadowElevation = 3.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -2036,7 +2036,7 @@ private fun SingleCharRail(
         shape = RoundedCornerShape(16.dp),
         color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = bgAlpha),
         border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-        shadowElevation = if (liquid) 0.dp else 6.dp,
+        shadowElevation = 4.dp,
     ) {
         Column(
             modifier = Modifier
@@ -2049,8 +2049,8 @@ private fun SingleCharRail(
                 val active = entry.id == activeId
                 Box(
                     modifier = Modifier
-                        .width(28.dp)
-                        .height(30.dp)
+                        .width(34.dp)
+                        .height(32.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .then(
                             if (liquid) Modifier
@@ -2092,8 +2092,8 @@ private fun SingleCharRail(
                     }
                     Text(
                         entry.shortLabel,
-                        fontSize = 13.sp,
-                        lineHeight = 15.sp,
+                        fontSize = 14.sp,
+                        lineHeight = 16.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         color = if (active) {
                             if (liquid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer
@@ -2131,7 +2131,7 @@ private fun ExpandedSectionRail(
         shape = RoundedCornerShape(18.dp),
         color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = cardAlpha),
         border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-        shadowElevation = if (liquid) 0.dp else 6.dp,
+        shadowElevation = 4.dp,
     ) {
         Column(
             modifier = Modifier

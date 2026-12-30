@@ -77,7 +77,7 @@ fun LiquidGlassSwitch(
         modifier = modifier
             .size(width, height)
             .clip(shape)
-            .background(primary.copy(alpha = if (checked) 0.14f else 0f), shape)
+            .background(primary.copy(alpha = if (checked) 0.34f else 0.05f), shape)
             .liquidGlassLens(shape)
             .clickable(
                 enabled = enabled,
@@ -94,7 +94,7 @@ fun LiquidGlassSwitch(
                 .graphicsLayer {
                     scaleX = 1f + ripple.value * 0.62f
                     scaleY = 1f + ripple.value * 0.30f
-                    alpha = (1f - ripple.value) * 0.55f
+                    alpha = (1f - ripple.value) * 0.75f
                 }
                 .border(1.dp, primary.copy(alpha = 0.55f), CircleShape),
         )
@@ -108,6 +108,7 @@ fun LiquidGlassSwitch(
                     scaleY = 1f - stretch.value * 0.24f
                 }
                 .clip(CircleShape)
+                .background(primary.copy(alpha = if (checked) 0.26f else 0.04f), CircleShape)
                 .liquidGlassLens(CircleShape),
         )
     }

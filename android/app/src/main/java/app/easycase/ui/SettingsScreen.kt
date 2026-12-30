@@ -1538,14 +1538,12 @@ private fun UpdateDetail(vm: AppViewModel, state: AppState) {
                         versionTaps = 0
                         firstTapAt = 0L
                         if (state.developerMode) vm.showMessage("开发者模式已开启") else vm.setDeveloperMode(true)
-                    } else if (versionTaps >= 3 && !state.developerMode) {
-                        vm.showMessage("再点击 ${5 - versionTaps} 次版本号开启开发者模式")
                     }
                 }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(
-                "当前版本：v${AppVersion.display}" + if (state.developerMode) " · 开发者模式已开启" else "（连续点击 5 次可开启开发者模式）",
+                "当前版本：v${AppVersion.display}" + if (state.developerMode) " · 开发者模式已开启" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1780,7 +1778,7 @@ private fun DeveloperDetail(vm: AppViewModel, state: AppState) {
         state.animationsEnabled, state.navRailStyle, state.navRailOpacity, state.records.size,
         state.developerMode, state.updateChannel, state.updateError, state.lastSyncAt,
     ) { buildDiagnostics(context, state) }
-    SettingsCard(title = "开发者模式", subtitle = "用于排查渲染、检测、更新与日志问题；在「关于」连续点击版本号 5 次可开启") {
+    SettingsCard(title = "开发者模式", subtitle = "用于排查渲染、检测、更新与日志问题") {
         Text(
             "诊断信息已自动脱敏：不包含病历正文、患者信息、API Key、同步密码或登录凭据。分享前仍请自行检查。",
             style = MaterialTheme.typography.labelSmall,
@@ -1865,14 +1863,12 @@ private fun AboutDetail(state: AppState, vm: AppViewModel, onOpenTerms: () -> Un
                         versionTaps = 0
                         firstTapAt = 0L
                         if (state.developerMode) vm.showMessage("开发者模式已开启") else vm.setDeveloperMode(true)
-                    } else if (versionTaps >= 3 && !state.developerMode) {
-                        vm.showMessage("再点击 ${5 - versionTaps} 次版本号开启开发者模式")
                     }
                 }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(
-                "当前版本：v${AppVersion.display}" + if (state.developerMode) " · 开发者模式已开启" else "（连续点击 5 次可开启开发者模式）",
+                "当前版本：v${AppVersion.display}" + if (state.developerMode) " · 开发者模式已开启" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )

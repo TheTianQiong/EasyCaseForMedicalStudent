@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,10 +68,12 @@ fun GlassBottomBar(
         Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 14.dp)
+            // Align capsule edges with the 16dp page card margins.
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 14.dp)
     } else {
         Modifier.fillMaxWidth().navigationBarsPadding()
     }
+    val shadowColor = Color.Black.copy(alpha = if (dark) 0.42f else 0.18f)
     Box(modifier = outerModifier, contentAlignment = Alignment.BottomCenter) {
         BoxWithConstraints(
             modifier = Modifier
@@ -78,13 +81,15 @@ fun GlassBottomBar(
                 .height(if (liquid) 66.dp else 70.dp)
                 .then(
                     if (liquid) {
-                        // Floating Liquid Glass capsule: truly transparent interior with only thin refracting edges.
-                        // No shadow/graphicsLayer behind it (a shadow silhouette showed through as an extra gray layer).
+                        // Floating Liquid Glass capsule: transparent interior + thin refracting edges.
+                        // A soft, low-alpha shadow lifts it slightly above the page content.
                         Modifier
+                            .shadow(4.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
                             .clip(shape)
                             .liquidGlassLens(shape)
                     } else {
                         Modifier
+                            .shadow(4.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
                             .clip(shape)
                             .background(
                                 Brush.verticalGradient(
@@ -105,7 +110,11 @@ fun GlassBottomBar(
             val density = LocalDensity.current
             val barWidthPx = constraints.maxWidth.toFloat()
             val barHeightPx = constraints.maxHeight.toFloat()
-            val tabWidthPx = barWidthPx / tabs.size.coerceAtLeast(1)
+            val tabCount = tabs.size.coerceAtLeast(1)
+            // Must match the Row below: 6dp horizontal padding and 2dp spacing between tab slots.
+            val rowPaddingPx = with(density) { 6.dp.toPx() }
+            val rowGapPx = with(density) { 2.dp.toPx() }
+            val tabWidthPx = ((barWidthPx - rowPaddingPx * 2f - rowGapPx * (tabCount - 1)) / tabCount).coerceAtLeast(0f)
             val indicatorWidthPx = with(density) { 84.dp.toPx() }
             val indicatorHeightPx = with(density) { 56.dp.toPx() }
             if (liquid) {
@@ -137,7 +146,7 @@ fun GlassBottomBar(
                         .width(84.dp)
                         .height(56.dp)
                         .graphicsLayer {
-                            translationX = indicatorIndex.value * tabWidthPx + (tabWidthPx - indicatorWidthPx) / 2f
+                            translationX = rowPaddingPx + indicatorIndex.value * (tabWidthPx + rowGapPx) + tabWidthPx / 2f - indicatorWidthPx / 2f
                             translationY = (barHeightPx - indicatorHeightPx) / 2f
                             val p = ripple.value
                             scaleX = 1f + p * 0.36f
@@ -153,7 +162,7 @@ fun GlassBottomBar(
                         .width(84.dp)
                         .height(56.dp)
                         .graphicsLayer {
-                            translationX = indicatorIndex.value * tabWidthPx + (tabWidthPx - indicatorWidthPx) / 2f
+                            translationX = rowPaddingPx + indicatorIndex.value * (tabWidthPx + rowGapPx) + tabWidthPx / 2f - indicatorWidthPx / 2f
                             translationY = (barHeightPx - indicatorHeightPx) / 2f
                             scaleX = 1f + stretch.value * 0.26f
                             scaleY = 1f - stretch.value * 0.12f
