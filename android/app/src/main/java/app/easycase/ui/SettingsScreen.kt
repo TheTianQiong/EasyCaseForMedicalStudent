@@ -364,7 +364,7 @@ private fun AppearanceDetail(vm: AppViewModel, state: AppState) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        LiquidGlassContainer(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(50)) {
+        LiquidGlassContainer(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (state.glassStyle == AppearanceOptions.GLASS_LIQUID) "预览（液态玻璃模板：点击按钮/标签可看涟漪与边框水波）" else "预览",

@@ -8,7 +8,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +44,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +67,7 @@ fun GlassBottomBar(
     glassStyle: String,
     animationsEnabled: Boolean,
     onSelect: (TabItem) -> Unit,
+    onInteraction: (Boolean) -> Unit = {},
 ) {
     val liquid = glassStyle == AppearanceOptions.GLASS_LIQUID
     val dark = LocalAppDarkTheme.current
@@ -104,7 +108,26 @@ fun GlassBottomBar(
             }
         }
     }
-    Box(modifier = outerModifier, contentAlignment = Alignment.BottomCenter) {
+    Box(
+        modifier = outerModifier.pointerInput(liquid) {
+            if (!liquid) return@pointerInput
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    onInteraction(true)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.none { it.pressed }) break
+                        }
+                    } finally {
+                        onInteraction(false)
+                    }
+                }
+            }
+        },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -254,7 +277,10 @@ fun GlassBottomBar(
                                 } else Modifier
                             )
                             .pressScale()
-                            .clickable { onSelect(tab) },
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { onSelect(tab) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(

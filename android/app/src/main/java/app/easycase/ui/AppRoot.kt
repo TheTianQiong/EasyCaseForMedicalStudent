@@ -185,13 +185,14 @@ fun EasyCaseRoot(vm: AppViewModel) {
             val isMainTab = state.screen != Screen.EDITOR && state.screen != Screen.CONSULT
             var bottomBarVisible by remember { mutableStateOf(true) }
             var bottomBarActivity by remember { mutableIntStateOf(0) }
+            var bottomBarInteracting by remember { mutableStateOf(false) }
             // Switching tabs shows the bar; pausing for a few seconds hides it again.
             LaunchedEffect(state.screen) {
                 bottomBarVisible = true
                 bottomBarActivity++
             }
-            LaunchedEffect(isMainTab, bottomBarVisible, bottomBarActivity) {
-                if (isMainTab && bottomBarVisible) {
+            LaunchedEffect(isMainTab, bottomBarVisible, bottomBarActivity, bottomBarInteracting) {
+                if (isMainTab && bottomBarVisible && !bottomBarInteracting) {
                     delay(3500)
                     bottomBarVisible = false
                 }
@@ -283,6 +284,13 @@ fun EasyCaseRoot(vm: AppViewModel) {
                             vm.navigateTab(it.screen)
                             bottomBarVisible = true
                             bottomBarActivity++
+                        },
+                        onInteraction = { pressed ->
+                            bottomBarInteracting = pressed
+                            if (pressed) {
+                                bottomBarVisible = true
+                                bottomBarActivity++
+                            }
                         },
                     )
                 }

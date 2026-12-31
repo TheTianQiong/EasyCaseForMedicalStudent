@@ -381,3 +381,10 @@
 - `ui/Theme.kt` `EasyCaseTheme` 在 `MaterialTheme` 内通过 `CompositionLocalProvider(LocalContentColor provides scheme.onBackground)` 提供主题文字色，避免透明玻璃 `Scaffold`/`Surface` 下 `contentColorFor()` 返回 Unspecified 导致默认文字回退黑色；`HomeScreen` HeroCard 深色判断改用 `LocalAppDarkTheme`。
 - `ui/Components.kt` `SelectChip` 液态玻璃选中色 alpha 0.28→0.62，contentColor 选中为 onPrimary，胶囊形并带点击涟漪；`ActionChip` 胶囊形。
 - `docs/liquid-glass-template.html` 同步改为胶囊形，边框波纹仅在 `.pressed` 时触发。
+
+
+### 0.4.14-beta build 3：外观预览与主页导航交互修复
+
+- `SettingsScreen.kt` 外观预览 `LiquidGlassContainer` 形状由 `RoundedCornerShape(50)`（大椭圆）改回 `RoundedCornerShape(18.dp)` 圆角卡片。
+- `Components.kt` `SelectChip` 液态玻璃选中色 alpha 0.62→0.78，使主题色更完整覆盖胶囊外轮廓（界面材质「液态玻璃」、年龄单位「岁」等）。
+- `GlassBottomBar.kt`：标签点击使用 `clickable(interactionSource, indication = null)` 去掉 Android 默认黑色 ripple；外层 `pointerInput` 在 `PointerEventPass.Initial` 监听按下/抬起并通过 `onInteraction` 通知；`AppRoot` 增加 `bottomBarInteracting`，触摸/拖动期间暂停 3.5 秒自动隐藏计时，松手后重新计时。

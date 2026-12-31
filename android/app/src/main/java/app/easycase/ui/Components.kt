@@ -180,7 +180,7 @@ fun SelectChip(
         shape = shape,
         color = if (liquid) {
             // Selected tint covers the whole capsule (age unit / gender chips etc.).
-            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.62f)
+            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
             else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.30f)
         } else if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
