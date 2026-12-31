@@ -8,13 +8,13 @@
 
 | 位置 | 字段 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `version.properties` | `versionName` | `0.4.13` | 语义化版本 |
-| `version.properties` | `buildNumber` | `20261230021` | 12 位：日期 + 当日序号（001 起） |
+| `version.properties` | `versionName` | `0.4.14-beta` | 语义化版本 |
+| `version.properties` | `buildNumber` | `20261231001` | 12 位：日期 + 当日序号（001 起） |
 | `android/app/build.gradle.kts` | `versionName` | 读取 `versionName` | 展示版本 |
-| `android/app/build.gradle.kts` | `versionCode` | `2026123021` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
-| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261230021` | 传给更新检查的 `currentBuild` |
-| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.13` / `0.4.13(20261230021)` | 关于页与安装信息 |
-| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.13"` / `20261230021L` | 传给更新检查 |
+| `android/app/build.gradle.kts` | `versionCode` | `2026123101` | 由 buildNumber 计算：`(buildNumber/1000)*100 + (buildNumber%1000)`，满足 Android 上限 2,100,000,000 |
+| `android/app/build.gradle.kts` | `BuildConfig.BUILD_NUMBER` | `20261231001` | 传给更新检查的 `currentBuild` |
+| `windows/EasyCase/EasyCase.csproj` | `Version` / `InformationalVersion` | `0.4.14-beta` / `0.4.14-beta(20261231001)` | 关于页与安装信息 |
+| `windows/EasyCase/Core/UpdateService.cs` | `CurrentVersion` / `CurrentBuild` | `"0.4.14-beta"` / `20261231001L` | 传给更新检查 |
 
 发新版时需要同步修改以上位置（`version.properties`、Gradle 中的 versionName 默认值无需改，脚本读取 properties；Windows 两处需手改），并在发布页与 GitHub Release 中使用同一个版本号。
 
@@ -627,3 +627,16 @@ GET https://release.878624.xyz/api/v1/latest?app=easycase
 - 版本号：`0.4.13(20261230021)`；Android `versionCode=2026123021`；构建日期 2026-12-30（当日第 21 个版本）。
 - 发布渠道：**正式版（stable）与测试版（beta）均更新为 `0.4.13(20261230021)`**。主要变更：问诊清单删除线动画支持多行文字，每一行独立绘制删除线并逐行从左向右划过。
 - Release-Pages：`stable` 与 `beta` 渠道均更新为 `0.4.13` / build `20261230021`。
+
+
+## 39. 0.4.14-beta(20261231001) 测试版发布记录
+
+| 文件 | 大小（字节） | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `easycase-0.4.14-beta-android.zip`（内含 `easycase-0.4.14-beta.apk`，58,409,341 字节） | 34,505,266 | `a7475eefde93b57ee7b0f4e58ff2ae1c23f7f4fe3404845562c3c6960e7965d9` | `a7063f826627e0104185632d787bf8a5` |
+| `easycase-0.4.14-beta-windows-x64.zip`（529 个文件，自包含 x64） | 95,719,041 | `f2483e5780e88e4cafdc55c1d3ec1ff4ad6c25a6266351e272c871b2ee603cd0` | `880484b9370964b274bad0b86da5372b` |
+
+- 版本号：`0.4.14-beta(20261231001)`；Android `versionName=0.4.14-beta`、`versionCode=2026123101`；构建日期 2026-12-31（当日第 1 个版本）。
+- 发布渠道：**仅更新测试版（beta）**；正式版保持 `0.4.13(20261230021)`。主要变更：液态玻璃按钮/容器/次要标签触点涟漪与水滴波纹边框；外观模板预览与 `docs/liquid-glass-template.html` 模板；深色/黑色模式背景纯黑。
+- GitHub Release：`v0.4.14-beta`（预发布 prerelease，资产同名，tag 目标 `main`）。
+- Release-Pages：仅 `beta` 渠道更新为 `0.4.14-beta` / build `20261231001`；`stable` 保持 `0.4.13(20261230021)`。

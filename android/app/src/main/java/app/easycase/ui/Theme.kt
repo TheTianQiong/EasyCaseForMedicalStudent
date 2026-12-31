@@ -139,6 +139,14 @@ fun Modifier.liquidGlassLens(shape: Shape): Modifier {
                 ),
                 style = Stroke(width = 1.3.dp.toPx()),
             )
+            // Water-droplet ripple along the border (moves with scroll/phase).
+            drawLiquidWaveEdge(
+                w = w,
+                h = h,
+                phase = flow,
+                amplitude = 2.2.dp.toPx(),
+                alpha = if (dark) 0.22f else 0.30f,
+            )
         }
     }
 }
@@ -200,9 +208,9 @@ private val DarkColors = darkColorScheme(
     onTertiary = Color(0xFF422C00),
     tertiaryContainer = Color(0xFF5F4100),
     onTertiaryContainer = Color(0xFFFFE0A3),
-    background = Color(0xFF0E1514),
+    background = Color.Black,
     onBackground = Color(0xFFDDE5E2),
-    surface = Color(0xFF0E1514),
+    surface = Color.Black,
     onSurface = Color(0xFFDDE5E2),
     surfaceVariant = Color(0xFF3B4A47),
     onSurfaceVariant = Color(0xFFB4C5C0),
@@ -309,16 +317,9 @@ private fun glassScheme(scheme: ColorScheme, dark: Boolean, liquid: Boolean): Co
 private fun GlassBackdrop(dark: Boolean, liquid: Boolean, pureBlack: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val animationsEnabled = LocalAnimationsEnabled.current
-    val baseTop = when {
-        pureBlack && dark -> Color.Black
-        dark -> Color(0xFF101014)
-        else -> Color(0xFFF5F5F7)
-    }
-    val baseBottom = when {
-        pureBlack && dark -> Color.Black
-        dark -> Color(0xFF1B1B20)
-        else -> Color(0xFFE9E9EF)
-    }
+    // Dark/black mode uses a plain solid black background with no colorful gradients.
+    val baseTop = if (dark) Color.Black else Color(0xFFF5F5F7)
+    val baseBottom = if (dark) Color.Black else Color(0xFFE9E9EF)
     val phase = if (liquid && animationsEnabled) {
         val transition = rememberInfiniteTransition(label = "liquidBackdrop")
         val value by transition.animateFloat(
@@ -351,19 +352,16 @@ private fun GlassBackdrop(dark: Boolean, liquid: Boolean, pureBlack: Boolean) {
                 center = Offset(cx, cy),
             )
         }
-        // Subtle iOS-style pastel background: low saturation, large soft blurs, no neon or rings.
-        if (dark) {
-            glow(w * (0.18f + shift * 0.06f), h * (0.18f + shift * 0.03f), w * 0.82f, Color(0xFF5B8DEF), 0.30f * (if (liquid) 1.15f else 1f))
-            glow(w * (0.88f - shift * 0.05f), h * (0.24f), w * 0.72f, Color(0xFF9B7BF0), 0.20f * (if (liquid) 1.15f else 1f))
-            glow(w * (0.22f), h * (0.86f + shift * 0.03f), w * 0.78f, scheme.primary, 0.18f * (if (liquid) 1.15f else 1f))
-            glow(w * (0.84f), h * (0.82f - shift * 0.04f), w * 0.68f, Color(0xFFE8799E), 0.10f * (if (liquid) 1.15f else 1f))
-        } else {
+        // Light mode: subtle iOS-style pastel background. Dark/black mode stays plain black.
+        if (!dark) {
             glow(w * (0.16f + shift * 0.05f), h * (0.14f + shift * 0.03f), w * 0.84f, Color(0xFF8DB8FF), 0.20f * (if (liquid) 1.12f else 1f))
             glow(w * (0.88f - shift * 0.04f), h * (0.22f), w * 0.72f, Color(0xFFC3ADFF), 0.16f * (if (liquid) 1.12f else 1f))
             glow(w * (0.20f), h * (0.88f + shift * 0.02f), w * 0.80f, Color(0xFFFFB8C8), 0.14f * (if (liquid) 1.12f else 1f))
             glow(w * (0.86f), h * (0.84f - shift * 0.04f), w * 0.70f, Color(0xFF9BE2D0), 0.10f * (if (liquid) 1.12f else 1f))
         }
-        if (liquid) {
+        if (dark) {
+            // Plain black background only; no sheen, glow or colored tint.
+        } else if (liquid) {
             // Liquid glass: clear top highlight / thin specular edge light, very subtle movement.
             drawRect(
                 Brush.verticalGradient(

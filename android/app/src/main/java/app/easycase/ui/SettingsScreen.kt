@@ -364,31 +364,17 @@ private fun AppearanceDetail(vm: AppViewModel, state: AppState) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        LiquidGlassContainer(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("预览", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (state.glassStyle == AppearanceOptions.GLASS_LIQUID) "预览（液态玻璃模板：点击按钮/标签可看涟漪与边框水波）" else "预览",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {}, shape = RoundedCornerShape(12.dp)) { Text("主要按钮") }
-                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                        Text(
-                            "标签容器",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Text(
-                            "次要标签",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
+                    LiquidGlassButton(onClick = {}, shape = RoundedCornerShape(12.dp)) { Text("主要按钮") }
+                    LiquidGlassTag(text = "标签容器", primary = true, onClick = {})
+                    LiquidGlassTag(text = "次要标签", primary = false, onClick = {})
                 }
                 Text("这是一段正文示例，用于预览当前主题下的文字与背景对比度。", style = MaterialTheme.typography.bodySmall)
             }

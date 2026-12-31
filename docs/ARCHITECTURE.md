@@ -365,3 +365,11 @@
 ### 0.4.13：多行问诊清单删除线
 
 - `ui/EditorScreen.kt` 问诊清单项记录 `TextLayoutResult`（`onTextLayout`），`drawWithContent` 按 `lineCount` 遍历：计算每行可见字符数，按整体进度从左向右逐行绘制删除线，起始/结束 x 使用 `getHorizontalPosition` 与 `getLineLeft/Right`，y 取各行的垂直中心 `(getLineTop+getLineBottom)/2`，多行文本每行均有独立删除线；取消勾选时进度反向收回。
+
+
+### 0.4.14-beta：液态玻璃按钮/容器/标签涟漪与模板
+
+- 新增 `ui/LiquidGlassTemplate.kt`：`Modifier.liquidGlassTouch(shape)` 在 `PointerEventPass.Initial` 观察按下位置并绘制触点径向渐变涟漪与边框正弦水波（含 `drawLiquidWaveEdge` 四边波纹）；`LiquidGlassButton`、`LiquidGlassContainer`、`LiquidGlassTag` 在液态玻璃下使用透明/微着色玻璃底 + `liquidGlassLens` + `liquidGlassTouch` + `pressScale`，非液态玻璃回退 Material3 组件。
+- `ui/Theme.kt` `liquidGlassLens` 追加 `drawLiquidWaveEdge` 持续水滴波纹；深色模式 `DarkColors.background/surface` 与 `GlassBackdrop` 深色分支改为纯黑，去掉深色彩色光斑、渐变与高光。
+- 外观预览区改用 `LiquidGlassContainer` + `LiquidGlassButton` + `LiquidGlassTag`；`Components.kt` 的 `ActionChip`、`SelectChip`、`StatusBadge` 在液态玻璃下透明边缘玻璃化并接入 `liquidGlassTouch`。
+- 导出模板 `docs/liquid-glass-template.html`（独立 HTML/CSS/JS；`.lg` 玻璃底 + `::before` SVG feTurbulence 波纹边框 + 指针位置 `.lg-ripple`）。

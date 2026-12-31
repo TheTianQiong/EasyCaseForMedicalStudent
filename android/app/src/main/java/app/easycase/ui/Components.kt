@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.easycase.core.AppearanceOptions
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -130,16 +131,25 @@ fun ActionChip(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val liquid = LocalGlassStyle.current == AppearanceOptions.GLASS_LIQUID
+    val shape = RoundedCornerShape(10.dp)
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.pressScale(enabled),
-        shape = RoundedCornerShape(10.dp),
-        color = if (enabled) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
-        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+        modifier = modifier
+            .pressScale(enabled)
+            .liquidGlassLens(shape)
+            .liquidGlassTouch(shape, enabled),
+        shape = shape,
+        color = when {
+            liquid && enabled -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.24f)
+            liquid -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.20f)
+            enabled -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+        },
         contentColor = if (enabled) MaterialTheme.colorScheme.onSecondaryContainer
         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
     ) {
         Text(
             text,
@@ -159,13 +169,23 @@ fun SelectChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val liquid = LocalGlassStyle.current == AppearanceOptions.GLASS_LIQUID
+    val shape = RoundedCornerShape(10.dp)
     Surface(
         onClick = onClick,
-        modifier = modifier.pressScale(),
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(
+        modifier = modifier
+            .pressScale()
+            .liquidGlassLens(shape)
+            .liquidGlassTouch(shape),
+        shape = shape,
+        color = if (liquid) {
+            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.26f)
+        } else if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = if (liquid) {
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        } else if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = if (liquid) null else BorderStroke(
             1.dp,
             if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
         ),
@@ -190,10 +210,12 @@ fun SelectChip(
 
 @Composable
 fun StatusBadge(text: String, background: Color, foreground: Color, modifier: Modifier = Modifier) {
+    val liquid = LocalGlassStyle.current == AppearanceOptions.GLASS_LIQUID
+    val shape = RoundedCornerShape(999.dp)
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = background,
+        modifier = modifier.liquidGlassLens(shape),
+        shape = shape,
+        color = if (liquid) background.copy(alpha = minOf(background.alpha, 0.30f)) else background,
     ) {
         Text(
             text,
