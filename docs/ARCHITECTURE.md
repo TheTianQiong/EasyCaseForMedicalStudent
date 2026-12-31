@@ -394,3 +394,9 @@
 
 - `ui/Components.kt` `SelectChip` 液态玻璃分支改为自定义 `Box`：`clip(RoundedCornerShape(50))` + `drawBehind` 先绘制玻璃底色，再按 `animateFloatAsState` 的 `fillProgress`（tween 280ms FastOutSlowInEasing）用 `Brush.linearGradient(primary alpha 0.92→0.78→0.66)` 铺满整个胶囊轮廓；依次叠加 `liquidGlassLens`、`liquidGlassTouch`、`pressScale` 与无默认 ripple 的 `clickable`。
 - 选中对勾采用与 `LiquidGlassCheckbox` 一致的 `spring(dampingRatio=0.48, stiffness=300)` 缩放 + 透明度动画；文字与图标颜色随选中切换为 `onPrimary`。
+
+
+### 0.4.14 正式版：选择标签固定打钩位与稳定发布
+
+- `ui/Components.kt` `SelectChip` 非液态与液态分支均改为固定 14dp 打钩占位 `Box`，内部仅对勾图标做弹簧缩放/显现，保证选中/取消时标签宽度与文字位置不变。
+- 合并 0.4.14-beta build 1–4 内容，正式版版本号 `0.4.14(20261231005)`。

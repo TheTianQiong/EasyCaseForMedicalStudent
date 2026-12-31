@@ -196,8 +196,11 @@ fun SelectChip(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (selected) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                // Always reserve the checkmark slot so selecting/deselecting does not shift the chip width.
+                Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                    if (selected) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                    }
                 }
                 Text(
                     text,
@@ -264,19 +267,22 @@ fun SelectChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (checkScale > 0.01f) {
-                Icon(
-                    Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .graphicsLayer {
-                            scaleX = checkScale
-                            scaleY = checkScale
-                            alpha = checkScale.coerceIn(0f, 1f)
-                        },
-                )
+            // Reserved 14dp checkmark slot: animated check scales inside it, width never changes.
+            Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                if (checkScale > 0.01f) {
+                    Icon(
+                        Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .graphicsLayer {
+                                scaleX = checkScale
+                                scaleY = checkScale
+                                alpha = checkScale.coerceIn(0f, 1f)
+                            },
+                    )
+                }
             }
             Text(
                 text,
