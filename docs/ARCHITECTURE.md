@@ -400,3 +400,8 @@
 
 - `ui/Components.kt` `SelectChip` 非液态与液态分支均改为固定 14dp 打钩占位 `Box`，内部仅对勾图标做弹簧缩放/显现，保证选中/取消时标签宽度与文字位置不变。
 - 合并 0.4.14-beta build 1–4 内容，正式版版本号 `0.4.14(20261231005)`。
+
+
+### 0.4.14 build 20261231006：操作标签整块渐变填充
+
+- `ui/Components.kt` `ActionChip` 液态玻璃分支重写为自定义 `Box`：`clip(RoundedCornerShape(50))` + `drawBehind` 以 `secondaryContainer` 78% 底色与线性渐变（88%→66%）铺满整个胶囊外轮廓，再叠加 `liquidGlassLens`、`liquidGlassTouch`、`pressScale` 与无默认 ripple 的 `clickable`；病历页「标记为已完成」「导出 / 复制」等操作标签不再出现色块被限制在内部的问题。

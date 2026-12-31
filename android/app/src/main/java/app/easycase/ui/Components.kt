@@ -141,29 +141,68 @@ fun ActionChip(
     enabled: Boolean = true,
 ) {
     val liquid = LocalGlassStyle.current == AppearanceOptions.GLASS_LIQUID
-    val shape = if (liquid) RoundedCornerShape(50) else RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
+    if (!liquid) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier.pressScale(enabled),
+            shape = RoundedCornerShape(10.dp),
+            color = if (enabled) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+            else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+            contentColor = if (enabled) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        ) {
+            Text(
+                text,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
+    val shape = RoundedCornerShape(50)
+    val secondary = MaterialTheme.colorScheme.secondaryContainer
+    val contentColor = if (enabled) MaterialTheme.colorScheme.onSecondaryContainer
+    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    val baseColor = if (enabled) secondary.copy(alpha = 0.78f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.40f)
+    Box(
         modifier = modifier
-            .pressScale(enabled)
+            .clip(shape)
+            .drawBehind {
+                // Fill the whole capsule (same outline as the liquid lens), not an inner recessed area.
+                drawRect(baseColor)
+                if (enabled && size.width > 0f && size.height > 0f) {
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                secondary.copy(alpha = 0.88f),
+                                secondary.copy(alpha = 0.66f),
+                            ),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        ),
+                    )
+                }
+            }
             .liquidGlassLens(shape)
-            .liquidGlassTouch(shape, enabled),
-        shape = shape,
-        color = when {
-            liquid && enabled -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.24f)
-            liquid -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.20f)
-            enabled -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
-        },
-        contentColor = if (enabled) MaterialTheme.colorScheme.onSecondaryContainer
-        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-        border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            .liquidGlassTouch(shape, enabled)
+            .pressScale(enabled)
+            .clickable(
+                enabled = enabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelMedium,
+            color = contentColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )

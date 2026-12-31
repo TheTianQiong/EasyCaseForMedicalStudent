@@ -17,7 +17,7 @@
     <ApplicationIcon>Assets/app-icon.ico</ApplicationIcon>
     <Version>0.4.14</Version>
     <FileVersion>0.4.8.0</FileVersion>
-    <InformationalVersion>0.4.14(20261231005)</InformationalVersion>
+    <InformationalVersion>0.4.14(20261231006)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
