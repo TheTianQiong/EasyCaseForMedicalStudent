@@ -1,5 +1,14 @@
 package app.easycase.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -170,36 +179,109 @@ fun SelectChip(
     modifier: Modifier = Modifier,
 ) {
     val liquid = LocalGlassStyle.current == AppearanceOptions.GLASS_LIQUID
-    val shape = if (liquid) RoundedCornerShape(50) else RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
+    if (!liquid) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier.pressScale(),
+            shape = RoundedCornerShape(10.dp),
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
+            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(
+                1.dp,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (selected) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                }
+                Text(
+                    text,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        return
+    }
+
+    val animations = LocalAnimationsEnabled.current
+    val shape = RoundedCornerShape(50)
+    val primary = MaterialTheme.colorScheme.primary
+    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val baseColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.30f)
+    // Smooth gradient fill in/out when selection changes (covers the whole capsule).
+    val fillProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = if (animations) tween(280, easing = FastOutSlowInEasing) else snap(),
+        label = "chipFill",
+    )
+    // Checkmark pops in with the same spring droplet feel as LiquidGlassCheckbox.
+    val checkScale by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = if (animations) spring(dampingRatio = 0.48f, stiffness = 300f) else snap(),
+        label = "chipCheck",
+    )
+    Box(
         modifier = modifier
-            .pressScale()
+            .clip(shape)
+            .drawBehind {
+                // Base glass tint first.
+                drawRect(baseColor)
+                // Selected theme color gradient fills the entire capsule outline (same shape as the glass lens).
+                val p = fillProgress
+                if (p > 0f && size.width > 0f && size.height > 0f) {
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                primary.copy(alpha = 0.92f * p),
+                                primary.copy(alpha = 0.78f * p),
+                                primary.copy(alpha = 0.66f * p),
+                            ),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        ),
+                    )
+                }
+            }
             .liquidGlassLens(shape)
-            .liquidGlassTouch(shape),
-        shape = shape,
-        color = if (liquid) {
-            // Selected tint covers the whole capsule (age unit / gender chips etc.).
-            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
-            else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.30f)
-        } else if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        border = if (liquid) null else BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-        ),
+            .liquidGlassTouch(shape)
+            .pressScale()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (selected) {
-                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+            if (checkScale > 0.01f) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer {
+                            scaleX = checkScale
+                            scaleY = checkScale
+                            alpha = checkScale.coerceIn(0f, 1f)
+                        },
+                )
             }
             Text(
                 text,
                 style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -388,3 +388,9 @@
 - `SettingsScreen.kt` 外观预览 `LiquidGlassContainer` 形状由 `RoundedCornerShape(50)`（大椭圆）改回 `RoundedCornerShape(18.dp)` 圆角卡片。
 - `Components.kt` `SelectChip` 液态玻璃选中色 alpha 0.62→0.78，使主题色更完整覆盖胶囊外轮廓（界面材质「液态玻璃」、年龄单位「岁」等）。
 - `GlassBottomBar.kt`：标签点击使用 `clickable(interactionSource, indication = null)` 去掉 Android 默认黑色 ripple；外层 `pointerInput` 在 `PointerEventPass.Initial` 监听按下/抬起并通过 `onInteraction` 通知；`AppRoot` 增加 `bottomBarInteracting`，触摸/拖动期间暂停 3.5 秒自动隐藏计时，松手后重新计时。
+
+
+### 0.4.14-beta build 4：选择标签整块渐变填充与打钩动画
+
+- `ui/Components.kt` `SelectChip` 液态玻璃分支改为自定义 `Box`：`clip(RoundedCornerShape(50))` + `drawBehind` 先绘制玻璃底色，再按 `animateFloatAsState` 的 `fillProgress`（tween 280ms FastOutSlowInEasing）用 `Brush.linearGradient(primary alpha 0.92→0.78→0.66)` 铺满整个胶囊轮廓；依次叠加 `liquidGlassLens`、`liquidGlassTouch`、`pressScale` 与无默认 ripple 的 `clickable`。
+- 选中对勾采用与 `LiquidGlassCheckbox` 一致的 `spring(dampingRatio=0.48, stiffness=300)` 缩放 + 透明度动画；文字与图标颜色随选中切换为 `onPrimary`。
