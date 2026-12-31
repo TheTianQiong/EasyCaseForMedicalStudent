@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -138,14 +139,6 @@ fun Modifier.liquidGlassLens(shape: Shape): Modifier {
                     end = Offset(w * (1f + motion * 0.12f), h),
                 ),
                 style = Stroke(width = 1.3.dp.toPx()),
-            )
-            // Water-droplet ripple along the border (moves with scroll/phase).
-            drawLiquidWaveEdge(
-                w = w,
-                h = h,
-                phase = flow,
-                amplitude = 2.2.dp.toPx(),
-                alpha = if (dark) 0.22f else 0.30f,
             )
         }
     }
@@ -475,13 +468,17 @@ fun EasyCaseTheme(
             shapes = AppShapes,
             typography = AppTypography,
         ) {
-            if (glass != AppearanceOptions.GLASS_CLASSIC) {
-                Box(Modifier.fillMaxSize()) {
-                    GlassBackdrop(dark = dark, liquid = glass == AppearanceOptions.GLASS_LIQUID, pureBlack = pureBlack)
+            // Transparent glass backgrounds make contentColorFor() return Unspecified; provide the
+            // theme-aware onBackground color so default text never falls back to black in dark mode.
+            CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                if (glass != AppearanceOptions.GLASS_CLASSIC) {
+                    Box(Modifier.fillMaxSize()) {
+                        GlassBackdrop(dark = dark, liquid = glass == AppearanceOptions.GLASS_LIQUID, pureBlack = pureBlack)
+                        content()
+                    }
+                } else {
                     content()
                 }
-            } else {
-                content()
             }
         }
     }

@@ -36,6 +36,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -123,10 +124,7 @@ internal fun DrawScope.drawLiquidWaveEdge(
 @Composable
 fun Modifier.liquidGlassTouch(shape: Shape, enabled: Boolean = true): Modifier {
     if (!enabled || LocalGlassStyle.current != AppearanceOptions.GLASS_LIQUID) return this
-    val dark = LocalAppDarkTheme.current
     val animations = LocalAnimationsEnabled.current
-    val phaseState = LocalLiquidPhase.current
-    val motionState = LocalLiquidMotion.current
     val scope = rememberCoroutineScope()
     var pressCenter by remember { mutableStateOf<Offset?>(null) }
     val ripple = remember { Animatable(1f) }
@@ -170,23 +168,11 @@ fun Modifier.liquidGlassTouch(shape: Shape, enabled: Boolean = true): Modifier {
                 val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent)) }
                 val w = size.width
                 val h = size.height
-                val motion = if (animations) motionState.value else 0f
-                val basePhase = if (animations) phaseState.value else 0.5f
-                val phase = ((basePhase + motion * 1.35f) % 1f + 1f) % 1f
-                val boost = edgeBoost.value
+                val rp = ripple.value
+                val center = pressCenter
                 clipPath(path) {
-                    // Gentle continuous border wave; stronger while pressed.
-                    drawLiquidWaveEdge(
-                        w = w,
-                        h = h,
-                        phase = phase,
-                        amplitude = 2.0.dp.toPx() * (1f + boost * 0.9f),
-                        alpha = (if (dark) 0.20f else 0.28f) + boost * 0.30f,
-                    )
-                    // Touch ripple starting at the pressed point.
-                    val rp = ripple.value
-                    val center = pressCenter
                     if (center != null && rp < 1f) {
+                        // 1) Touch ripple expanding from the click position.
                         val maxR = hypot(w.toDouble(), h.toDouble()).toFloat().coerceAtLeast(1f)
                         val radius = (maxR * 0.92f * rp).coerceAtLeast(1f)
                         drawCircle(
@@ -208,6 +194,36 @@ fun Modifier.liquidGlassTouch(shape: Shape, enabled: Boolean = true): Modifier {
                             center = center,
                             style = Stroke(width = 1.2.dp.toPx()),
                         )
+                        // 2) Water ripple running along the rounded capsule border, only triggered by the click.
+                        val fade = (1f - rp).coerceIn(0f, 1f)
+                        drawPath(
+                            path,
+                            color = Color.White.copy(alpha = fade * 0.52f),
+                            style = Stroke(width = (1.2f + 1.6f * rp).dp.toPx()),
+                        )
+                        val measure = PathMeasure()
+                        measure.setPath(path, false)
+                        val length = measure.length
+                        if (length > 0f) {
+                            val beads = 10
+                            val swell = sin(PI * rp).toFloat()
+                            for (i in 0 until beads) {
+                                val t = ((i.toFloat() / beads + rp * 0.55f) % 1f + 1f) % 1f
+                                val pos = measure.getPosition(t * length)
+                                val beadAlpha = fade * (0.35f + 0.35f * (if (i % 2 == 0) 1f else 0.6f))
+                                val beadRadius = (1.1f + 2.0f * swell * (if (i % 2 == 0) 1f else 0.65f)).dp.toPx()
+                                drawCircle(
+                                    color = Color.White.copy(alpha = beadAlpha),
+                                    radius = beadRadius,
+                                    center = pos,
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = beadAlpha * 0.35f),
+                                    radius = beadRadius * 1.9f,
+                                    center = pos,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -220,7 +236,7 @@ fun LiquidGlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(14.dp),
+    shape: Shape = RoundedCornerShape(50),
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -264,7 +280,7 @@ fun LiquidGlassButton(
 @Composable
 fun LiquidGlassContainer(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(50),
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -304,10 +320,10 @@ fun LiquidGlassTag(
     primary: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(50)
     if (LocalGlassStyle.current != AppearanceOptions.GLASS_LIQUID) {
         Surface(
-            shape = shape,
+            shape = RoundedCornerShape(12.dp),
             color = if (primary) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
             modifier = modifier,
         ) {

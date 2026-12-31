@@ -255,7 +255,7 @@ private fun HeroMetric(label: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun isDarkTheme(): Boolean = androidx.compose.foundation.isSystemInDarkTheme()
+private fun isDarkTheme(): Boolean = LocalAppDarkTheme.current
 
 @Composable
 private fun QuickStartRow(templates: List<Template>, onPick: (Template) -> Unit) {

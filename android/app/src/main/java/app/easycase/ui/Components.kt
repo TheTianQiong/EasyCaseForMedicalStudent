@@ -132,7 +132,7 @@ fun ActionChip(
     enabled: Boolean = true,
 ) {
     val liquid = LocalGlassStyle.current == AppearanceOptions.GLASS_LIQUID
-    val shape = RoundedCornerShape(10.dp)
+    val shape = if (liquid) RoundedCornerShape(50) else RoundedCornerShape(10.dp)
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -170,7 +170,7 @@ fun SelectChip(
     modifier: Modifier = Modifier,
 ) {
     val liquid = LocalGlassStyle.current == AppearanceOptions.GLASS_LIQUID
-    val shape = RoundedCornerShape(10.dp)
+    val shape = if (liquid) RoundedCornerShape(50) else RoundedCornerShape(10.dp)
     Surface(
         onClick = onClick,
         modifier = modifier
@@ -179,12 +179,11 @@ fun SelectChip(
             .liquidGlassTouch(shape),
         shape = shape,
         color = if (liquid) {
-            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-            else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.26f)
+            // Selected tint covers the whole capsule (age unit / gender chips etc.).
+            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.62f)
+            else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.30f)
         } else if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
-        contentColor = if (liquid) {
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-        } else if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
         border = if (liquid) null else BorderStroke(
             1.dp,
             if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,

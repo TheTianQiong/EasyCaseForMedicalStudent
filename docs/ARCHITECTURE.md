@@ -373,3 +373,11 @@
 - `ui/Theme.kt` `liquidGlassLens` 追加 `drawLiquidWaveEdge` 持续水滴波纹；深色模式 `DarkColors.background/surface` 与 `GlassBackdrop` 深色分支改为纯黑，去掉深色彩色光斑、渐变与高光。
 - 外观预览区改用 `LiquidGlassContainer` + `LiquidGlassButton` + `LiquidGlassTag`；`Components.kt` 的 `ActionChip`、`SelectChip`、`StatusBadge` 在液态玻璃下透明边缘玻璃化并接入 `liquidGlassTouch`。
 - 导出模板 `docs/liquid-glass-template.html`（独立 HTML/CSS/JS；`.lg` 玻璃底 + `::before` SVG feTurbulence 波纹边框 + 指针位置 `.lg-ripple`）。
+
+
+### 0.4.14-beta build 2：胶囊边缘点击水波与深色文字颜色修复
+
+- `ui/LiquidGlassTemplate.kt`：`LiquidGlassButton`/`LiquidGlassContainer`/`LiquidGlassTag` 默认形状改为 `RoundedCornerShape(50)` 胶囊形；`liquidGlassTouch` 不再绘制常驻正弦波纹，仅在按压涟漪有效期内沿 `PathMeasure` 轮廓绘制边框水波描边与 10 颗流动小水滴；`Theme.kt liquidGlassLens` 移除常驻 `drawLiquidWaveEdge`。
+- `ui/Theme.kt` `EasyCaseTheme` 在 `MaterialTheme` 内通过 `CompositionLocalProvider(LocalContentColor provides scheme.onBackground)` 提供主题文字色，避免透明玻璃 `Scaffold`/`Surface` 下 `contentColorFor()` 返回 Unspecified 导致默认文字回退黑色；`HomeScreen` HeroCard 深色判断改用 `LocalAppDarkTheme`。
+- `ui/Components.kt` `SelectChip` 液态玻璃选中色 alpha 0.28→0.62，contentColor 选中为 onPrimary，胶囊形并带点击涟漪；`ActionChip` 胶囊形。
+- `docs/liquid-glass-template.html` 同步改为胶囊形，边框波纹仅在 `.pressed` 时触发。

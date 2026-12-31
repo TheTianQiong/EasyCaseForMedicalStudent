@@ -64,9 +64,8 @@
     -webkit-mask-composite: xor;
     mask-composite: exclude;
     filter: url(#lg-wave);
-    opacity: .82;
+    opacity: .72;
     pointer-events: none;
-    animation: lg-edge-drift 6s linear infinite;
     z-index: 1;
   }
   /* Soft top highlight / refraction sheen */
@@ -82,10 +81,14 @@
   }
   .lg > * { position: relative; z-index: 2; }
   .lg.pressed { transform: scale(.965); box-shadow: 0 10px 24px rgba(15,40,38,0.18), inset 0 1px 0 rgba(255,255,255,0.8); }
-  .lg.pressed::before { filter: url(#lg-wave-strong); opacity: 1; }
-  @keyframes lg-edge-drift {
-    0% { transform: rotate(0deg) scale(1.01); }
-    100% { transform: rotate(360deg) scale(1.01); }
+  .lg.pressed::before {
+    filter: url(#lg-wave-strong);
+    opacity: 1;
+    animation: lg-edge-ripple .56s cubic-bezier(.22,.7,.25,1) forwards;
+  }
+  @keyframes lg-edge-ripple {
+    0% { transform: rotate(0deg) scale(1.004); opacity: .95; }
+    100% { transform: rotate(110deg) scale(1.012); opacity: .55; }
   }
   .lg-ripple {
     position: absolute;
@@ -105,6 +108,7 @@
 
   /* ---------------- Button ---------------- */
   .btn {
+    border-radius: 999px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -122,13 +126,13 @@
   .btn-primary .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lg-accent); box-shadow: 0 0 0 3px rgba(15,118,110,0.18); }
 
   /* ---------------- Tags ---------------- */
-  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; }
+  .tag { border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; }
   .tag-primary { background: rgba(15,118,110,0.24); color: #0b4f4a; }
   .tag-secondary { background: rgba(84,93,160,0.18); color: #33386b; }
   .tag-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .8; }
 
   /* ---------------- Container ---------------- */
-  .card { padding: 18px; border-radius: 22px; }
+  .card { padding: 20px 24px; border-radius: 44px; }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
   .card-title { font-size: 16px; font-weight: 700; }
   .card-text { font-size: 13px; line-height: 1.75; color: var(--lg-muted); margin: 0 0 12px; }
@@ -184,7 +188,7 @@
 
 <div class="wrap">
   <h1 class="page-title">液态玻璃模板 · Liquid Glass Template</h1>
-  <p class="page-sub">按钮 / 容器 / 次要标签的液态玻璃样式：点击或触摸任意组件，涟漪从手指/光标位置扩散，边框呈现水滴波纹；滚动或移动指针时边缘折射随之变化。</p>
+  <p class="page-sub">按钮 / 容器 / 次要标签的液态玻璃样式：按钮与标签为与主页导航栏一致的圆润胶囊形（全圆边），容器为大圆润边缘；点击或触摸任意组件时，涟漪从手指/光标位置扩散，同时圆润边框上出现水滴波纹动画（未点击时边框保持平静）。</p>
 
   <section class="section">
     <h2 class="section-title">按钮 Button</h2>
@@ -221,7 +225,7 @@
   </section>
 
   <p class="hint">
-    模板说明：<code>.lg</code> 提供透明玻璃底、顶部高光与圆角；<code>.lg::before</code> 用 SVG <code>feTurbulence + feDisplacementMap</code> 生成水滴波纹边框；点击事件在指针位置插入 <code>.lg-ripple</code> 并给组件加 <code>.pressed</code> 放大边框波纹。<br />
+    模板说明：<code>.lg</code> 提供透明玻璃底、顶部高光与圆润胶囊形边缘；点击事件在指针位置插入 <code>.lg-ripple</code> 并给组件加 <code>.pressed</code>，此时 <code>.lg::before</code> 才启用 SVG <code>feTurbulence + feDisplacementMap</code> 水滴波纹边框动画。<br />
     适配 Android 时对应 <code>Modifier.liquidGlassLens(shape)</code> + <code>Modifier.liquidGlassTouch(shape)</code>，模板组件见 <code>LiquidGlassControls.kt</code> 与 <code>LiquidGlassTemplate.kt</code>。
   </p>
 </div>
